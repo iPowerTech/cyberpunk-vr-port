@@ -231,8 +231,8 @@ pub extern "C" fn cvr_ensure_live_control_file_exists() {
     w(c"xr_3dof_movement=0\n");
     w(c"xr_roomscale_movement=1\n");
     w(c"xr_tracked_body_rotation=0\n");
-    w(c"xr_hybrid_body_rotation=0\n");
-    w(c"xr_head_led_body_rotation=1\n");
+    w(c"xr_hybrid_body_rotation=1\n");
+    w(c"xr_head_led_body_rotation=0\n");
     w(c"xr_body_free_look_deg=10.0\n");
     w(c"xr_body_free_look_down_deg=30.0\n");
     w(c"xr_body_move_radius=0.10\n");

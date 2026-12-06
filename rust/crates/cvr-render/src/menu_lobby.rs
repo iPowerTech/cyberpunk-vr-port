@@ -770,6 +770,11 @@ pub unsafe fn compose_world(block: *mut f32) -> bool {
     b[1 * 4 + 2] = 1.0;
     b[1 * 4 + 3] = 0.0;
     b[2 * 4] = 0.0;
+    // NO 16:9 PILLARBOX FOR THE WORLD (fork). [9].y is the black bar each side of a 16:9 picture on this target, as a
+    // fraction of its width: (1 - (16/9) / (width / height)) / 2 -- 0.142482 with both eyes side by side at
+    // 5072 x 2040 (the Dream Air ladder), 0.019938 at 4592 x 2480 (the Quest 3's). The side-by-side target's two outer
+    // edges are each eye's outer side, so a wide one showed the lobby through a window. The world fills the eyes.
+    b[9 * 4 + 1] = 0.0;
     if let Some(node) = node_rva() {
         // SAFETY: the export.
         unsafe { (*rt.composite_node).store(node, Ordering::Relaxed) };

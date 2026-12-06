@@ -410,8 +410,8 @@ pub extern "C" fn cvr_draw_vr_hands_controls() {
                 c"Stick / snap only",
                 c"Head + free-look cone",
                 c"HMD + controllers",
-                c"Hybrid",
-                c"Head-led (default)",
+                c"Hybrid (default)",
+                c"Head-led",
             ],
         ) {
             st.xrPhysicalBodyRotation = (mode == 1) as i32;

@@ -15,7 +15,7 @@ pub enum RotationMode {
     HeadCone = 1,
     Tracked = 2,
     Hybrid = 3,
-    /// The head-led turn (head_led.rs), the factory default since 2026-11-07.
+    /// The head-led turn (head_led.rs), upstream's factory default since 2026-11-07 (the fork's is Hybrid).
     HeadLed = 4,
 }
 

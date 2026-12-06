@@ -55,7 +55,7 @@ impl Default for Settings {
             overlay: false,
             auto_pace: true,
             flags: 0,
-            backend: 1,
+            backend: 4, // the fork: FSR3 interpolation
             quality: 2,
             flow_scale: 50,
             overlay_corner: 1,

@@ -185,6 +185,12 @@ const NO_CAPTURED: Captured = Captured {
 /// The newest serial the XR submit sent (m_lastSubmittedSerial), for the capture's protection of the frame before the
 /// newest (xr_cycle_end.rs stores it).
 pub static LAST_SUBMITTED_SERIAL: AtomicU64 = AtomicU64::new(0);
+/// The game's mean interval between captures, in ms as f64 bits (the fork's m_captureIntervalMs: 0.9 old, 0.1 new).
+static CAPTURE_INTERVAL_MS: AtomicU64 = AtomicU64::new(0);
+/// The same (0 before two captures).
+pub fn capture_interval_ms() -> f64 {
+    f64::from_bits(CAPTURE_INTERVAL_MS.load(Relaxed))
+}
 /// The submit fence (ID3D12Fence, one reference; xr_submit.rs publishes it): a capture writing a slot a reader on the
 /// runtime's queue retired but has not finished reading waits for it on the GPU.
 pub static SUBMIT_FENCE: Mutex<Option<ID3D12Fence>> = Mutex::new(None);
@@ -699,7 +705,14 @@ pub unsafe fn publish_fenced(frame: *const Publish, writes: *mut usize, fence: O
             // SAFETY: the ring's live fence.
             unsafe { cvr_xr::xr_trace::watch_capture(fence.as_raw(), f.serial, cvr_xr::tracking::now_ms(), value) };
         }
+        let before_ms = c.capture_ms;
         c.capture_ms = cvr_xr::tracking::now_ms();
+        let interval = c.capture_ms - before_ms;
+        if before_ms > 0.0 && interval > 0.0 && interval < 100.0 {
+            let mean = capture_interval_ms();
+            let mean = if mean > 0.0 { mean * 0.9 + interval * 0.1 } else { interval };
+            CAPTURE_INTERVAL_MS.store(mean.to_bits(), Relaxed);
+        }
         c.dark = f.dark;
         c.one_turn = f.one_turn;
         c.main_eye = f.main_eye as i8;
@@ -823,6 +836,38 @@ pub static CyberpunkVR_XrCapturePrevious: AtomicU64 = AtomicU64::new(0);
 /// Cycles that took the older finished frame with the newest finished too (the frame buffer).
 #[no_mangle]
 pub static CyberpunkVR_XrCaptureBuffered: AtomicU64 = AtomicU64::new(0);
+
+/// What the store has for the game-paced frame loop's next cycle (`fresh`).
+pub enum Fresh {
+    /// A capture the headset has not had, that `take` gives.
+    Ready,
+    /// One still on the GPU: done at this value of the fence.
+    Running(ID3D12Fence, u64),
+    None,
+}
+/// The oldest capture not sent yet; `only_finished` as Finished::only.
+pub fn fresh(only_finished: bool) -> Fresh {
+    let s = state();
+    let origin = cvr_xr::tracking::origin_serial();
+    let last = LAST_SUBMITTED_SERIAL.load(Relaxed);
+    // SAFETY: the ring's live fence.
+    let completed = s.capture_fence.as_ref().map(|f| (f, unsafe { f.GetCompletedValue() }));
+    let mut running = Fresh::None;
+    for (c, unsent) in [(&s.previous, s.previous.serial > last), (&s.captured, s.captured.serial != last)] {
+        if c.texture.is_null() || c.serial == 0 || !unsent || (c.origin != origin && c.origin != 0) || !c.has_view[0] || !c.has_view[1] {
+            continue;
+        }
+        match completed {
+            Some((fence, done)) if only_finished && done < c.capture_fence => {
+                if matches!(running, Fresh::None) {
+                    running = Fresh::Running(fence.clone(), c.capture_fence);
+                }
+            }
+            _ => return Fresh::Ready,
+        }
+    }
+    running
+}
 
 /// cvr_xr_capture_take with the runtime queue's rules for which frame.
 ///

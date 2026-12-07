@@ -97,6 +97,17 @@ struct Slot {
     serial: u64,
 }
 
+/// Milliseconds from a generation's submission to its first and its last timestamp on the GPU: what it waited for, and
+/// what the headset's copy waits for behind it.
+#[derive(Clone, Copy, Default)]
+pub struct Timeline {
+    pub count: u32,
+    pub start_ms: f64,
+    pub start_max_ms: f64,
+    pub end_ms: f64,
+    pub end_max_ms: f64,
+}
+
 #[derive(Default)]
 struct List {
     allocator: Option<ID3D12CommandAllocator>,
@@ -104,6 +115,8 @@ struct List {
     fence: u64,
     /// Its timestamps were resolved into the readback buffer.
     timed: bool,
+    /// When it was submitted (QPC ms).
+    submit_ms: f64,
     inputs: [Option<InputsRef>; 2],
     lease: Option<Lease>,
 }
@@ -179,6 +192,8 @@ struct State {
     timestamps: Option<ID3D12QueryHeap>,
     readback: Option<ID3D12Resource>,
     ticks_to_ms: f64,
+    /// The generations measured since the last report: when the GPU began and ended each, from its submission.
+    timeline: Timeline,
     // ---- what the previous capture was, for "does this one follow it" (0 = nothing to follow)
     last_serial: u64,
     last_origin: u64,
@@ -193,9 +208,7 @@ struct State {
     last_camera_origin: u64,
     passes: Option<Passes>,
     layout: Option<Layout>,
-    producer_fence: Option<ID3D12Fence>,
     consumer_fence: Option<ID3D12Fence>,
-    producer_value: u64,
     consumer_value: u64,
     dispatch_logs: u32,
 }
@@ -231,6 +244,7 @@ static STATE: LazyLock<Mutex<State>> = LazyLock::new(|| {
         timestamps: None,
         readback: None,
         ticks_to_ms: 0.0,
+        timeline: Timeline::default(),
         last_serial: 0,
         last_origin: 0,
         last_frame: 0,
@@ -243,9 +257,7 @@ static STATE: LazyLock<Mutex<State>> = LazyLock::new(|| {
         last_camera_origin: 0,
         passes: None,
         layout: None,
-        producer_fence: None,
         consumer_fence: None,
-        producer_value: 0,
         consumer_value: 0,
         dispatch_logs: 0,
     })
@@ -764,6 +776,21 @@ impl State {
             let ms = (t[4] - t[0]) as f64 * self.ticks_to_ms;
             self.generation_ms = if self.generation_ms > 0.0 { self.generation_ms * 0.9 + ms * 0.1 } else { ms };
             core_fg::cvr_framegen_on_generation(ms, ms);
+            let (mut gpu, mut cpu, mut frequency) = (0u64, 0u64, 0i64);
+            if queue.GetClockCalibration(&mut gpu, &mut cpu).is_ok()
+                && windows::Win32::System::Performance::QueryPerformanceFrequency(&mut frequency).is_ok()
+                && frequency != 0
+            {
+                let offset = cpu as f64 * 1000.0 / frequency as f64 - gpu as f64 * self.ticks_to_ms;
+                let after = |ticks: u64| ticks as f64 * self.ticks_to_ms + offset - self.lists[index].submit_ms;
+                let (start, end) = (after(t[0]), after(t[4]));
+                let line = &mut self.timeline;
+                line.count += 1;
+                line.start_ms += start;
+                line.end_ms += end;
+                line.start_max_ms = line.start_max_ms.max(start);
+                line.end_max_ms = line.end_max_ms.max(end);
+            }
         }
         readback.Unmap(0, Some(&D3D12_RANGE { Begin: 0, End: 0 }));
     }
@@ -853,7 +880,7 @@ impl State {
             list.EndQuery(t, D3D12_QUERY_TYPE_TIMESTAMP, (index * STAMPS + at) as u32);
         }
     }
-    /// The list closed (its timestamps resolved when all were written) and submitted behind the producer's and the
+    /// The list closed (its timestamps resolved when all were written) and submitted behind the capture's and the
     /// consumer's fences and the inputs' own; its fence signalled. The barriers recorded leave every resource as it was
     /// found, so even a failed eye is submitted.
     unsafe fn submit(&mut self, index: usize, list: &ID3D12GraphicsCommandList, ok: bool, waits: &[(Option<ID3D12Fence>, u64); 2], inputs: [&InputsRef; 2]) {
@@ -878,6 +905,7 @@ impl State {
         if let Ok(l) = list.cast::<ID3D12CommandList>() {
             queue.ExecuteCommandLists(&[Some(l)]);
         }
+        self.lists[index].submit_ms = cvr_xr::tracking::now_ms();
         self.fence_value += 1;
         self.lists[index].fence = self.fence_value;
         let _ = queue.Signal(&fence, self.fence_value);
@@ -1212,11 +1240,9 @@ impl State {
         self.readback = None;
         self.queue = None;
         self.fence = None;
-        self.producer_fence = None;
         self.consumer_fence = None;
         self.list_next = 0;
         self.fence_value = 0;
-        self.producer_value = 0;
         self.consumer_value = 0;
         self.layout = None;
         self.ticks_to_ms = 0.0;
@@ -1280,6 +1306,10 @@ pub fn show_generated() -> bool {
 pub fn generation_ms() -> f64 {
     state().generation_ms
 }
+/// The generations' timeline since the last call.
+pub fn take_timeline() -> Timeline {
+    core::mem::take(&mut state().timeline)
+}
 /// cvr::fsr3::GetStatus.
 pub fn status() -> Status {
     let s = state();
@@ -1291,6 +1321,10 @@ pub fn status() -> Status {
         result.text = c"Off";
     }
     result
+}
+/// cvr::fsr3::ClearFault (the fork's FSR3 page, "Restart FSR3"): a fault no longer stops it.
+pub fn clear_fault() {
+    state().faulted = false;
 }
 /// cvr::fsr3::Poll: the lists the GPU is done with let go of their inputs and capture leases.
 pub fn poll() {
@@ -1327,33 +1361,43 @@ pub fn queue_wait_for_last(queue: *mut c_void) {
         let _ = unsafe { queue.Wait(fence, s.fence_value) };
     }
 }
+/// The last generation while the GPU is not done with it: its fence and the value that ends it.
+pub fn running() -> Option<(ID3D12Fence, u64)> {
+    let s = state();
+    let fence = s.fence.as_ref()?;
+    // SAFETY: the module's live fence.
+    (s.fence_value != 0 && unsafe { fence.GetCompletedValue() } < s.fence_value).then(|| (fence.clone(), s.fence_value))
+}
 /// cvr::fsr3::Output: the frame generated for `serial`'s capture -- in extrapolation, the one extrapolated from it -- per
 /// eye (resting in COPY_SOURCE, the capture's own size and format), or null when there is none.
 pub fn output(eye: usize, serial: u64) -> *mut c_void {
     state().output(eye, serial)
 }
 
-/// cvr::fsr3::Generate: the pair's frame generated on the module's compute queue (behind the producer queue's capture
-/// writes and the last headset copy), the capture lease held by the list until the GPU is done with it -> both eyes'
-/// outputs of `serial` exist.
+/// cvr::fsr3::Generate: the pair's frame generated on the module's compute queue, the capture lease held by the list
+/// until the GPU is done with it -> both eyes' outputs of `serial` exist.
+///
+/// AS THE FORK (its OpenXRFrameLoop.cpp: waits = {readyFence, the capture's value}, {the submit fence, its last value}),
+/// it waits for the capture itself and the last headset copy, and for nothing else. It used to wait for a signal put on
+/// the queue the selection was given: under SteamVR that is the one the session is bound to, so a generation also waited
+/// for whatever the runtime had queued there at the last xrEndFrame, and the headset's copy waited for the generation.
 pub(crate) fn generate(
     device: *mut c_void,
-    producer: *mut c_void,
     colors: [usize; 2],
     inputs: &[Option<InputsRef>; 2],
     serial: u64,
     frame_ms: f64,
     lease: Option<Lease>,
 ) -> bool {
+    let Some((ready, ready_value)) = crate::xr_capture_state::written(serial) else { return false };
     let mut s = state();
     let (Some(in0), Some(in1)) = (&inputs[0], &inputs[1]) else { return false };
     let c0 = colors[0] as *mut c_void;
     let c1 = colors[1] as *mut c_void;
-    // SAFETY: the caller's live device, queue and pictures, or null.
-    let (Some(device), Some(producer), Some(c0), Some(c1)) = (unsafe {
+    // SAFETY: the caller's live device and pictures, or null.
+    let (Some(device), Some(c0), Some(c1)) = (unsafe {
         (
             ID3D12Device::from_raw_borrowed(&device),
-            ID3D12CommandQueue::from_raw_borrowed(&producer),
             ID3D12Resource::from_raw_borrowed(&c0),
             ID3D12Resource::from_raw_borrowed(&c1),
         )
@@ -1390,18 +1434,7 @@ pub(crate) fn generate(
             return false;
         }
         s.layout = Some(requested);
-        if s.producer_fence.is_none() {
-            match device.CreateFence::<ID3D12Fence>(0, D3D12_FENCE_FLAG_NONE) {
-                Ok(f) => s.producer_fence = Some(f),
-                Err(_) => return false,
-            }
-        }
-        s.producer_value += 1;
-        let Some(pf) = s.producer_fence.clone() else { return false };
-        if producer.Signal(&pf, s.producer_value).is_err() {
-            return false;
-        }
-        let waits = [(Some(pf), s.producer_value), (s.consumer_fence.clone(), s.consumer_value)];
+        let waits = [(Some(ready), ready_value), (s.consumer_fence.clone(), s.consumer_value)];
         let index = s.list_next;
         let before = s.fence_value;
         if s.wanted.extrapolation {

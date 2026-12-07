@@ -519,7 +519,8 @@ unsafe extern "C" fn profile_submitted(
 ) {
     // SAFETY: the cycle's batch, the queue and fence of the submission.
     unsafe {
-        cvr_gpu::stage_profile::cvr_gpu_stage_submitted(batch as *const _, queue, fence, value)
+        cvr_gpu::stage_profile::cvr_gpu_stage_submitted(batch as *const _, queue, fence, value);
+        crate::framegen_presenter::copy_submitted(fence, value);
     }
 }
 
@@ -746,6 +747,8 @@ unsafe fn copies(c: &mut CycleCopiesIn, profile: *const c_void) -> bool {
         if c.end.fg_selected && crate::fsr3::enabled() {
             crate::fsr3::queue_wait_for_last(c.end.copy_queue);
         }
+        crate::framegen_presenter::copy_of_generated(c.end.fg_selected && c.end.fg_synthetic);
+        crate::framegen_presenter::mark_copy_queue(c.end.copy_queue, 1);
         cvr_xr::swapchains::cvr_xr_submit_copies(&submit, &mut submitted);
         c.end.captured_read_fence = submitted.read_fence;
 

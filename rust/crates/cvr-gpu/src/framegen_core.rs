@@ -533,6 +533,9 @@ static DEPTH_CAPTURE: AtomicBool = AtomicBool::new(false);
 static AUTO_PACE: AtomicBool = AtomicBool::new(true);
 static PACING_READY: AtomicBool = AtomicBool::new(false);
 static DISPLAY_PERIOD: AtomicI64 = AtomicI64::new(0);
+/// The panel's own period in ns: the shortest predicted one (the fork's panelPeriod). SteamVR predicts two or more of them
+/// while it runs an application below the refresh; a game held to those never comes back up.
+static PANEL_PERIOD: AtomicI64 = AtomicI64::new(0);
 /// When xrWaitFrame last returned (NowMs, f64 bits): the phase of the display cycle the frame cap aims at.
 static DISPLAY_CYCLE_MS: AtomicU64 = AtomicU64::new(0);
 static FPS_CAP: AtomicBool = AtomicBool::new(true);
@@ -1024,22 +1027,37 @@ pub extern "C" fn cvr_framegen_display_period(ns: i64, steam_vr: bool) {
     };
     clock.tick(now, ns as f64 * 1e-6);
     DISPLAY_PERIOD.store(ns, Ordering::Relaxed);
+    let panel = PANEL_PERIOD.load(Ordering::Relaxed);
+    if panel == 0 || ns < panel {
+        PANEL_PERIOD.store(ns, Ordering::Relaxed);
+    }
     f64_store(&DISPLAY_CYCLE_MS, now);
     CYCLE_STEADY.store(clock.steady(), Ordering::Relaxed);
 }
-/// The headset's refresh rate from the last predicted display period (0 before one).
+/// When the last xrWaitFrame returned (cvr_framegen_now_ms's clock): the display cycle running began there.
+pub fn display_cycle_ms() -> f64 {
+    f64_load(&DISPLAY_CYCLE_MS)
+}
+/// The headset's refresh rate: the panel's (0 before a predicted display period).
 pub fn display_hz() -> f64 {
-    let ns = DISPLAY_PERIOD.load(Ordering::Relaxed);
+    let ns = PANEL_PERIOD.load(Ordering::Relaxed);
     if ns > 0 {
         1.0e9 / ns as f64
     } else {
         0.0
     }
 }
-/// The rate the game should render at: the headset's, half of it while frame generation makes every other frame.
+/// The fork's FSR3 (backends 4 interpolation, 5 extrapolation) runs the game free, as the fork did: no lock at half the
+/// refresh, no pacing to two display periods. It generates only where the display has a period to spare
+/// (framegen_presenter.rs select_fsr3).
+fn fsr3_backend() -> bool {
+    matches!(with(|s| s.settings.backend), 4 | 5)
+}
+/// The rate the game should render at: the headset's, half of it while frame generation makes every other frame (not
+/// the fork's FSR3).
 pub fn target_game_hz() -> f64 {
     let hz = display_hz();
-    if cvr_framegen_enabled() {
+    if cvr_framegen_enabled() && !fsr3_backend() {
         hz * 0.5
     } else {
         hz
@@ -1089,55 +1107,35 @@ fn wait(timer: &mut HANDLE, ms: f64) {
 }
 struct Cap {
     timer: HANDLE,
-    released: f64,
-    work: f64,
+    /// The next beat.
+    next: f64,
 }
 // SAFETY: a waitable timer handle, used under its mutex only.
 unsafe impl Send for Cap {}
 static CAP: Mutex<Cap> = Mutex::new(Cap {
     timer: core::ptr::null_mut(),
-    released: 0.0,
-    work: 0.0,
+    next: 0.0,
 });
 
-/// THE GAME RUNS AT THE HEADSET'S RATE AT MOST (xr_fps_cap): the producer held after its Present until its NEXT Present
-/// falls in the middle of a display cycle. A game that cannot reach the refresh is never held. Caller holds the pacing
-/// lock.
+/// THE GAME RUNS AT THE HEADSET'S RATE AT MOST (xr_fps_cap), ON A STEADY BEAT (the fork's CapToDisplay). Upstream aims
+/// the next Present at the middle of a display cycle, counted from xrWaitFrame's return; in the fork's game-paced loop
+/// (cvr-render xr_frame_loop.rs) that return follows the game's own frames. So the beat is one panel period long: a frame
+/// done early waits for it, one done late goes at once and the beat stays where it was, and one late by half a period or
+/// more (a load, a hitch, a game below the refresh) starts it again. A game that cannot reach the refresh is never held.
+/// Caller holds the pacing lock.
 fn cap_to_display(period: i64) {
     let mut s = CAP.lock().unwrap_or_else(|e| e.into_inner());
     let now = now_ms();
-    let cycle = f64_load(&DISPLAY_CYCLE_MS);
     let per = period as f64 * 1e-6;
-    // The XR phase gives the best placement when it is live; with the runtime idle or its cycle callback absent for a
-    // while the producer is kept one headset period from its previous release, so framegen-off still follows the
-    // headset's rate (main's 87693549b).
     if !FPS_CAP.load(Ordering::Relaxed) || period == 0 {
-        s.released = 0.0;
-        s.work = 0.0;
+        s.next = 0.0;
         return;
     }
-    let have_cycle = cycle > 0.0 && now - cycle <= 100.0;
-    // The game's own time from release to the end of its Present, smoothed over about eight frames.
-    if s.released > 0.0 {
-        let w = now - s.released;
-        if w > 0.0 && w < 100.0 {
-            s.work = if s.work > 0.0 {
-                s.work + (w - s.work) * 0.125
-            } else {
-                w
-            };
-        }
+    if s.next <= 0.0 || now > s.next + per * 0.5 {
+        s.next = now;
     }
-    let mut wait_ms = 0.0;
-    if s.work > 0.0 && s.work < per * 0.9 {
-        // The first mid-cycle instant at least half a period away: one period on from a Present already there.
-        if have_cycle {
-            let next = cycle + per * (0.5 + ((now - cycle) / per).ceil());
-            wait_ms = (next - s.work - now).min(per * 2.0);
-        } else {
-            wait_ms = (per - (now - s.released)).min(per * 2.0);
-        }
-    }
+    let wait_ms = s.next - now;
+    s.next += per;
     let rt = runtime();
     if wait_ms > 0.2 {
         wait(&mut s.timer, wait_ms);
@@ -1149,7 +1147,6 @@ fn cap_to_display(period: i64) {
         // SAFETY: as above.
         unsafe { *rt.fps_cap_counts.add(1) += 1 };
     }
-    s.released = now_ms();
 }
 #[no_mangle]
 pub extern "C" fn cvr_framegen_pacing_ready(ready: bool) {
@@ -1407,12 +1404,12 @@ pub extern "C" fn cvr_framegen_pace_rendered_frame() {
     let mut guard = PACE.lock().unwrap_or_else(|e| e.into_inner());
     let timer = &mut *guard;
     let period = DISPLAY_PERIOD.load(Ordering::Relaxed);
-    if !cvr_framegen_enabled() || !AUTO_PACE.load(Ordering::Relaxed) || !PACING_READY.load(Ordering::Relaxed) || period == 0 {
+    if !cvr_framegen_enabled() || fsr3_backend() || !AUTO_PACE.load(Ordering::Relaxed) || !PACING_READY.load(Ordering::Relaxed) || period == 0 {
         timer.phase.reset();
         timer.cadence.reset();
         f64_store(&PACING_INTERVAL_MS, 0.0);
         CyberpunkVR_FramegenThreePeriods.store(0, Ordering::Relaxed);
-        cap_to_display(period);
+        cap_to_display(PANEL_PERIOD.load(Ordering::Relaxed));
         return;
     }
     if RESET_PACING.swap(false, Ordering::Relaxed) {

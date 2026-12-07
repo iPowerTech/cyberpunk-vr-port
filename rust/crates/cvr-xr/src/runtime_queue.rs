@@ -4,6 +4,10 @@
 //! Radeon (its compositor reads the projection images on the bound queue: the game's queue orders the inline and
 //! generated eye copies with those reads) nor with the test marker cvr_xr_game_queue.txt beside the game's exe.
 //!
+//! HIGH, not the fork's NORMAL (its e3f262ea), which was tried here on 2026-12-07 and measured with fpsVR, DLSS5-NR on: the
+//! worst GPU time of a second went from 4.0 to 12.9 ms with no frame generation at all and from 4.2 to 15.7 ms with
+//! FSR3's extrapolation.
+//!
 //! Work recorded on the game's queue for a swapchain image (or anything the runtime's queue reads next) is ordered on
 //! the GPU with order_runtime_after: the game's queue signals the order fence, the runtime's waits for it.
 use core::ffi::c_void;

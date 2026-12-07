@@ -3,7 +3,7 @@
 //! and where the game's Present waited -- read by tools/render_runtime_audit to tell a frame the game delivered late
 //! from one the GPU finished late from one the XR thread did not take.
 use core::ffi::c_void;
-use core::sync::atomic::{AtomicU64, Ordering::*};
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::*};
 use std::collections::VecDeque;
 use std::sync::{Condvar, Mutex};
 
@@ -83,6 +83,22 @@ pub static mut CyberpunkVR_CaptureDoneTrace: [[f64; 4]; 4096] = [[0.0; 4]; 4096]
 #[no_mangle]
 pub static CyberpunkVR_CaptureDoneCount: AtomicU64 = AtomicU64::new(0);
 
+/// The fork's FSR3 asks for the finish times with the diagnostics off too (cvr-render framegen_presenter.rs: whether a
+/// generated frame has a display period of its own).
+pub static WATCH_CAPTURES: AtomicBool = AtomicBool::new(false);
+/// When the GPU finished capture `serial`, among the last eight finished (0: not finished, or not watched).
+pub fn capture_done_ms(serial: u64) -> f64 {
+    let n = CyberpunkVR_CaptureDoneCount.load(Acquire);
+    for i in (n.saturating_sub(8)..n).rev() {
+        // SAFETY: a row the watcher has written and moved on from (the ring holds 4096).
+        let row = unsafe { core::ptr::read_volatile((&raw const CyberpunkVR_CaptureDoneTrace).cast::<[f64; 4]>().add((i % 4096) as usize)) };
+        if row[0] == serial as f64 {
+            return row[2];
+        }
+    }
+    0.0
+}
+
 struct Item {
     fence: ID3D12Fence,
     row: [f64; 4],
@@ -102,7 +118,7 @@ static WAKE: Condvar = Condvar::new();
 /// # Safety
 /// `fence` is a live ID3D12Fence or null.
 pub unsafe fn watch_capture(fence: *mut c_void, serial: u64, capture_ms: f64, value: u64) {
-    if !diagnostics() {
+    if !diagnostics() && !WATCH_CAPTURES.load(Relaxed) {
         return;
     }
     // SAFETY: as the caller vouches; one reference of our own, held while pending (a session restart may release the

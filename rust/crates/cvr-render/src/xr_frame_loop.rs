@@ -1,6 +1,7 @@
 //! THE XR FRAME LOOP'S CYCLE (formerly src/Runtimes/OpenXRFrameLoop.cpp OpenXRManager::FrameThreadMain): the session's
-//! events and the auto calibration, the SteamVR startup wait for the first presented backbuffer, the old pacing wait
-//! for a new captured frame (behind CyberpunkVR_XrPaceByRuntime = 0), xrWaitFrame and xrBeginFrame, the locate
+//! events and the auto calibration, the SteamVR startup wait for the first presented backbuffer, the wait for a picture
+//! the headset has not had (await_picture, the fork's game-paced loop; upstream's old one for a new captured frame stays
+//! behind CyberpunkVR_XrPaceByRuntime = 0 where that does not run), xrWaitFrame and xrBeginFrame, the locate
 //! target, the simulator's recenter, the menu rect and its follow reset, the submit's resources, the views, the head
 //! and the hands, then the cycle's submission (xr_submit.rs), the cycle's rates and the frame-sync event.
 //!
@@ -18,7 +19,10 @@ use cvr_host::log;
 use cvr_xr::input::UiHand;
 use openxr_sys as xr;
 use windows::Win32::Foundation::{HANDLE, WAIT_TIMEOUT};
-use windows::Win32::System::Threading::{SetEvent, Sleep, WaitForSingleObject};
+use windows::Win32::System::Threading::{
+    CreateEventW, CreateWaitableTimerExW, SetEvent, SetWaitableTimer, Sleep, WaitForMultipleObjects, WaitForSingleObject,
+    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS,
+};
 
 use crate::depth_layer::DepthIn;
 use crate::xr_submit::CycleSubmitIn;
@@ -89,6 +93,80 @@ fn one_picture() -> bool {
             || crate::engine_stereo::cvr_engine_stereo_loading_shown())
 }
 
+/// Gameplay on the submit thread: no menu, no single picture (a loading screen).
+fn game_paced() -> bool {
+    // SAFETY: the live controls' getters.
+    crate::xr_manager_loop::cvr_cpp_xr_use_threaded_submit() && unsafe { GetMenuRectMode() == 0 && GetMenuMode() == 0 } && !one_picture()
+}
+/// How long the gate below waits for the game: with none (a load, a hitch) the last frame goes again, so the runtime does
+/// not take the application for hung and the head and the hands stay live.
+const STALL_MS: f64 = 100.0;
+/// THE HEADSET FOLLOWS THE GAME (the fork's game-paced loop, its OpenXRFrameLoop.cpp): a cycle runs for a picture the
+/// headset has not had and for nothing else -- a capture, once the GPU has finished it, or what is left of FSR3's pair,
+/// half a game frame after its first. No frame goes twice: upstream's loop runs at the runtime's rate and sends the last
+/// one again in between, and fpsVR counted those (90 with the game at 77).
+///
+/// A GENERATED FRAME IS A PICTURE TOO: FSR3's interpolation goes out in the very cycle its capture is taken, so it is made
+/// here, before the cycle, which runs once the GPU is done with it (xr_submit.rs prepare_generation). Made inside the
+/// cycle, the headset's copy waited for it, and fpsVR showed GPU frames of 7-9 ms in interpolation alone.
+unsafe fn await_picture(shared: &cvr_xr::events::SessionShared, present_event: *mut c_void) {
+    use crate::xr_capture_state::{fresh, Fresh};
+    /// The capture fence's event and the timer for FSR3's second frame (the system timer can be 15.6 ms).
+    static WAKE: std::sync::LazyLock<[usize; 2]> = std::sync::LazyLock::new(|| {
+        // SAFETY: plain Win32 calls; both live for the process.
+        unsafe {
+            [
+                CreateEventW(None, false, false, None).map_or(0, |e| e.0 as usize),
+                CreateWaitableTimerExW(None, None, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS.0).map_or(0, |t| t.0 as usize),
+            ]
+        }
+    });
+    let [fence_event, timer] = WAKE.map(|h| HANDLE(h as *mut c_void));
+    let until = cvr_xr::tracking::now_ms() + STALL_MS;
+    while !shared.stop_frame_thread.load(Relaxed)
+        && shared.running.load(Relaxed)
+        && game_paced()
+        && cvr_xr::tracking::now_ms() < until
+    {
+        let owed = crate::framegen_presenter::owed();
+        let mut events = vec![HANDLE(present_event)];
+        // the real endpoint of a midpoint goes before any newer capture
+        if !matches!(owed, Some((_, true))) {
+            match fresh(crate::xr_submit::finished_capture()) {
+                Fresh::Ready => match crate::xr_submit::prepare_generation() {
+                    None => return,
+                    // SAFETY: FSR3's fence, held; our event.
+                    Some((fence, value)) => {
+                        if unsafe { fence.SetEventOnCompletion(value, fence_event) }.is_err() {
+                            return;
+                        }
+                        events.push(fence_event);
+                    }
+                },
+                // SAFETY: the capture ring's fence, held; our event.
+                Fresh::Running(fence, value) => {
+                    if unsafe { fence.SetEventOnCompletion(value, fence_event) }.is_ok() {
+                        events.push(fence_event);
+                    }
+                }
+                Fresh::None => {}
+            }
+        }
+        if let Some((left_ms, _)) = owed {
+            if left_ms <= 0.5 {
+                return;
+            }
+            let due = -((left_ms * 10000.0) as i64); // relative, in 100 ns
+            // SAFETY: our timer.
+            if unsafe { SetWaitableTimer(timer, &due, 0, None, None, false) }.is_ok() {
+                events.push(timer);
+            }
+        }
+        // SAFETY: live handles.
+        unsafe { WaitForMultipleObjects(&events, false, 10) };
+    }
+}
+
 /// One cycle of the frame loop (FrameThreadMain); 0.
 ///
 /// # Safety
@@ -144,14 +222,16 @@ unsafe fn cycle(h: &FrameHost, shared: &cvr_xr::events::SessionShared) {
             }
         }
 
-        // The old pacing wait, kept behind the flag (CyberpunkVR_XrPaceByRuntime = 0): a cycle only for a new captured
-        // frame. Never at startup -- until the first submit the loop must run so the views are located and the
-        // Present hook can capture its first frame -- and never on the event alone, which can be an already consumed
-        // frame's: only a changed serial goes on.
+        // Never at startup: until the first submit the loop must run so the views are located and the Present hook can
+        // capture its first frame. The old pacing wait, kept behind the flag (CyberpunkVR_XrPaceByRuntime = 0): a cycle
+        // only for a new captured frame, never on the event alone, which can be an already consumed frame's: only a
+        // changed serial goes on.
         let submission = &cvr_xr::submit_state::SUBMIT;
         let runtime = &cvr_xr::runtime_info::RUNTIME;
         let mono_present_event = submission.mono_present_event();
-        if read(&raw const CyberpunkVR_XrPaceByRuntime) == 0
+        if game_paced() && !mono_present_event.is_null() && crate::xr_submit::cvr_xr_submit_last_serial() != 0 {
+            await_picture(shared, mono_present_event);
+        } else if read(&raw const CyberpunkVR_XrPaceByRuntime) == 0
             && !core_fg::cvr_framegen_enabled()
             && submission.mono_submit_enabled.load(Relaxed)
             && !mono_present_event.is_null()

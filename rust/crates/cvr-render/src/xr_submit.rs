@@ -653,6 +653,75 @@ pub unsafe extern "C" fn cvr_xr_cycle_submit(input: *const CycleSubmitIn) -> boo
     false
 }
 
+/// Whether a cycle reads only captures the GPU has finished: with the runtime on a queue of its own, under SteamVR by
+/// CyberpunkVR_SteamVrFinishedCapture's bit for generation on or off, under the other runtimes without generation.
+pub(crate) fn finished_capture() -> bool {
+    let generating = core_fg::cvr_framegen_enabled();
+    cvr_xr::runtime_queue::has_own()
+        && if cvr_xr::runtime_info::RUNTIME.steamvr.load(Relaxed) {
+            // SAFETY: a live export, read as it changes.
+            let bits = unsafe { read(&*(&raw const crate::xr_cycle_end::CyberpunkVR_SteamVrFinishedCapture)) };
+            bits & if generating { 1 } else { 2 } != 0
+        } else {
+            !generating
+        }
+}
+
+/// The next cycle's capture given to FSR3's interpolation before the cycle (the frame loop's gate, its thread): the
+/// generation still on the GPU, or None when the cycle can run -- it is done, or there is none to make here (the
+/// selection then makes it: another mode, a history to start). Only where a cycle reads finished captures.
+pub(crate) fn prepare_generation() -> Option<(windows::Win32::Graphics::Direct3D12::ID3D12Fence, u64)> {
+    if !finished_capture() || !crate::framegen_presenter::interpolating() {
+        return None;
+    }
+    if let Some(running) = crate::fsr3::running() {
+        return Some(running);
+    }
+    let s = submit();
+    let fence = s.fence_raw();
+    // SAFETY (whole body): the submit's live fence, the exports read as they change; what is taken is released below.
+    unsafe {
+        if fence.is_null() || s.eyes.len() != 2 || read(&*(&raw const CyberpunkVR_StereoSubmit)) == 0 {
+            return None;
+        }
+        let mut taken: crate::xr_capture_state::Taken = core::mem::zeroed();
+        let finished = crate::xr_capture_state::Finished {
+            only: true,
+            buffer: read(&*(&raw const crate::xr_cycle_end::CyberpunkVR_SteamVrFrameBuffer)) != 0,
+        };
+        if !crate::xr_capture_state::take(
+            true,
+            read(&*(&raw const CyberpunkVR_VrcamEyeReuseMax)),
+            core_fg::cvr_framegen_capture_inputs_enabled(),
+            finished,
+            &mut taken,
+        ) {
+            return None;
+        }
+        crate::framegen_presenter::prepare(&CapturedSelectIn {
+            device: read(&*cvr_xr::submit_state::SUBMIT.device.get()),
+            queue: core::ptr::null_mut(),
+            submit_fence: fence,
+            color: taken.texture,
+            second: taken.second,
+            poses: &mut taken.poses,
+            fovs: &mut taken.fovs,
+            pose_ids: &mut taken.pose_ids,
+            serial: &mut taken.serial,
+            captured_ms: &mut taken.capture_ms,
+            inputs: taken.inputs,
+            origin: cvr_xr::tracking::origin_serial(),
+            view_count: 2,
+            main_eye: taken.main_eye,
+            gameplay: taken.hud == 0,
+            hud: taken.hud,
+        });
+        crate::xr_cycle_end::release_captured_read(fence, taken.texture, 0);
+        crate::xr_cycle_end::release_captured_read(fence, taken.second, 0);
+    }
+    crate::fsr3::running()
+}
+
 /// The cycle with its views located: the captured frame, the allocator, the selection, the copies and the end. True
 /// when the frame was accepted; false with what was taken released.
 ///
@@ -689,19 +758,13 @@ unsafe fn cycle_picture(c: &CycleSubmitIn, s: &mut Submit) -> bool {
         depth_layer::cvr_xr_depth_poll();
 
         // THE QUEUES (main's 0.2.4): with the runtime on a queue of its own, a cycle reads only FINISHED captures there
-        // (SteamVR: CyberpunkVR_SteamVrFinishedCapture's bit for generation on or off; the other runtimes without
-        // generation); the others copy on the game's queue, the runtime's ordered after it. Under SteamVR the generation
-        // of a finished capture runs on the runtime's queue too.
+        // (finished_capture); the others copy on the game's queue, the runtime's ordered after it. Under SteamVR the
+        // generation of a finished capture runs on the runtime's queue too.
         let steamvr = cvr_xr::runtime_info::RUNTIME.steamvr.load(Relaxed);
         let own_queue = cvr_xr::runtime_queue::has_own();
         let runtime_queue = if own_queue { cvr_xr::runtime_queue::runtime_queue() } else { c.queue };
         let current_fg = core_fg::cvr_framegen_enabled();
-        let finished_capture = own_queue
-            && if steamvr {
-                read(&*(&raw const crate::xr_cycle_end::CyberpunkVR_SteamVrFinishedCapture)) & if current_fg { 1 } else { 2 } != 0
-            } else {
-                !current_fg
-            };
+        let finished_capture = finished_capture();
         // The other runtimes with generation: the newest capture, generated from and copied on the runtime's queue
         // ordered after it on the GPU (CyberpunkVR_XrGenerateOnRuntimeQueue).
         let newest_on_runtime = own_queue
@@ -777,8 +840,10 @@ unsafe fn cycle_picture(c: &CycleSubmitIn, s: &mut Submit) -> bool {
             }
         }
         // Colour is capture-fence complete; the depth and motion snapshots carry their own producer fences: ordered on
-        // the runtime's queue without a CPU wait or a wait behind the next game frame.
-        if (steamvr && finished_capture) || newest_on_runtime {
+        // the runtime's queue without a CPU wait or a wait behind the next game frame. Not with FSR3, as the fork: only its
+        // generation reads them, on a compute queue that waits for them itself (fsr3.rs submit), and no headset copy does.
+        crate::framegen_presenter::mark_copy_queue(if finished_capture { runtime_queue } else { core::ptr::null_mut() }, 0);
+        if ((steamvr && finished_capture) || newest_on_runtime) && !crate::fsr3::enabled() {
             for input in inputs {
                 if let Some(input) = input.as_ref() {
                     if let (Some(fence), true) = (&input.ready_fence, input.fence_value != 0) {

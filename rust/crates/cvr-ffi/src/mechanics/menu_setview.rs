@@ -749,7 +749,7 @@ fn load_page(m: &mut Menu) {
     }
 }
 fn set_page(m: &mut Menu, i: i32) {
-    if i == m.setv.page || i < 0 || i >= sd::PAGES.len() as i32 {
+    if i == m.setv.page || i < 0 || i >= sd::PAGES.len() as i32 || !sd::shown(i as usize + 1) {
         return;
     }
     flush_all(m);
@@ -781,16 +781,20 @@ pub(super) fn build(m: &mut Menu, p: &Handle, sx: f64, sy: f64, w: f64) {
     let title = m.tx("settings");
     header(p, w, &title);
     m.setv.head = ink::canvas(p, 0.0, 0.0, w, HEAD);
-    let n = sd::PAGES.len();
+    // the pages offered (the fork hides FRAMEGEN), each tab keeping its page's index
+    let pages: Vec<usize> = (1..=sd::PAGES.len()).filter(|&i| sd::shown(i)).collect();
+    let n = pages.len();
     let tw = (w - 2.0 * PAD - (n as f64 - 1.0) * TAB_GAP) / n as f64;
+    // The fork's pages make more tabs than upstream's seven: the names shrink with the tabs, from 34 at seven.
+    let name_size = (34.0 * tw / ((w - 2.0 * PAD - 6.0 * TAB_GAP) / 7.0)).min(34.0);
     PAGE.with(|pc| pc.set(m.setv.page));
     let mut tabs = Vec::new();
-    for i in 1..=n {
-        let x = PAD + (i as f64 - 1.0) * (tw + TAB_GAP);
+    for (slot, &i) in pages.iter().enumerate() {
+        let x = PAD + slot as f64 * (tw + TAB_GAP);
         let bg = k::round_fill(p, x, TAB_Y, tw, TAB_H, k::ICE, 0.04, Some(TAB_H / 2.0));
         let edge = k::round_edge(p, x, TAB_Y, tw, TAB_H, k::ICE, 0.0, Some(TAB_H / 2.0));
         let under = k::rect(p, x + 12.0, TAB_Y + TAB_H - 10.0, tw - 24.0, 4.0, k::YELLOW, 0.0);
-        let txt = k::text(p, x, TAB_Y, tw, TAB_H, &sd::page_name(i), 34.0, k::TEXT, "center", false);
+        let txt = k::text(p, x, TAB_Y, tw, TAB_H, &sd::page_name(i), name_size, k::TEXT, "center", false);
         let page = i as i32 - 1;
         // the selection is read from the page shown (PAGE), the tabs repainted when it changes
         let paint: Paint = Rc::new(move |hover, _| {

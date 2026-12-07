@@ -21,8 +21,8 @@ extern "C" {
 }
 
 /// The pages, in the panel's own tab order.
-pub const PAGE_COUNT: i32 = 7;
-const PAGE_NAMES: [&CStr; 7] = [
+pub const PAGE_COUNT: i32 = 9;
+const PAGE_NAMES: [&CStr; 9] = [
     c"GENERAL",
     c"FRAMEGEN",
     c"HUD",
@@ -30,6 +30,9 @@ const PAGE_NAMES: [&CStr; 7] = [
     c"STEREO",
     c"AVATAR",
     c"OVERLAY",
+    // the fork's pages
+    c"DLSS5-NR",
+    c"FSR3",
 ];
 
 #[derive(Clone, Default)]
@@ -126,13 +129,13 @@ static REC: Mutex<Option<Recorder>> = Mutex::new(None);
 struct Shared {
     requested: i32,
     edits: Vec<Edit>,
-    latest: [Vec<u8>; 7],
+    latest: [Vec<u8>; PAGE_COUNT as usize],
     sequence: u32,
 }
 static SHARED: Mutex<Shared> = Mutex::new(Shared {
     requested: -1,
     edits: Vec::new(),
-    latest: [const { Vec::new() }; 7],
+    latest: [const { Vec::new() }; PAGE_COUNT as usize],
     sequence: 0,
 });
 fn shared() -> std::sync::MutexGuard<'static, Shared> {
@@ -221,7 +224,7 @@ fn record(page: i32, edits: Vec<Edit>, state: &mut LiveControlsUiState) -> (bool
         indent: 0,
     });
     RECORDING.store(true, Release);
-    let changed = if (0..=5).contains(&page) {
+    let changed = if (0..=5).contains(&page) || page == 7 || page == 8 {
         // SAFETY: the snapshot, for the pass.
         unsafe { crate::overlay_panels::cvr_draw_live_controls(state, page, core::ptr::null_mut()) }
     } else if page == 6 {

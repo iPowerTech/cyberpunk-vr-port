@@ -743,7 +743,7 @@ fn section_page(i: usize) -> PageRef {
 }
 fn vr_rows() -> Vec<Row> {
     vrs::use_game_language();
-    (1..=vrs::PAGES.len()).map(|i| Row::new(&format!("vr{i}"), &vrs::page_name(i)).go(move |l, _| holo::push(l, section_page(i)))).collect()
+    (1..=vrs::PAGES.len()).filter(|&i| vrs::shown(i)).map(|i| Row::new(&format!("vr{i}"), &vrs::page_name(i)).go(move |l, _| holo::push(l, section_page(i)))).collect()
 }
 fn settings_page() -> PageRef {
     let t = texts();

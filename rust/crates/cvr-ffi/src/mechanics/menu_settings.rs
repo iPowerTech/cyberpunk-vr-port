@@ -6,8 +6,9 @@ use super::lobby_spawn::{native, native_string, Str};
 use super::menu_locale as loc;
 use crate::script_call::Value;
 
-pub(super) const PAGES: [&str; 7] = ["GENERAL", "FRAMEGEN", "HUD", "CONTROLS", "STEREO", "AVATAR", "OVERLAY"];
-const PAGES_RU: [&str; 7] = ["ОБЩИЕ", "ГЕН. КАДРОВ", "HUD", "УПРАВЛЕНИЕ", "СТЕРЕО", "АВАТАР", "ОВЕРЛЕЙ"];
+// DLSS5-NR and FSR3: the fork's pages (cvr-render ui_rec's 7 and 8)
+pub(super) const PAGES: [&str; 9] = ["GENERAL", "FRAMEGEN", "HUD", "CONTROLS", "STEREO", "AVATAR", "OVERLAY", "DLSS5-NR", "FSR3"];
+const PAGES_RU: [&str; 9] = ["ОБЩИЕ", "ГЕН. КАДРОВ", "HUD", "УПРАВЛЕНИЕ", "СТЕРЕО", "АВАТАР", "ОВЕРЛЕЙ", "DLSS5-NR", "FSR3"];
 
 #[derive(Clone, Debug)]
 pub(super) struct Item {
@@ -29,6 +30,10 @@ pub(super) struct PageRec {
     pub page: i32,
     pub seq: i64,
     pub items: Vec<Item>,
+}
+/// The pages the menus offer (1-based): the fork hides FRAMEGEN (2), its FSR3 page (9) is the front end.
+pub(super) fn shown(i: usize) -> bool {
+    i != 2
 }
 /// D.useGameLanguage.
 pub(super) fn use_game_language() {

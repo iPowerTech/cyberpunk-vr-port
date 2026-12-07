@@ -2281,6 +2281,76 @@ pub unsafe extern "C" fn cvr_draw_live_controls_framegen(state: *mut LiveControl
     changed
 }
 
+/// The fork's FSR3 page: a front end on the same frame generation settings as FRAMEGEN (switched on with an FSR3
+/// backend, the mode is the backend, the optical flow and the generated frames are its flags), as the fork's users
+/// know it.
+fn draw_live_controls_fsr3(st: &mut LiveControlsUiState) -> bool {
+    use cvr_gpu::framegen_core::{FSR3_HIDE, FSR3_NO_OPTICAL_FLOW};
+    let fg = framegen_settings(st);
+    let mut changed = false;
+    let fsr3 = fg.backend == BACKEND_FSR3_INTERPOLATION || fg.backend == BACKEND_FSR3_EXTRAPOLATION;
+    let mut on = fg.enabled && fsr3;
+    if ui::checkbox(c"FSR3 frame generation", &mut on) {
+        fg.enabled = on;
+        if on && !fsr3 {
+            fg.backend = BACKEND_FSR3_INTERPOLATION;
+        }
+        changed = true;
+    }
+    ui::tooltip(
+        c"One frame per eye interpolated between two real frames from the game's motion vectors and depth
+(AMD FidelityFX FSR3). The headset shows it before the real frame. Needs DLSS, DLAA or another
+upscaler that hands the game's motion vectors over.",
+    );
+    ui::begin_disabled(!on);
+    let mut mode = (fg.backend == BACKEND_FSR3_EXTRAPOLATION) as i32;
+    if ui::combo(c"Mode", &mut mode, &[c"Interpolation", c"Extrapolation"]) {
+        fg.backend = if mode == 1 { BACKEND_FSR3_EXTRAPOLATION } else { BACKEND_FSR3_INTERPOLATION };
+        changed = true;
+    }
+    ui::tooltip(
+        c"Interpolation: the frame halfway between two real frames, shown before the second one.
+The real frame waits for it: about half a game frame more latency.
+Extrapolation: the real frame goes at once; half a game frame later the same frame moved
+half a frame ahead along the game's motion vectors. No wait, but a prediction: it misses
+when the motion changes, and what a moving object uncovers is stretched.",
+    );
+    ui::begin_disabled(mode == 1);
+    let mut flow = fg.flags & FSR3_NO_OPTICAL_FLOW == 0;
+    if ui::checkbox(c"Optical flow", &mut flow) {
+        fg.flags = if flow { fg.flags & !FSR3_NO_OPTICAL_FLOW } else { fg.flags | FSR3_NO_OPTICAL_FLOW };
+        changed = true;
+    }
+    ui::tooltip(c"FidelityFX optical flow for what the game's vectors miss (particles, transparencies). Costs GPU time.");
+    ui::end_disabled();
+    let mut show = fg.flags & FSR3_HIDE == 0;
+    if ui::checkbox(c"Show the generated frames", &mut show) {
+        fg.flags = if show { fg.flags & !FSR3_HIDE } else { fg.flags | FSR3_HIDE };
+        changed = true;
+    }
+    ui::tooltip(
+        c"Off: the headset gets only the real frames. Interpolation keeps running: a test of what
+showing its frames costs next to computing them. Extrapolation makes none. Not saved.",
+    );
+    ui::end_disabled();
+    ui::separator();
+    let s = crate::fsr3::status();
+    ui::text_wrapped(c"%s", &[Arg::S(s.text.as_ptr())]);
+    if mode == 1 {
+        ui::text_disabled(c"Extrapolated %llu   Skipped %llu", &[Arg::U(s.extrapolated), Arg::U(s.skipped)]);
+    } else {
+        ui::text_disabled(
+            c"Interpolated %llu   Primed %llu   Skipped %llu",
+            &[Arg::U(s.interpolated), Arg::U(s.primed), Arg::U(s.skipped)],
+        );
+    }
+    if s.faulted && ui::button(c"Restart FSR3") {
+        crate::fsr3::clear_fault();
+    }
+    ui::text_wrapped(c"The FPS overlay (OVERLAY page) shows real, generated and output frames.", &[]);
+    changed
+}
+
 // ---- the live controls: HUD ----------------------------------------------------------------------------------------
 
 /// The HUD section's element combo: `static int element=10;` (the minimap).
@@ -2911,7 +2981,7 @@ fn restart_pending() -> bool {
 /// reuse, the asymmetric projection; then the stereo panel.
 fn draw_live_controls_stereo(st: &mut LiveControlsUiState) -> bool {
     let mut changed = false;
-    crate::neural_render::draw_controls();
+    // DLSS 5 NR has its own page (DLSS5-NR, the fork's), not a section here.
     if ui::collapsing_header(c"PERFORMANCE", DEFAULT_OPEN) {
         let mut stable_empty_pacing = g!(CyberpunkVR_OverlaySkipEmpty) == 0;
         if ui::checkbox(
@@ -2982,6 +3052,34 @@ no depth, the most frames. Engine stereo and the second view are off.",
         if restart_pending() {
             ui::text_colored([1.0, 0.8, 0.35, 1.0], c"Restart the game to apply", &[]);
         }
+        // The fork's switches for single pass (no setting of its own upstream): read on every draw, so they apply at
+        // once, and every launch starts them on -- for measuring them against FSR3 and DLSS5-NR in one session.
+        {
+            use crate::engine_single_pass::CyberpunkVR_EngineSinglePass;
+            use crate::render_moved_exports::CyberpunkVR_SinglePass;
+            let mut single = CyberpunkVR_SinglePass.load(Relaxed) != 0;
+            if ui::checkbox(c"Single-pass stereo", &mut single) {
+                CyberpunkVR_SinglePass.store(single as u32, Relaxed);
+            }
+            ui::tooltip(
+                c"Engine stereo: a right-eye draw goes out with its left partner as one
+view-instanced draw (about 2.5 ms less driver CPU a frame). Needs dxc\\
+dxcompiler.dll and dxil.dll beside the plugin. Applies at once; on at every launch.",
+            );
+            ui::indent();
+            ui::begin_disabled(!single);
+            let mut engine = CyberpunkVR_EngineSinglePass.load(Relaxed) != 0;
+            if ui::checkbox(c"Engine single pass", &mut engine) {
+                CyberpunkVR_EngineSinglePass.store(engine as u32, Relaxed);
+            }
+            ui::tooltip(
+                c"The engine records each stereo chunk once for both eyes instead of twice
+(less render-worker CPU), for the stages whose two eyes draw the same.
+Needs single-pass stereo. Applies at once; on at every launch.",
+            );
+            ui::end_disabled();
+            ui::unindent();
+        }
         // SAFETY: the caller's snapshot.
         changed |= unsafe { cvr_draw_fov_control(st) };
         changed |= ui::slider_float(
@@ -3050,7 +3148,7 @@ OFF: the symmetric frustum sized to the widest half-angle.",
 
 /// DrawLiveControls (Overlay/OverlayInternal.hpp): recenter and save, then the sections -- all of them as tabs
 /// (`section` < 0, the desktop overlay), or the one the VR menu's page asks for (0 GENERAL, 1 FRAMEGEN, 2 HUD,
-/// 3 CONTROLS, 4 STEREO, 5 AVATAR). True when the snapshot changed.
+/// 3 CONTROLS, 4 STEREO, 5 AVATAR; the fork's 7 DLSS5-NR, 8 FSR3). True when the snapshot changed.
 ///
 /// # Safety
 /// `state` is the panel's LiveControlsUiState; `foveated_editing` is null or writable.
@@ -3094,7 +3192,8 @@ pub unsafe extern "C" fn cvr_draw_live_controls(
             changed |= unsafe { cvr_draw_live_controls_general(state, foveated_editing) };
             close();
         }
-        if open(1, c"FRAMEGEN") {
+        // the fork hides FRAMEGEN's tab: its FSR3 page is the front end (the section is still drawn when asked for)
+        if !tabs && open(1, c"FRAMEGEN") {
             // SAFETY: the caller's snapshot.
             changed |= unsafe { cvr_draw_live_controls_framegen(state) };
             close();
@@ -3118,6 +3217,18 @@ pub unsafe extern "C" fn cvr_draw_live_controls(
         }
         if open(5, c"AVATAR") {
             cvr_draw_vr_hands_controls();
+            close();
+        }
+        // the fork's pages (6 is the VR shell's OVERLAY, drawn there)
+        if open(7, c"DLSS5-NR") {
+            crate::neural_render::draw_controls();
+            close();
+        }
+        if open(8, c"FSR3") {
+            // SAFETY: the caller's snapshot.
+            if let Some(st) = unsafe { state.as_mut() } {
+                changed |= draw_live_controls_fsr3(st);
+            }
             close();
         }
         if tabs {

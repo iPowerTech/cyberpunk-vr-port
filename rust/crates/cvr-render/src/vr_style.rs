@@ -232,7 +232,9 @@ fn menu_items() -> Vec<std::ffi::CString> {
 
 /// The VR shell's selected tab: `static int selected=6;` (OVERLAY).
 static SELECTED: AtomicI32 = AtomicI32::new(6);
-const TABS: [&CStr; 7] = [
+/// FRAMEGEN: the fork hides it, its FSR3 tab is the front end.
+const HIDDEN_TAB: i32 = 1;
+const TABS: [&CStr; 9] = [
     c"GENERAL",
     c"FRAMEGEN",
     c"HUD",
@@ -240,6 +242,9 @@ const TABS: [&CStr; 7] = [
     c"STEREO",
     c"AVATAR",
     c"OVERLAY",
+    // the fork's pages
+    c"DLSS5-NR",
+    c"FSR3",
 ];
 
 /// DrawVrShell: the VR menu's window on the canvas -- the title and CLOSE, the game's actions, the settings tabs and
@@ -256,7 +261,7 @@ pub unsafe extern "C" fn cvr_draw_vr_shell(
     // SAFETY: an export of the C++ half, written by tools.
     unsafe {
         let tab = core::ptr::read_volatile(&raw const CyberpunkVR_VrShellTab);
-        if (0..7).contains(&tab) {
+        if (0..TABS.len() as i32).contains(&tab) && tab != HIDDEN_TAB {
             selected = tab;
             core::ptr::write_volatile(&raw mut CyberpunkVR_VrShellTab, -1);
         }
@@ -331,6 +336,9 @@ pub unsafe extern "C" fn cvr_draw_vr_shell(
     let available = imgui::content_region_avail()[0];
     for (i, tab) in TABS.iter().enumerate() {
         let i = i as i32;
+        if i == HIDDEN_TAB {
+            continue;
+        }
         let width = imgui::calc_text_size(tab)[0] + 30.0;
         if i != 0 && occupied + 14.0 + width <= available {
             imgui::same_line(0.0, -1.0);

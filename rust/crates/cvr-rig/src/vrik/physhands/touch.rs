@@ -168,6 +168,7 @@ pub unsafe fn touches_world(side: usize, at_pose: &PxTransform, _s: &Settings, w
         return true;
     }
     if let Some(bs) = body_shapes(side) {
+        let mut other_calls = 0;
         for i in 1..bs.n.min(BODY_SHAPES) {
             if bs.s[i].kind() != px::GEOM_CAPSULE {
                 continue;
@@ -177,6 +178,23 @@ pub unsafe fn touches_world(side: usize, at_pose: &PxTransform, _s: &Settings, w
             let (wq, wp) = compose(&at_pose.q, &at_pose.p, &bs.s[i].local.q, &bs.s[i].local.p);
             let w = PxTransform { q: wq, p: wp };
             let reach = g.half_height + g.radius;
+            // THE FINGERS ON THE OTHER HAND AND ITS GUN, as the palm is asked above. Asked of the palm alone, a hand on them
+            // by its fingers was on something loose: steered at a push's strength and all of the gap a step, it slid and
+            // bounced on it (2026-11-19: 165 jumps over 1 cm in 30 s). Not the forearms, which the other hand does not meet.
+            let mut j = 0;
+            while bs.s[i].part == 1 && j < other_n && other_calls < 48 {
+                let e = &OTHER[j];
+                if OTHER_SCRATCH.s[j].part != 2 && !apart(&w.p, reach, e) {
+                    other_calls += 1;
+                    if let Some((_, depth)) = deep(penetration(gptr(&g), &w, e)) {
+                        if let Some(inf) = info.as_deref_mut() {
+                            *inf = TouchInfo { kind: 3, owner: 1 - side as i32, index: j as i32, simulates: 3, depth };
+                        }
+                        return true;
+                    }
+                }
+                j += 1;
+            }
             let mut j = 0;
             while j < l.n && calls < 96 {
                 let e = &l.s[j];

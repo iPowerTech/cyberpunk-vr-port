@@ -4,7 +4,8 @@
 //!   - In a scene that wants the player's attention (Pacifica's calls, workspots), the player's own ray comes from the
 //!     rendered main view, not the native camera -- for the owner, entity and player the script published within the
 //!     last 750 ms only.
-//!   - A free hand reaching for a thing turns the player's own ray onto it from the eyes (include/Natives/Reach.hpp).
+//!   - A free hand reaching for a thing turns the player's own ray onto it from the eyes (include/Natives/Reach.hpp);
+//!     with nothing reached for, the ray leaves a free hand, along its fingers (the fork's).
 //!   - The manual clue: the physical X edge captured before the scanner's remaps, tied to one live clue, never
 //!     replayed on a new target.
 //!
@@ -256,6 +257,18 @@ fn turn_toward(transform: &mut [f32; 8], point: &[f32; 3]) -> bool {
     true
 }
 
+/// The ray from the pointing hand, when one points: what the hand points at is what the game offers.
+fn from_hand(transform: &mut [f32; 8]) -> bool {
+    let Some((palm, along)) = super::reach::hand_ray() else { return false };
+    let mut t = *transform;
+    t[..3].copy_from_slice(&palm);
+    let turned = turn_toward(&mut t, &core::array::from_fn(|k| palm[k] + along[k]));
+    if turned {
+        *transform = t;
+    }
+    turned
+}
+
 /// Tilt a look-at ray transform (`[pos.xyz, 1, q.xyzw]`) vertically in camera local space by `atan(tangent_y)`
 /// about local +X (`+Y` forward -> `norm(+Y + tangent_y * +Z)`), matching `weapon_aim::center_head_gaze` exactly.
 fn tilt_gaze_pitch(transform: &mut [f32; 8], tangent_y: f32) -> bool {
@@ -324,6 +337,9 @@ pub unsafe extern "C" fn CvrStoryAttentionAfter(user: usize, transform: *mut f32
             if turn_toward(t, &point) {
                 count(&CyberpunkVR_ReachTurns);
             }
+            return;
+        }
+        if on_foot_gameplay && sample.mode == NATIVE && from_hand(t) {
             return;
         }
         // Align REDengine's interaction/looting look-at ray (`TargetingUser_UpdateLookAtRay`) with the unified

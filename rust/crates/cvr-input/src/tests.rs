@@ -867,3 +867,60 @@ fn a_strike_taps_once() {
     assert!(on_it.step(1.0, 2300, 0.05), "struck after it was off");
     assert!(!Strike::NONE.clone().step(2.0, 1000, 0.0), "off");
 }
+
+#[test]
+fn the_free_hands_take_turns_until_one_finds_something() {
+    use crate::pointing::Pointing;
+    const DT: f32 = 1.0 / 90.0;
+    let mut p = Pointing::default();
+    let both = [true, true];
+    assert_eq!(p.step(both, false, DT), Some(1), "the right one first");
+    let turns: alloc::vec::Vec<_> = (0..40).map(|_| p.step(both, false, DT)).collect();
+    assert!(turns.contains(&Some(0)) && turns.contains(&Some(1)));
+    assert!(turns.windows(2).filter(|w| w[0] != w[1]).count() <= 7, "each is tried for a few frames");
+    // the game still names what the other hand pointed at as this one takes over
+    while p.step(both, false, DT) != Some(0) {}
+    assert_eq!(p.step(both, true, DT), Some(0));
+    while p.step(both, false, DT) == Some(0) {}
+    assert!((0..5).all(|_| p.step(both, false, DT) == Some(1)), "that was no find of the left hand's: it did not keep the ray");
+    // a find is kept, through a short miss
+    assert!((0..30).all(|_| p.step(both, true, DT) == Some(1)));
+    assert!((0..30).all(|_| p.step(both, false, DT) == Some(1)));
+    assert!((0..5).any(|_| p.step(both, false, DT) == Some(0)), "and given up after a longer one");
+}
+
+#[test]
+fn only_a_free_hand_points() {
+    use crate::pointing::Pointing;
+    let mut p = Pointing::default();
+    assert!((0..50).all(|_| p.step([true, false], false, 0.011) == Some(0)), "a gun in the right one");
+    assert_eq!(p.step([false, true], true, 0.011), Some(1));
+    assert_eq!(p.step([false, false], true, 0.011), None, "two guns, or both hands on one");
+}
+
+#[test]
+fn a_hand_laid_on_a_device_presses_it_once() {
+    use crate::laid_on::LaidOn;
+    const DT: f32 = 0.01;
+    let mut d = LaidOn::NEW;
+    let frames = |d: &mut LaidOn, offered, contact, n: usize| (0..n).filter(|_| d.step(offered, contact, DT)).count();
+    assert_eq!(frames(&mut d, true, false, 50), 0, "pointed at");
+    let held = frames(&mut d, true, true, 300);
+    assert!((115..=125).contains(&held), "held for the holds, then let go with the hand still on it: {held}");
+    assert_eq!(frames(&mut d, true, false, 10) + frames(&mut d, true, true, 100), 0, "a flicker is the same touch");
+    assert_eq!(frames(&mut d, true, false, 40), 0);
+    assert!(frames(&mut d, true, true, 5) == 5, "a new touch");
+}
+
+#[test]
+fn a_device_that_answered_is_not_pressed_again_under_the_same_hand() {
+    use crate::laid_on::LaidOn;
+    const DT: f32 = 0.01;
+    let mut d = LaidOn::NEW;
+    assert!((0..10).all(|_| d.step(true, true, DT)));
+    assert!(d.step(false, false, DT), "an offer missing for a frame is no answer");
+    assert!(d.step(true, true, DT));
+    assert!((0..40).filter(|_| d.step(false, false, DT)).count() <= 16);
+    assert!((0..200).all(|_| !d.step(true, true, DT)), "offered again with the hand still there: the door stays open");
+    assert!((0..40).all(|_| !d.step(true, false, DT)) && d.step(true, true, DT), "off it and on it again");
+}

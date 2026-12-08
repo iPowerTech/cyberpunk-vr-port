@@ -614,7 +614,8 @@ const WEAPONS: [Binding; 12] = [
     (c"MELEE", c"Swing to strike. Trigger held as the swing starts: strong attack."),
     (c"LEFT TRIGGER + RIGHT GRIP  Swing and let go", c"Throw a melee weapon."),
 ];
-const HANDS: [Binding; 7] = [
+/// The last two are the hand that points (xr_hand_interact).
+const HANDS: [Binding; 9] = [
     (
         c"GRIP  At an item, container, door or device",
         c"Take or use it. Out of reach: squeeze, then pull the hand back.",
@@ -628,6 +629,8 @@ const HANDS: [Binding; 7] = [
     ),
     (c"FOOD or DRINK  At the mouth", c"Eat or drink it, the grip held."),
     (c"GRIP  On your own car's door, hood or trunk", c"Open or shut it by hand, on foot."),
+    (c"HAND  Laid on a door or a switch", c"It presses itself, no button."),
+    (c"GRIP  On someone else's car, or a bike", c"Get in, or on."),
 ];
 const SWIMMING: [Binding; 3] = [
     (
@@ -755,7 +758,8 @@ pub fn draw_bindings() {
     );
     group(c"ON FOOT", &foot_bindings());
     group(c"WEAPONS", &WEAPONS);
-    group(c"HANDS", &HANDS);
+    let points = cvr_settings::fork_controls::current().hand_interact != 0;
+    group(c"HANDS", if points { &HANDS } else { &HANDS[..7] });
     group(c"SWIMMING", &SWIMMING);
     group(c"SCANNER", &SCANNER);
     group(c"D-PAD SHORTCUT", &DPAD);

@@ -548,6 +548,12 @@ pub unsafe fn solve_fingers(st: &Step, s: &Settings, dt_s: f64) {
             lists[side] = Some(&MERGED[side]);
         }
     }
+    // in front of a touch screen a hand meets nothing static, and its fingers bend on nothing
+    for (side, list) in lists.iter_mut().enumerate() {
+        if super::screens::through(side) {
+            *list = None;
+        }
+    }
     let (mut total_calls, mut contacts) = (0i32, 0i32);
     finger_slack = s.skin_margin;
     let dt = (dt_s.clamp(1e-4, 0.1)) as f32;

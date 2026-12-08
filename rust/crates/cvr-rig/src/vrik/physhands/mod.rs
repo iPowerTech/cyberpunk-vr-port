@@ -33,6 +33,7 @@ pub mod near;
 pub mod people;
 pub mod pose;
 pub mod px;
+pub mod screens;
 pub mod seq;
 pub mod settings;
 pub mod shapes;

@@ -1,6 +1,7 @@
 //! The hand's reach in the game (formerly src/Natives/Reach.cpp; include/Natives/Reach.hpp): the point the targeting
 //! looks at while a free hand reaches for a thing, and the interaction button the hand presses. The script module
-//! publishes both (VRReachAim, VRReachUse); the aim point is current for 150 ms, a press for its own short span.
+//! publishes both (VRReachAim, VRReachUse); the aim point is current for 150 ms, a press for its own short span. While
+//! nothing is reached for, the fork's ray from a pointing hand (set_hand_ray), current as long.
 //! VRHandHolds answers whether a hand is busy: the port's own grip, or the support hand of a two-handed weapon.
 use super::env::GetTickCount64;
 use super::gestures::cvr_gestures_port_holds;
@@ -24,11 +25,16 @@ struct Reach {
     point: [f32; 3],
     point_tick: u64,
     use_until: u64,
+    /// A pointing hand's palm and the way its fingers point, the game's world.
+    ray: ([f32; 3], [f32; 3]),
+    ray_tick: u64,
 }
 static REACH: Mutex<Reach> = Mutex::new(Reach {
     point: [0.0; 3],
     point_tick: 0,
     use_until: 0,
+    ray: ([0.0; 3], [0.0; 3]),
+    ray_tick: 0,
 });
 fn reach() -> std::sync::MutexGuard<'static, Reach> {
     REACH.lock().unwrap_or_else(|p| p.into_inner())
@@ -72,6 +78,19 @@ fn set_use(seconds: f32) -> bool {
     true
 }
 
+/// The look-at ray leaves a hand: its palm and the way its fingers point. From the eyes again once no longer told.
+pub fn set_hand_ray(palm: [f32; 3], along: [f32; 3]) {
+    if palm.iter().chain(&along).all(|v| v.is_finite()) {
+        let mut r = reach();
+        r.ray = (palm, along);
+        r.ray_tick = tick();
+    }
+}
+pub fn hand_ray() -> Option<([f32; 3], [f32; 3])> {
+    let r = reach();
+    (r.ray_tick != 0 && tick().wrapping_sub(r.ray_tick) <= STALE_MS).then_some(r.ray)
+}
+
 /// AimPoint: the point while the script gives one.
 pub fn aim_point(point: &mut [f32; 3]) -> bool {
     let r = reach();
@@ -88,6 +107,10 @@ pub fn use_held() -> bool {
 }
 /// HandHolds: the port's own grip on `side`, or the support hand of an active two-handed grip.
 pub fn hand_holds(side: i32) -> bool {
+    hand_took(side) || ((0..=1).contains(&side) && super::physhands::grab::holds_on(side as usize))
+}
+/// hand_holds without the hold on to a surface: the hand has something in it, or on it.
+pub fn hand_took(side: i32) -> bool {
     if !(0..=1).contains(&side) {
         return false;
     }
@@ -99,7 +122,6 @@ pub fn hand_holds(side: i32) -> bool {
             || (CyberpunkVR_TwoHandActive != 0 && side == support)
             || (super::physhands::heldbody::holding_mask() & (1 << side)) != 0
             || super::physhands::adjust::holds_body(s)
-            || super::physhands::grab::holds_on(s)
             || super::physhands::vehicle_hands::busy(s)
     }
 }

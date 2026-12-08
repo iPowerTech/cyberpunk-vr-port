@@ -1508,7 +1508,13 @@
       "Leave the braindance.": "مغادرة البرين دانس.",
       "RIGHT GRIP held  Hand swept straight down": "القبض الأيمن مضغوط  اليد للأسفل مباشرة",
       "Open or close the VR menu.": "فتح قائمة VR أو إغلاقها.",
-      "L3 + R3  Hold 1.5 seconds": "L3 + R3  اضغط مطولًا 1.5 ثانية"
+      "L3 + R3  Hold 1.5 seconds": "L3 + R3  اضغط مطولًا 1.5 ثانية",
+      "HAND  Laid on a door or a switch": "اليد  موضوعة على باب أو مفتاح",
+      "It presses itself, no button.": "يُضغط من تلقاء نفسه دون زر.",
+      "GRIP  On someone else's car, or a bike": "القبض  على سيارة شخص آخر أو دراجة نارية",
+      "Get in, or on.": "اركبها.",
+      "Select what the hand points at": "اختيار ما تشير إليه اليد",
+      "The game offers what a free hand points its fingers at, wherever you look.\nLay a hand on a door or a switch and it presses itself; squeeze the grip on someone else's car or on a bike to get in.\nScreens are worked with the fingertip. Off: the head chooses.": "تعرض اللعبة ما تشير إليه أصابع اليد الحرة أينما نظرت.\nضع يدك على باب أو مفتاح فيُضغط من تلقاء نفسه؛ واضغط القبضة على سيارة شخص آخر أو دراجة نارية لتركبها.\nتُستخدم الشاشات بطرف الإصبع. إيقاف: الرأس هو الذي يختار."
     }
   },
   "cz-cz": {
@@ -3011,7 +3017,13 @@
       "Leave the braindance.": "Opustit braindance.",
       "RIGHT GRIP held  Hand swept straight down": "PRAVÝ GRIP držený  Ruka švihnutá dolů",
       "Open or close the VR menu.": "Otevřít nebo zavřít VR nabídku.",
-      "L3 + R3  Hold 1.5 seconds": "L3 + R3  Držet 1.5 sekundy"
+      "L3 + R3  Hold 1.5 seconds": "L3 + R3  Držet 1.5 sekundy",
+      "HAND  Laid on a door or a switch": "RUKA  Položená na dveřích nebo vypínači",
+      "It presses itself, no button.": "Stiskne se samo, bez tlačítka.",
+      "GRIP  On someone else's car, or a bike": "GRIP  Na cizím autě nebo motorce",
+      "Get in, or on.": "Nasednout.",
+      "Select what the hand points at": "Vybírat to, na co ukazuje ruka",
+      "The game offers what a free hand points its fingers at, wherever you look.\nLay a hand on a door or a switch and it presses itself; squeeze the grip on someone else's car or on a bike to get in.\nScreens are worked with the fingertip. Off: the head chooses.": "Hra nabízí to, na co volná ruka ukazuje prsty, ať se díváš kamkoli.\nPolož ruku na dveře nebo vypínač a stiskne se sám; stiskni úchop na cizím autě nebo motorce a nasedneš.\nObrazovky se ovládají špičkou prstu. Vypnuto: vybírá hlava."
     }
   },
   "de-de": {
@@ -4511,7 +4523,13 @@
       "Leave the braindance.": "Die Braindance verlassen.",
       "RIGHT GRIP held  Hand swept straight down": "RECHTER GRIFF gehalten  Hand gerade nach unten gewischt",
       "Open or close the VR menu.": "Das VR-Menü öffnen oder schließen.",
-      "L3 + R3  Hold 1.5 seconds": "L3 + R3  1.5 Sekunden halten"
+      "L3 + R3  Hold 1.5 seconds": "L3 + R3  1.5 Sekunden halten",
+      "HAND  Laid on a door or a switch": "HAND  Auf eine Tür oder einen Schalter gelegt",
+      "It presses itself, no button.": "Wird von selbst gedrückt, ohne Taste.",
+      "GRIP  On someone else's car, or a bike": "GRIFF  An einem fremden Auto oder einem Motorrad",
+      "Get in, or on.": "Einsteigen oder aufsteigen.",
+      "Select what the hand points at": "Auswählen, worauf die Hand zeigt",
+      "The game offers what a free hand points its fingers at, wherever you look.\nLay a hand on a door or a switch and it presses itself; squeeze the grip on someone else's car or on a bike to get in.\nScreens are worked with the fingertip. Off: the head chooses.": "Das Spiel bietet an, worauf eine freie Hand mit den Fingern zeigt, egal wohin du schaust.\nLeg die Hand auf eine Tür oder einen Schalter, und er wird von selbst gedrückt; drück den Griff an einem fremden Auto oder einem Motorrad, um einzusteigen.\nBildschirme bedienst du mit der Fingerspitze. Aus: der Kopf wählt."
     }
   },
   "es-es": {
@@ -6011,7 +6029,13 @@
       "Leave the braindance.": "Salir de la braindance.",
       "RIGHT GRIP held  Hand swept straight down": "GATILLO LATERAL DERECHO mantenido  Mano barrida hacia abajo",
       "Open or close the VR menu.": "Abrir o cerrar el menú de RV.",
-      "L3 + R3  Hold 1.5 seconds": "L3 + R3  Mantener 1.5 segundos"
+      "L3 + R3  Hold 1.5 seconds": "L3 + R3  Mantener 1.5 segundos",
+      "HAND  Laid on a door or a switch": "MANO  Apoyada en una puerta o un interruptor",
+      "It presses itself, no button.": "Se pulsa solo, sin botón.",
+      "GRIP  On someone else's car, or a bike": "GATILLO LATERAL  En el coche de otro o en una moto",
+      "Get in, or on.": "Subir.",
+      "Select what the hand points at": "Seleccionar lo que señala la mano",
+      "The game offers what a free hand points its fingers at, wherever you look.\nLay a hand on a door or a switch and it presses itself; squeeze the grip on someone else's car or on a bike to get in.\nScreens are worked with the fingertip. Off: the head chooses.": "El juego ofrece lo que una mano libre señala con los dedos, mires donde mires.\nApoya la mano en una puerta o un interruptor y se pulsa solo; aprieta el agarre en el coche de otro o en una moto para subir.\nLas pantallas se usan con la yema del dedo. Desactivado: elige la cabeza."
     }
   },
   "es-mx": {
@@ -7511,7 +7535,13 @@
       "Leave the braindance.": "Salir de la braindance.",
       "RIGHT GRIP held  Hand swept straight down": "GATILLO LATERAL DERECHO mantenido  Mano bajada de golpe",
       "Open or close the VR menu.": "Abrir o cerrar el menú de RV.",
-      "L3 + R3  Hold 1.5 seconds": "L3 + R3  Mantener 1.5 segundos"
+      "L3 + R3  Hold 1.5 seconds": "L3 + R3  Mantener 1.5 segundos",
+      "HAND  Laid on a door or a switch": "MANO  Apoyada en una puerta o un interruptor",
+      "It presses itself, no button.": "Se presiona solo, sin botón.",
+      "GRIP  On someone else's car, or a bike": "GATILLO LATERAL  En el auto de otro o en una moto",
+      "Get in, or on.": "Subir.",
+      "Select what the hand points at": "Seleccionar lo que señala la mano",
+      "The game offers what a free hand points its fingers at, wherever you look.\nLay a hand on a door or a switch and it presses itself; squeeze the grip on someone else's car or on a bike to get in.\nScreens are worked with the fingertip. Off: the head chooses.": "El juego ofrece lo que una mano libre señala con los dedos, mires donde mires.\nApoya la mano en una puerta o un interruptor y se presiona solo; aprieta el agarre en el auto de otro o en una moto para subir.\nLas pantallas se usan con la yema del dedo. Desactivado: elige la cabeza."
     }
   },
   "fr-fr": {
@@ -9011,7 +9041,13 @@
       "Leave the braindance.": "Quitter la braindance.",
       "RIGHT GRIP held  Hand swept straight down": "GÂCHETTE LATÉRALE DROITE maintenue  Main balayée vers le bas",
       "Open or close the VR menu.": "Ouvrir ou fermer le menu VR.",
-      "L3 + R3  Hold 1.5 seconds": "L3 + R3  Maintenir 1.5 seconde"
+      "L3 + R3  Hold 1.5 seconds": "L3 + R3  Maintenir 1.5 seconde",
+      "HAND  Laid on a door or a switch": "MAIN  Posée sur une porte ou un interrupteur",
+      "It presses itself, no button.": "Il s'actionne tout seul, sans bouton.",
+      "GRIP  On someone else's car, or a bike": "GÂCHETTE LATÉRALE  Sur la voiture d'un autre ou une moto",
+      "Get in, or on.": "Monter à bord.",
+      "Select what the hand points at": "Sélectionner ce que la main désigne",
+      "The game offers what a free hand points its fingers at, wherever you look.\nLay a hand on a door or a switch and it presses itself; squeeze the grip on someone else's car or on a bike to get in.\nScreens are worked with the fingertip. Off: the head chooses.": "Le jeu propose ce qu'une main libre désigne du doigt, où que vous regardiez.\nPosez la main sur une porte ou un interrupteur et il s'actionne tout seul ; serrez la prise sur la voiture d'un autre ou une moto pour monter.\nLes écrans s'utilisent du bout du doigt. Désactivé : la tête choisit."
     }
   },
   "hu-hu": {
@@ -10508,7 +10544,13 @@
       "Leave the braindance.": "Kilépés a braindance-ből.",
       "RIGHT GRIP held  Hand swept straight down": "JOBB MARKOLATGOMB tartva  Kéz egyenesen lefelé",
       "Open or close the VR menu.": "A VR menü megnyitása vagy bezárása.",
-      "L3 + R3  Hold 1.5 seconds": "L3 + R3  Tartás 1.5 másodpercig"
+      "L3 + R3  Hold 1.5 seconds": "L3 + R3  Tartás 1.5 másodpercig",
+      "HAND  Laid on a door or a switch": "KÉZ  Ajtóra vagy kapcsolóra téve",
+      "It presses itself, no button.": "Magától megnyomódik, gomb nélkül.",
+      "GRIP  On someone else's car, or a bike": "MARKOLATGOMB  Másvalaki autóján vagy motoron",
+      "Get in, or on.": "Beszállás, felszállás.",
+      "Select what the hand points at": "Annak kijelölése, amire a kéz mutat",
+      "The game offers what a free hand points its fingers at, wherever you look.\nLay a hand on a door or a switch and it presses itself; squeeze the grip on someone else's car or on a bike to get in.\nScreens are worked with the fingertip. Off: the head chooses.": "A játék azt kínálja fel, amire a szabad kéz ujjai mutatnak, bárhová nézel.\nTedd a kezed egy ajtóra vagy kapcsolóra, és magától megnyomódik; szorítsd meg a markolatot másvalaki autóján vagy egy motoron a beszálláshoz.\nA képernyőket az ujjheggyel kezeled. Kikapcsolva: a fej választ."
     }
   },
   "it-it": {
@@ -12027,7 +12069,13 @@
       "Leave the braindance.": "Uscire dalla braindance.",
       "RIGHT GRIP held  Hand swept straight down": "GRILLETTO LATERALE DESTRO tenuto  Mano abbassata di scatto",
       "Open or close the VR menu.": "Aprire o chiudere il menu VR.",
-      "L3 + R3  Hold 1.5 seconds": "L3 + R3  Tieni 1.5 secondi"
+      "L3 + R3  Hold 1.5 seconds": "L3 + R3  Tieni 1.5 secondi",
+      "HAND  Laid on a door or a switch": "MANO  Appoggiata su una porta o un interruttore",
+      "It presses itself, no button.": "Si preme da solo, senza tasti.",
+      "GRIP  On someone else's car, or a bike": "GRILLETTO LATERALE  Su un'auto altrui o una moto",
+      "Get in, or on.": "Salire a bordo.",
+      "Select what the hand points at": "Seleziona ciò che la mano indica",
+      "The game offers what a free hand points its fingers at, wherever you look.\nLay a hand on a door or a switch and it presses itself; squeeze the grip on someone else's car or on a bike to get in.\nScreens are worked with the fingertip. Off: the head chooses.": "Il gioco propone ciò che una mano libera indica con le dita, ovunque tu guardi.\nAppoggia la mano su una porta o un interruttore e si preme da solo; stringi la presa su un'auto altrui o una moto per salire.\nGli schermi si usano con la punta del dito. Spento: sceglie la testa."
     }
   },
   "jp-jp": {
@@ -13524,7 +13572,13 @@
       "Leave the braindance.": "ブレインダンスを終了。",
       "RIGHT GRIP held  Hand swept straight down": "右グリップを握る  手を真下に振る",
       "Open or close the VR menu.": "VRメニューを開閉。",
-      "L3 + R3  Hold 1.5 seconds": "L3 + R3  1.5秒長押し"
+      "L3 + R3  Hold 1.5 seconds": "L3 + R3  1.5秒長押し",
+      "HAND  Laid on a door or a switch": "手  ドアやスイッチに当てる",
+      "It presses itself, no button.": "ボタンなしで自動的に押される。",
+      "GRIP  On someone else's car, or a bike": "グリップ  他人の車やバイクで",
+      "Get in, or on.": "乗り込む。",
+      "Select what the hand points at": "手が指すものを選ぶ",
+      "The game offers what a free hand points its fingers at, wherever you look.\nLay a hand on a door or a switch and it presses itself; squeeze the grip on someone else's car or on a bike to get in.\nScreens are worked with the fingertip. Off: the head chooses.": "どこを見ていても、空いている手の指が指すものをゲームが選びます。\nドアやスイッチに手を当てると自動的に押されます。他人の車やバイクでグリップを握ると乗り込みます。\n画面は指先で操作します。オフ：頭の向きで選びます。"
     }
   },
   "kr-kr": {
@@ -15021,7 +15075,13 @@
       "Leave the braindance.": "브레인댄스 나가기.",
       "RIGHT GRIP held  Hand swept straight down": "오른쪽 그립 쥔 채  손을 아래로 쓸기",
       "Open or close the VR menu.": "VR 메뉴 열기 / 닫기.",
-      "L3 + R3  Hold 1.5 seconds": "L3 + R3  1.5초 누르기"
+      "L3 + R3  Hold 1.5 seconds": "L3 + R3  1.5초 누르기",
+      "HAND  Laid on a door or a switch": "손  문이나 스위치에 대기",
+      "It presses itself, no button.": "버튼 없이 저절로 눌립니다.",
+      "GRIP  On someone else's car, or a bike": "그립  다른 사람의 차나 오토바이에서",
+      "Get in, or on.": "탑승하기.",
+      "Select what the hand points at": "손이 가리키는 것을 선택",
+      "The game offers what a free hand points its fingers at, wherever you look.\nLay a hand on a door or a switch and it presses itself; squeeze the grip on someone else's car or on a bike to get in.\nScreens are worked with the fingertip. Off: the head chooses.": "어디를 보든 빈손의 손가락이 가리키는 것을 게임이 제시합니다.\n문이나 스위치에 손을 대면 저절로 눌립니다. 다른 사람의 차나 오토바이에서 그립을 쥐면 탑승합니다.\n화면은 손끝으로 조작합니다. 끄면 머리 방향으로 선택합니다."
     }
   },
   "pl-pl": {
@@ -16524,7 +16584,13 @@
       "Leave the braindance.": "Opuść braindance.",
       "RIGHT GRIP held  Hand swept straight down": "PRAWY GRIP trzymany  Dłoń szybko w dół",
       "Open or close the VR menu.": "Otwórz lub zamknij menu VR.",
-      "L3 + R3  Hold 1.5 seconds": "L3 + R3  Przytrzymaj 1.5 sekundy"
+      "L3 + R3  Hold 1.5 seconds": "L3 + R3  Przytrzymaj 1.5 sekundy",
+      "HAND  Laid on a door or a switch": "DŁOŃ  Położona na drzwiach lub przełączniku",
+      "It presses itself, no button.": "Wciska się sam, bez przycisku.",
+      "GRIP  On someone else's car, or a bike": "GRIP  Na cudzym aucie lub motocyklu",
+      "Get in, or on.": "Wsiądź.",
+      "Select what the hand points at": "Wybieraj to, co wskazuje dłoń",
+      "The game offers what a free hand points its fingers at, wherever you look.\nLay a hand on a door or a switch and it presses itself; squeeze the grip on someone else's car or on a bike to get in.\nScreens are worked with the fingertip. Off: the head chooses.": "Gra proponuje to, co wolna dłoń wskazuje palcami, gdziekolwiek patrzysz.\nPołóż dłoń na drzwiach lub przełączniku, a wciśnie się sam; ściśnij chwyt na cudzym aucie lub motocyklu, aby wsiąść.\nEkrany obsługuje się opuszkiem palca. Wyłączone: wybiera głowa."
     }
   },
   "pt-br": {
@@ -18024,7 +18090,13 @@
       "Leave the braindance.": "Sair da braindance.",
       "RIGHT GRIP held  Hand swept straight down": "PEGADA DIREITA segurada  Mão baixada de uma vez",
       "Open or close the VR menu.": "Abrir ou fechar o menu de RV.",
-      "L3 + R3  Hold 1.5 seconds": "L3 + R3  Segurar 1.5 segundo"
+      "L3 + R3  Hold 1.5 seconds": "L3 + R3  Segurar 1.5 segundo",
+      "HAND  Laid on a door or a switch": "MÃO  Apoiada em uma porta ou interruptor",
+      "It presses itself, no button.": "É acionado sozinho, sem botão.",
+      "GRIP  On someone else's car, or a bike": "PEGADA  No carro de outra pessoa ou em uma moto",
+      "Get in, or on.": "Entrar ou montar.",
+      "Select what the hand points at": "Selecionar o que a mão aponta",
+      "The game offers what a free hand points its fingers at, wherever you look.\nLay a hand on a door or a switch and it presses itself; squeeze the grip on someone else's car or on a bike to get in.\nScreens are worked with the fingertip. Off: the head chooses.": "O jogo oferece o que uma mão livre aponta com os dedos, para onde quer que você olhe.\nApoie a mão em uma porta ou interruptor e ele é acionado sozinho; aperte a pegada no carro de outra pessoa ou em uma moto para entrar.\nAs telas são usadas com a ponta do dedo. Desligado: a cabeça escolhe."
     }
   },
   "ru-ru": {
@@ -19002,7 +19074,13 @@
       "Leave the braindance.": "Выйти из брейнданса.",
       "RIGHT GRIP held  Hand swept straight down": "ПРАВЫЙ ГРИП зажат  Рука резко вниз",
       "Open or close the VR menu.": "Открыть или закрыть VR-меню.",
-      "L3 + R3  Hold 1.5 seconds": "L3 + R3  Удерживать 1.5 секунды"
+      "L3 + R3  Hold 1.5 seconds": "L3 + R3  Удерживать 1.5 секунды",
+      "HAND  Laid on a door or a switch": "РУКА  На двери или выключателе",
+      "It presses itself, no button.": "Нажимается сам, без кнопки.",
+      "GRIP  On someone else's car, or a bike": "ГРИП  На чужой машине или мотоцикле",
+      "Get in, or on.": "Сесть.",
+      "Select what the hand points at": "Выбирать то, на что указывает рука",
+      "The game offers what a free hand points its fingers at, wherever you look.\nLay a hand on a door or a switch and it presses itself; squeeze the grip on someone else's car or on a bike to get in.\nScreens are worked with the fingertip. Off: the head chooses.": "Игра предлагает то, на что свободная рука указывает пальцами, куда бы вы ни смотрели.\nПоложите руку на дверь или выключатель, и он нажмётся сам; сожмите грип на чужой машине или мотоцикле, чтобы сесть.\nС экранами работают кончиком пальца. Выключено: выбирает голова."
     }
   },
   "th-th": {
@@ -20499,7 +20577,13 @@
       "Leave the braindance.": "ออกจากเบรนแดนซ์",
       "RIGHT GRIP held  Hand swept straight down": "กดกริปขวาค้าง  ปัดมือลงตรง ๆ",
       "Open or close the VR menu.": "เปิดหรือปิดเมนู VR",
-      "L3 + R3  Hold 1.5 seconds": "L3 + R3  กดค้าง 1.5 วินาที"
+      "L3 + R3  Hold 1.5 seconds": "L3 + R3  กดค้าง 1.5 วินาที",
+      "HAND  Laid on a door or a switch": "มือ  วางบนประตูหรือสวิตช์",
+      "It presses itself, no button.": "กดเองโดยไม่ต้องใช้ปุ่ม",
+      "GRIP  On someone else's car, or a bike": "กริป  ที่รถของคนอื่นหรือมอเตอร์ไซค์",
+      "Get in, or on.": "ขึ้นรถ",
+      "Select what the hand points at": "เลือกสิ่งที่มือชี้",
+      "The game offers what a free hand points its fingers at, wherever you look.\nLay a hand on a door or a switch and it presses itself; squeeze the grip on someone else's car or on a bike to get in.\nScreens are worked with the fingertip. Off: the head chooses.": "เกมเสนอสิ่งที่นิ้วของมือที่ว่างชี้อยู่ ไม่ว่าคุณจะมองไปทางไหน\nวางมือบนประตูหรือสวิตช์แล้วจะกดเอง บีบกริปที่รถของคนอื่นหรือมอเตอร์ไซค์เพื่อขึ้นรถ\nใช้ปลายนิ้วกับหน้าจอ ปิด: เลือกด้วยศีรษะ"
     }
   },
   "tr-tr": {
@@ -21996,7 +22080,13 @@
       "Leave the braindance.": "Braindance'ten çık.",
       "RIGHT GRIP held  Hand swept straight down": "SAĞ KAVRAMA basılı  El hızla aşağı",
       "Open or close the VR menu.": "VR menüsünü aç veya kapat.",
-      "L3 + R3  Hold 1.5 seconds": "L3 + R3  1.5 saniye basılı tut"
+      "L3 + R3  Hold 1.5 seconds": "L3 + R3  1.5 saniye basılı tut",
+      "HAND  Laid on a door or a switch": "EL  Kapıya veya anahtara konmuş",
+      "It presses itself, no button.": "Düğmesiz, kendiliğinden basılır.",
+      "GRIP  On someone else's car, or a bike": "KAVRAMA  Başkasının arabasında veya motosiklette",
+      "Get in, or on.": "Bin.",
+      "Select what the hand points at": "Elin gösterdiğini seç",
+      "The game offers what a free hand points its fingers at, wherever you look.\nLay a hand on a door or a switch and it presses itself; squeeze the grip on someone else's car or on a bike to get in.\nScreens are worked with the fingertip. Off: the head chooses.": "Oyun, nereye bakarsan bak, boştaki elin parmaklarıyla gösterdiğini sunar.\nElini bir kapıya veya anahtara koy, kendiliğinden basılır; binmek için başkasının arabasında veya motosiklette kavramayı sık.\nEkranlar parmak ucuyla kullanılır. Kapalı: baş seçer."
     }
   },
   "ua-ua": {
@@ -23499,7 +23589,13 @@
       "Leave the braindance.": "Вийти з брейнденсу.",
       "RIGHT GRIP held  Hand swept straight down": "ПРАВИЙ ГРИП стиснуто  Рука різко вниз",
       "Open or close the VR menu.": "Відкрити або закрити VR-меню.",
-      "L3 + R3  Hold 1.5 seconds": "L3 + R3  Утримувати 1.5 секунди"
+      "L3 + R3  Hold 1.5 seconds": "L3 + R3  Утримувати 1.5 секунди",
+      "HAND  Laid on a door or a switch": "РУКА  На дверях або вимикачі",
+      "It presses itself, no button.": "Натискається сам, без кнопки.",
+      "GRIP  On someone else's car, or a bike": "ГРИП  На чужому авто чи мотоциклі",
+      "Get in, or on.": "Сісти.",
+      "Select what the hand points at": "Вибирати те, на що вказує рука",
+      "The game offers what a free hand points its fingers at, wherever you look.\nLay a hand on a door or a switch and it presses itself; squeeze the grip on someone else's car or on a bike to get in.\nScreens are worked with the fingertip. Off: the head chooses.": "Гра пропонує те, на що вільна рука вказує пальцями, куди б ви не дивилися.\nПокладіть руку на двері або вимикач, і він натиснеться сам; стисніть грип на чужому авто чи мотоциклі, щоб сісти.\nЕкранами керують кінчиком пальця. Вимкнено: вибирає голова."
     }
   },
   "zh-cn": {
@@ -24996,7 +25092,13 @@
       "Leave the braindance.": "退出超梦。",
       "RIGHT GRIP held  Hand swept straight down": "按住右握持  手向正下方挥动",
       "Open or close the VR menu.": "打开或关闭 VR 菜单。",
-      "L3 + R3  Hold 1.5 seconds": "L3 + R3  按住 1.5 秒"
+      "L3 + R3  Hold 1.5 seconds": "L3 + R3  按住 1.5 秒",
+      "HAND  Laid on a door or a switch": "手  放在门或开关上",
+      "It presses itself, no button.": "无需按键，自动按下。",
+      "GRIP  On someone else's car, or a bike": "握持  在他人的车或摩托车上",
+      "Get in, or on.": "上车。",
+      "Select what the hand points at": "选择手所指的目标",
+      "The game offers what a free hand points its fingers at, wherever you look.\nLay a hand on a door or a switch and it presses itself; squeeze the grip on someone else's car or on a bike to get in.\nScreens are worked with the fingertip. Off: the head chooses.": "无论看向哪里，游戏都会提供空着的手用手指所指的目标。\n把手放在门或开关上即会自动按下；在他人的车或摩托车上握紧握持键即可上车。\n屏幕用指尖操作。关闭：由头部方向选择。"
     }
   },
   "zh-tw": {
@@ -26493,7 +26595,13 @@
       "Leave the braindance.": "離開超夢。",
       "RIGHT GRIP held  Hand swept straight down": "按住右握持  手向正下方揮動",
       "Open or close the VR menu.": "開啟或關閉 VR 選單。",
-      "L3 + R3  Hold 1.5 seconds": "L3 + R3  按住 1.5 秒"
+      "L3 + R3  Hold 1.5 seconds": "L3 + R3  按住 1.5 秒",
+      "HAND  Laid on a door or a switch": "手  放在門或開關上",
+      "It presses itself, no button.": "無需按鍵，自動按下。",
+      "GRIP  On someone else's car, or a bike": "握持  在他人的車或機車上",
+      "Get in, or on.": "上車。",
+      "Select what the hand points at": "選擇手所指的目標",
+      "The game offers what a free hand points its fingers at, wherever you look.\nLay a hand on a door or a switch and it presses itself; squeeze the grip on someone else's car or on a bike to get in.\nScreens are worked with the fingertip. Off: the head chooses.": "無論看向哪裡，遊戲都會提供空著的手用手指所指的目標。\n把手放在門或開關上即會自動按下；在他人的車或機車上握緊握持鍵即可上車。\n螢幕用指尖操作。關閉：由頭部方向選擇。"
     }
   }
 }

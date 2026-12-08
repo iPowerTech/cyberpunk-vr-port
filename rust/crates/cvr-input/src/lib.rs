@@ -1603,6 +1603,98 @@ pub mod strike {
     }
 }
 
+/// WHICH HAND THE GAME LOOKS ALONG. The engine has one look-at ray; it leaves a free hand, and with both free the two take
+/// turns until one finds something. That one keeps it while it goes on finding, and through a short miss: a gap between two
+/// buttons, a thin edge.
+pub mod pointing {
+    /// The game answers a ray a frame or two after it is cast: what it says sooner is still the other hand's answer.
+    const SETTLE_S: f32 = 0.03;
+    const TRY_S: f32 = 0.06;
+    const KEEP_S: f32 = 0.35;
+
+    #[derive(Clone, Copy, Debug, Default, PartialEq)]
+    pub struct Pointing {
+        hand: Option<usize>,
+        held: f32,
+        missed: f32,
+        found: bool,
+    }
+    impl Pointing {
+        fn with(hand: Option<usize>) -> Pointing {
+            Pointing { hand, held: 0.0, missed: 0.0, found: false }
+        }
+        /// Each frame: the hands free to point (0 left, 1 right), whether the game looks at something now. The hand the ray
+        /// leaves, the right one first.
+        pub fn step(&mut self, free: [bool; 2], found: bool, dt: f32) -> Option<usize> {
+            let Some(hand) = self.hand.filter(|&h| free[h]) else {
+                *self = Self::with([1, 0].into_iter().find(|&h| free[h]));
+                return self.hand;
+            };
+            self.held += dt;
+            if found && self.held >= SETTLE_S {
+                self.found = true;
+                self.missed = 0.0;
+                return self.hand;
+            }
+            self.missed += dt;
+            if free[1 - hand] && self.missed > if self.found { KEEP_S } else { TRY_S } {
+                *self = Self::with(Some(1 - hand));
+            }
+            self.hand
+        }
+    }
+}
+
+/// A HAND LAID ON A DEVICE PRESSES IT, once. The press is held a while, as many of the game's interactions are holds, and is
+/// not made again until the hand has been off it: not when the game takes its offer back and makes it again with the hand
+/// still there (a door just opened offers to be closed; a braindance ended offers to be played).
+pub mod laid_on {
+    const HOLD_S: f32 = 1.2;
+    /// Off for this long is off: the contact flickers as a hand settles on a surface.
+    const OFF_S: f32 = 0.3;
+    /// The offer gone for this long is the answer to the press.
+    const ANSWER_S: f32 = 0.15;
+
+    #[derive(Clone, Copy, Debug, Default, PartialEq)]
+    pub struct LaidOn {
+        on: bool,
+        held: f32,
+        off: f32,
+        gone: f32,
+        done: bool,
+    }
+    impl LaidOn {
+        pub const NEW: LaidOn = LaidOn { on: false, held: 0.0, off: 0.0, gone: 0.0, done: false };
+        /// A hand is on it, or was a moment ago.
+        pub fn on(&self) -> bool {
+            self.on
+        }
+        /// Each frame: whether the game offers a device, whether a hand is on that device. True while the button is down.
+        pub fn step(&mut self, offered: bool, contact: bool, dt: f32) -> bool {
+            if !offered {
+                self.gone += dt;
+                self.done |= self.gone > ANSWER_S;
+                return self.on && !self.done;
+            }
+            self.gone = 0.0;
+            if contact {
+                self.off = 0.0;
+                if !self.on {
+                    *self = LaidOn { on: true, ..Self::NEW };
+                }
+            } else {
+                self.off += dt;
+                if self.off > OFF_S {
+                    *self = Self::NEW;
+                }
+            }
+            self.held += dt;
+            self.done |= self.held > HOLD_S;
+            self.on && !self.done
+        }
+    }
+}
+
 /// A JUMP WITHOUT A THUMB: both hands flicked up together, the way a person mimes a hop. One unbroken climb of both, from
 /// below the shoulders to the setting's height, far enough, quick enough and side by side. The numbers are measured (the
 /// fork's CyberpunkVRPort_Jump, 2026-10): seated the hands rise 0.22-0.30 m in 132-152 ms, standing 0.36-0.39 m in 212-280.

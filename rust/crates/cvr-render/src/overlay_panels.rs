@@ -3346,6 +3346,12 @@ Not with the free hand's grip held, nor in a vehicle.",
         changed |= ui::slider_float(c"Jump hand speed", &mut fork.jump_gesture_speed, JUMP_SPEED_MIN, JUMP_SPEED_MAX, c"%.1f m/s");
         ui::tooltip(c"How fast both hands must go up. Higher = only a quick, decisive swing jumps.");
     }
+    changed |= checkbox_int(c"Select what the hand points at", &mut fork.hand_interact);
+    ui::tooltip(
+        c"The game offers what a free hand points its fingers at, wherever you look.
+Lay a hand on a door or a switch and it presses itself; squeeze the grip on someone else's car or on a bike to get in.
+Screens are worked with the fingertip. Off: the head chooses.",
+    );
     changed
 }
 

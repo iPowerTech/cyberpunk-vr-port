@@ -457,6 +457,7 @@ pub unsafe fn before_simulate(sc: P, dt: f32) {
             }
         }
         loose_met[side] = meet;
+        super::screens::step(side, &to, &global_pose(actor[side]), &origin, &s, tick);
         {
             let (palm_f, finger_f, gun_f, fore_f) = hand_filters(side, meet);
             set_filter(side, &palm_f, &gun_f, &finger_f, &fore_f);
@@ -507,7 +508,7 @@ pub unsafe fn before_simulate(sc: P, dt: f32) {
         if (!hold_grip || two_hand) && climb_on[side] {
             climb_on[side] = false;
             cvr_host::vlog!("[physhands] {} hand lets go (the grip opened 150 ms ago)\n", if side == 1 { "right" } else { "left" });
-        } else if !two_hand && !grab_on[side] && !climb_on[side] && (press_fresh || caught) && s.climb != 0 && holding & (1 << side) == 0 {
+        } else if !two_hand && !grab_on[side] && !climb_on[side] && (press_fresh || caught) && s.climb != 0 && holding & (1 << side) == 0 && !super::screens::through(side) {
             let feature = hold_feature(side, &body_now, &origin);
             if feature != Feature::None {
                 for k in 0..3 {

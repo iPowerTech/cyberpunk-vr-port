@@ -16,6 +16,8 @@ use red4ext_abi::handle::Handle;
 use red4ext_abi::rtti::{Class, IType, RttiKind};
 use std::sync::Mutex;
 
+mod touch;
+
 type R<T> = Result<T, String>;
 type V3 = [f64; 3];
 
@@ -500,6 +502,8 @@ struct WHand {
     pos: Option<V3>,
     ray: Option<(V3, V3)>,
     palm: Option<(V3, V3)>,
+    /// The palm and the way the fingers point.
+    fingers: Option<(V3, V3)>,
     rel: Option<V3>,
     vel: Option<V3>,
     grip: bool,
@@ -558,6 +562,7 @@ struct World {
     swallow: Option<Swallow>,
     lit: Option<(Thing, i32)>,
     said_outline: bool,
+    touch: touch::Touch,
 }
 
 struct State {
@@ -595,6 +600,7 @@ fn with<T>(f: impl FnOnce(&mut State) -> T) -> T {
             swallow: None,
             lit: None,
             said_outline: false,
+            touch: Default::default(),
         },
     });
     f(s)
@@ -804,6 +810,14 @@ fn offers() -> (Option<u64>, bool) {
     })();
     (owner, hub)
 }
+/// What the game looks at now, null for nothing.
+fn look_at(pl: &Handle) -> Handle {
+    let targeting = super::game_system("GetTargetingSystem");
+    if targeting.is_null() {
+        return targeting;
+    }
+    h(&targeting, "GetLookAtObject", &[Value::Handle(pl), Value::Bool(false), Value::Bool(false)]).unwrap_or_else(|_| Handle::null())
+}
 /// Loot, containers and devices: what a hand can take or use.
 fn usable(e: &Handle) -> bool {
     is_a(e, "gameItemDropObject") || is_a(e, "gameItemObject") || is_a(e, "gameLootContainerBase") || is_a(e, "Device")
@@ -933,6 +947,7 @@ fn hands(w: &mut World, pl: &Handle, dt: f64) -> R<()> {
         let hd = &mut w.hands[hand - 1];
         hd.pos = None;
         hd.palm = None;
+        hd.fingers = None;
         hd.ray = None;
         // SAFETY: the palm's read.
         let mp = unsafe { cvr_rig::vrik::hand_body::palm_model_pos(hand == 2) };
@@ -944,6 +959,7 @@ fn hands(w: &mut World, pl: &Handle, dt: f64) -> R<()> {
             // SAFETY: as above.
             let r = q64(unsafe { cvr_rig::vrik::hand_body::palm_model_rot(hand == 2) });
             hd.palm = Some((add(pos, qrot(pq, qrot(r, PALM_AT[hand - 1]))), qrot(pq, qrot(r, PALM_OUT[hand - 1]))));
+            hd.fingers = Some((pos, touch::fingers(hand, pq, r)));
         }
         let mut grip = 0.0;
         let was = hd.rel.take();
@@ -1398,6 +1414,8 @@ fn world_update(w: &mut World, dt: f64, marks: &mut [Option<Mark>; 2]) {
         fly(w, &pl, marks);
         return;
     }
+    let looked_at = look_at(&pl);
+    touch::frame(w, &pl, &looked_at, dt);
     // A hold keeps its hand and its thing while the grip is closed; otherwise each free hand chooses.
     let mut chosen: Option<(usize, Thing, Kind)> = None;
     let held = w.target.as_ref().filter(|t| t.locked && w.hands[t.hand - 1].grip && !w.hands[t.hand - 1].busy);
@@ -1414,7 +1432,8 @@ fn world_update(w: &mut World, dt: f64, marks: &mut [Option<Mark>; 2]) {
         for hand in 1..=2 {
             let hd = &w.hands[hand - 1];
             if !(hd.grip && hd.grip_prev) {
-                if let Some((i, kind, by)) = choose(w, hd) {
+                // what the fingers point at is not given up for a device the palm faces
+                if let Some((i, kind, by)) = choose(w, hd).filter(|c| c.1 == Kind::Near || w.things[c.0].far || !w.touch.found) {
                     let sc = if kind == Kind::Near { 0.0 } else { 10.0 } + by;
                     if score.is_none_or(|s| sc < s) {
                         chosen = Some((hand, w.things[i].clone(), kind));
@@ -1427,6 +1446,7 @@ fn world_update(w: &mut World, dt: f64, marks: &mut [Option<Mark>; 2]) {
     let Some((hand, thing, how)) = chosen else {
         w.target = None;
         aim(w, None);
+        touch::point(w, &looked_at, dt);
         return;
     };
     // a distant hover must not lock the very grip edge that takes a prop at the palm (Reach may run before the hands)
@@ -1451,16 +1471,7 @@ fn world_update(w: &mut World, dt: f64, marks: &mut [Option<Mark>; 2]) {
     aim(w, thing.pos);
     // The game's word on it, a frame after the ray is on it.
     let (owner, hub) = offers();
-    let targeting_held = super::game_system("GetTargetingSystem");
-    let targeting = targeting_held.instance;
-    let looked = if targeting.is_null() {
-        None
-    } else {
-        // SAFETY: the targeting system with the player held.
-        unsafe { call_handle(targeting, "GetLookAtObject", &[Value::Handle(&pl), Value::Bool(false), Value::Bool(false)]) }
-            .filter(|o| !o.is_null())
-            .and_then(|o| entity_id(&o).ok())
-    };
+    let looked = if looked_at.is_null() { None } else { entity_id(&looked_at).ok() };
     // What the grip would take: this thing, or the one beside it the game keeps its loot prompt on.
     let offered = if owner == Some(thing.id) || (hub && looked == Some(thing.id)) {
         Some(thing.clone())
@@ -1582,7 +1593,7 @@ pub(in crate::mechanics) fn hold(point: V3, seconds: f64) {
 pub(in crate::mechanics) fn hand_busy(hand: usize, near_pickup: bool) -> bool {
     with(|s| {
         let w = &s.world;
-        if w.flight.as_ref().is_some_and(|f| f.hand == hand) {
+        if w.flight.as_ref().is_some_and(|f| f.hand == hand) || w.touch.busy(hand, near_pickup) {
             return true;
         }
         let Some(t) = w.target.as_ref().filter(|t| t.hand == hand) else { return false };

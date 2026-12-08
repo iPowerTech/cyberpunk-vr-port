@@ -119,7 +119,7 @@ static SECTIONS: &[Section] = &[
             e(&["b"], "Arm cyberware", Some("with empty hands, out and away"), false),
             e(&["ls_press", "+", "lg", "hold"], "Cyberware", Some("Sandevistan, Berserk, overclock"), false),
             e(&["rg", "+", "rs_press", "hold"], "Combat gadget", Some("hold both to aim, let go to throw"), false),
-            e(&["lg", "/", "rg"], "Take / use", Some("the hand at the thing; far ones: squeeze and pull back"), true),
+            e(&["lg", "/", "rg"], "Take / use", Some("the hand at the thing; far ones: squeeze and pull back; a door or a switch: just touch it"), true),
             e(&["swing"], "Melee", Some("swing the weapon"), true),
             e(&["lt", "+", "rg", "throw"], "Throw a melee weapon", Some("hold LT, grip it, throw and open the hand"), false),
         ],

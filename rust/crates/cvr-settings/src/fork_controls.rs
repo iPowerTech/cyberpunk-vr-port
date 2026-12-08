@@ -33,6 +33,8 @@ pub struct ForkControls {
     pub engine_haptics: f32,
     /// The controller taps when a hand's body is stopped by this much or more (m/s): 0 never.
     pub contact_haptic_speed: f32,
+    /// What a free hand points at is what the game offers, and a hand laid on a device presses it.
+    pub hand_interact: i32,
 }
 
 pub const CONTACT_SPEED_MIN: f32 = 0.05;
@@ -60,6 +62,7 @@ impl ForkControls {
         bike_throttle_full_deg: BIKE_THROTTLE_FULL_DEFAULT,
         engine_haptics: 0.0,
         contact_haptic_speed: CONTACT_SPEED_MIN,
+        hand_interact: 1,
     };
     /// One line of vrport.ini: true when it was one of these keys.
     ///
@@ -77,6 +80,7 @@ impl ForkControls {
             || read(c"xr_bike_throttle_full_deg = %f", ptr(&mut self.bike_throttle_full_deg))
             || read(c"xr_vehicle_engine_haptics = %f", ptr(&mut self.engine_haptics))
             || read(c"xr_contact_haptic_speed = %f", ptr(&mut self.contact_haptic_speed))
+            || read(c"xr_hand_interact = %d", ptr(&mut self.hand_interact))
     }
     pub fn clamped(self) -> ForkControls {
         let d = Self::DEFAULT;
@@ -94,6 +98,7 @@ impl ForkControls {
             } else {
                 within(self.contact_haptic_speed, CONTACT_SPEED_MIN, 1.0, d.contact_haptic_speed)
             },
+            hand_interact: i32::from(self.hand_interact != 0),
         }
     }
     /// Its lines of vrport.ini.
@@ -102,7 +107,7 @@ impl ForkControls {
         let text = format!(
             "xr_swap_x_a={}\nxr_scanner_button={}\nxr_jump_gesture={}\nxr_jump_gesture_height={:.2}\nxr_jump_gesture_speed={:.2}\n\
              xr_bike_twist_throttle={}\nxr_bike_throttle_full_deg={:.1}\nxr_vehicle_engine_haptics={:.3}\n\
-             xr_contact_haptic_speed={:.3}\n",
+             xr_contact_haptic_speed={:.3}\nxr_hand_interact={}\n",
             v.swap_x_a,
             v.scanner_button,
             v.jump_gesture,
@@ -112,6 +117,7 @@ impl ForkControls {
             v.bike_throttle_full_deg,
             v.engine_haptics,
             v.contact_haptic_speed,
+            v.hand_interact,
         );
         CString::new(text).unwrap_or_default()
     }
@@ -151,16 +157,17 @@ mod tests {
             bike_throttle_full_deg: 45.0,
             engine_haptics: 1.25,
             contact_haptic_speed: 0.2,
+            hand_interact: 0,
         };
         let mut back = ForkControls::DEFAULT;
-        assert_eq!(parse(&mut back, v.ini_text().to_str().unwrap()), 9);
+        assert_eq!(parse(&mut back, v.ini_text().to_str().unwrap()), 10);
         assert_eq!(back, v);
         assert_eq!(ForkControls::DEFAULT.clamped(), ForkControls::DEFAULT);
     }
     #[test]
     fn one_key_is_not_another_and_the_values_are_kept_in_range() {
         let mut v = ForkControls::DEFAULT;
-        assert_eq!(parse(&mut v, "xr_jump_gesture_height = -2\nxr_jump_gesture_speed=99\nxr_swap_x_a=7\nxr_bike_body_lean=1"), 3);
+        assert_eq!(parse(&mut v, "xr_jump_gesture_height = -2\nxr_jump_gesture_speed=99\nxr_swap_x_a=7\nxr_bike_body_lean=1\nxr_hand_interact_axis=0"), 3);
         assert_eq!(v.jump_gesture, 1, "xr_jump_gesture is not read from the longer keys");
         let v = v.clamped();
         assert_eq!((v.jump_gesture_height, v.jump_gesture_speed, v.swap_x_a), (JUMP_HEIGHT_MIN, JUMP_SPEED_MAX, SWAP_XA_TO_TAKE));

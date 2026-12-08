@@ -1060,6 +1060,15 @@ pub fn cvr_anim_wheel_blend(hand: i32) -> f32 {
     // SAFETY: one float of the wheel's state, read whole (a frame late at worst, as the C++ atomic was).
     unsafe { core::ptr::read_volatile(&raw const WHEEL[index].blend) }
 }
+/// A hand away from the wheel: not holding it, not within reach to take it, not letting go of it; 0 left, 1 right.
+pub fn hand_away(hand: i32) -> bool {
+    if !(0..=1).contains(&hand) {
+        return false;
+    }
+    // SAFETY: the wheel's state, read on the thread that writes it (the pose hook's).
+    let w = unsafe { &*(&raw const WHEEL[1 - hand as usize]) };
+    !w.engaged && !w.at_wheel && w.blend <= 0.0
+}
 #[no_mangle]
 pub unsafe extern "C" fn cvr_anim_wheel_hands_off(hand: i32) -> bool {
     // A hand on the rim is solved to its place there, so the arm stays ours.

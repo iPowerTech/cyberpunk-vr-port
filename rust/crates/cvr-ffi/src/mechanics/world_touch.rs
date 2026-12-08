@@ -22,6 +22,8 @@ use red4ext_abi::rtti::{Class, IType, RttiKind};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
+mod face;
+
 type R<T> = Result<T, String>;
 type V4 = [f64; 4];
 
@@ -213,10 +215,16 @@ struct Source {
     owner: String,
     key: String,
     drop_point: bool,
+    /// The mesh it is drawn on (face.rs).
+    bound: Option<String>,
 }
 
 fn widget_components(owner: &Handle) -> Vec<Handle> {
     crate::engine_objects::entity_components_of(owner, CName::hashed("WorldWidgetComponent"))
+}
+/// A device worked with the fingertip: it has a screen that takes a touch.
+pub(in crate::mechanics) fn has_screen(device: &Handle) -> bool {
+    widget_components(device).iter().any(|c| m::<bool>(c, "IsEnabled", &[]).unwrap_or(false) && scene_widget(c).is_ok_and(|s| s.0))
 }
 fn centre_of(c: &Handle) -> R<V4> {
     Ok(v4(m::<[[f32; 4]; 4]>(c, "GetLocalToWorld", &[])?[3]))
@@ -289,9 +297,14 @@ fn resolve(s: &mut State, view: V4) -> R<Vec<Source>> {
             continue;
         }
         for c in widget_components(&owner) {
-            if m::<bool>(&c, "IsEnabled", &[])? && scene_widget(&c)?.0 && dist_sq(centre_of(&c)?, view) < 2.25 {
-                let key = format!("{}/{}", entry.key, name_text(&c)?);
-                result.push(Source { component: c, owner: entry.key.clone(), key, drop_point: entry.drop_point });
+            if m::<bool>(&c, "IsEnabled", &[])? && scene_widget(&c)?.0 {
+                let d2 = dist_sq(centre_of(&c)?, view);
+                // a mesh-bound screen's component can sit far off its glass
+                let bound = if d2 < face::REACH_SQ { face::binding(&c) } else { None };
+                if d2 < 2.25 || bound.is_some() {
+                    let key = format!("{}/{}", entry.key, name_text(&c)?);
+                    result.push(Source { component: c, owner: entry.key.clone(), key, drop_point: entry.drop_point, bound });
+                }
             }
         }
     }
@@ -569,6 +582,7 @@ struct Panel {
     key: String,
     owner: String,
     contact: Option<Profile>,
+    bound: Option<String>,
 }
 struct Hover {
     control: Handle,
@@ -586,6 +600,7 @@ struct State {
     clock: std::time::Instant,
     error: Option<String>,
     clicks: u32,
+    faces: face::Faces,
 }
 // SAFETY: the handles are made, used and dropped on the game's main thread, where the mechanics tick.
 unsafe impl Send for State {}
@@ -930,6 +945,7 @@ fn discover(s: &mut State, view: V4) -> R<()> {
                     key: source.key,
                     owner: source.owner,
                     contact: source.drop_point.then_some(DROP_POINT),
+                    bound: source.bound,
                 });
             }
         }
@@ -1001,6 +1017,16 @@ struct Chosen {
     button: Option<usize>,
 }
 
+/// A screen's outward normal: the native UI geometry is X/Z with the front -Y by default; a custom face vector decides front
+/// and back.
+fn screen_normal(c: &Handle, matrix: &[V4; 4]) -> R<Option<[f64; 3]>> {
+    let (_, custom, face) = scene_widget(c)?;
+    let face = if custom { face } else { [0.0, -1.0, 0.0] };
+    let normal: [f64; 3] = core::array::from_fn(|k| (0..3).map(|a| matrix[a][k] * face[a]).sum());
+    let n = (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
+    Ok((n > 0.001).then(|| normal.map(|v| v / n)))
+}
+
 fn step(s: &mut State, dt: f64) -> R<()> {
     let p = allowed()?;
     if p.is_null() {
@@ -1014,6 +1040,7 @@ fn step(s: &mut State, dt: f64) -> R<()> {
         s.walked_at = -1e9;
         s.walked_from = None;
         s.player_id = Some(id);
+        s.faces = face::Faces::default();
     }
     // SAFETY: the view pose's read.
     let view = v4(unsafe { cvr_rig::vrik::hand_body::view_world_pos() });
@@ -1029,30 +1056,25 @@ fn step(s: &mut State, dt: f64) -> R<()> {
             continue;
         }
         let matrix = m::<[[f32; 4]; 4]>(c, "GetLocalToWorld", &[])?.map(v4);
-        let centre = matrix[3];
+        // a screen drawn on a mesh takes its glass's centre and normal once they are found (face.rs)
+        let glass = s.faces.glass(&panel.key, &matrix);
+        if let Some(mesh) = panel.bound.as_ref().filter(|_| s.faces.pending(&panel.key) && dist_sq(matrix[3], view) < face::REACH_SQ) {
+            if let Some(own) = screen_normal(c, &matrix)? {
+                // SAFETY: the diagnostic capture's flag.
+                unsafe { cvr_rig::vrik::calibration::set_diag_capture(true) };
+                s.faces.look(&panel.key, mesh, c, &matrix, view, own, dt);
+            }
+        }
+        let centre = glass.map_or(matrix[3], |g| g.0);
         if dist_sq(centre, view) >= 2.25 {
             continue;
         }
         // SAFETY: the diagnostic capture's flag.
         unsafe { cvr_rig::vrik::calibration::set_diag_capture(true) };
-        // The native UI geometry is X/Z with the front -Y by default; a custom face vector decides front and back.
-        let (_, custom, face) = scene_widget(c)?;
-        let (x, y, z) = (matrix[0], matrix[1], matrix[2]);
-        let normal = if custom {
-            [
-                x[0] * face[0] + y[0] * face[1] + z[0] * face[2],
-                x[1] * face[0] + y[1] * face[1] + z[1] * face[2],
-                x[2] * face[0] + y[2] * face[1] + z[2] * face[2],
-            ]
-        } else {
-            [-y[0], -y[1], -y[2]]
-        };
-        let n = (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
-        if n <= 0.001 {
-            continue;
-        }
-        let normal = [(normal[0] / n) as f32, (normal[1] / n) as f32, (normal[2] / n) as f32, 0.0];
+        let Some(normal) = (if let Some(g) = glass { Some(g.1) } else { screen_normal(c, &matrix)? }) else { continue };
+        let normal = [normal[0] as f32, normal[1] as f32, normal[2] as f32, 0.0];
         let centre_f = [centre[0] as f32, centre[1] as f32, centre[2] as f32, centre[3] as f32];
+        cvr_rig::vrik::physhands::screens::note([centre_f[0], centre_f[1], centre_f[2]], [normal[0], normal[1], normal[2]]);
         // SAFETY: the component, held.
         let samples = unsafe { cvr_rig::vrik::world_touch::pointer(c, centre_f, normal) };
         for hand in 0..2 {
@@ -1185,6 +1207,7 @@ pub(in crate::mechanics) fn tick(dt: f32) {
         clock: std::time::Instant::now(),
         error: None,
         clicks: 0,
+        faces: face::Faces::default(),
     });
     match step(s, f64::from(dt).max(0.0)) {
         Ok(()) => {

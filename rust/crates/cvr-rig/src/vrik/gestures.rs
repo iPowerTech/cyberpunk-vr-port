@@ -362,7 +362,8 @@ pub fn owns_hand(side: i32) -> bool {
 #[no_mangle]
 pub unsafe extern "C" fn cvr_gestures_apply(buffer: *mut u8) {
     CyberpunkVR_GestureMode = [0, 0];
-    if buffer.is_null() || g_VRBind != 4 || g_isInVehicle {
+    // in a car the gestures are for a hand away from the wheel (below); on a bike there are none
+    if buffer.is_null() || g_VRBind != 4 || (g_isInVehicle && super::wheel_grab::cvr_anim_wheel_mounted_bike()) {
         return;
     }
     let controls = INPUT.load(Ordering::Acquire);
@@ -393,6 +394,12 @@ pub unsafe extern "C" fn cvr_gestures_apply(buffer: *mut u8) {
         if owned {
             STATE[s] = STATE0;
             CyberpunkVR_GestureMode[s] = 0;
+            continue;
+        }
+        // IN A CAR a hand away from the wheel points on the grip as on foot; one that holds the wheel, or is within reach to
+        // take it, keeps the driving's fingers (cvr_anim_wheel_fingers)
+        if g_isInVehicle && !super::wheel_grab::hand_away(side) {
+            STATE[s] = STATE0;
             continue;
         }
         let ringed = super::xinput::FINGER_RINGED[s].load(Ordering::Relaxed);

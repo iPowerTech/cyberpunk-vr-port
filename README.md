@@ -128,6 +128,10 @@ Food and drink go into the inventory at the hip, or are eaten / drunk at the mou
 screens, keypads and lift panels. A grenade is taken from the belt with a grip: click that hand's stick to pull the pin
 (button types: hold its trigger), then throw it.
 
+**Pointing:** the game offers what a free hand points its fingers at, wherever you look. A hand laid on a door or a
+switch presses it, with no button; a grip on someone else's car, or on a bike, gets in. Your own car's doors are opened by
+hand, and **A** gets in. F10 &rarr; CONTROLS &rarr; *Select what the hand points at* gives the choice back to the head.
+
 **Two pistols:** **B** drops the right magazine, a tap of **Y** the left one; swing the hand down to load it.
 
 ### Driving

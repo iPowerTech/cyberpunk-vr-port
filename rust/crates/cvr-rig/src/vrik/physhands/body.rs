@@ -354,6 +354,11 @@ pub unsafe fn hand_filters(side: usize, loose: bool) -> ([u32; 4], [u32; 4], [u3
         mask_f &= !safe_to_drop(mask_f, &enclosed[side]);
         fore_mask &= !safe_to_drop(fore_mask, &enclosed[side]);
     }
+    if super::screens::through(side) {
+        mask &= !census.group_static;
+        mask_f &= !census.group_static;
+        fore_mask &= !census.group_static;
+    }
     let weapon = [gun_group as u32, (gun_group >> 32) as u32, 0, 0];
     let forearm = [fore_group as u32, (fore_group >> 32) as u32, fore_mask as u32, (fore_mask >> 32) as u32];
     if self_on[side] {

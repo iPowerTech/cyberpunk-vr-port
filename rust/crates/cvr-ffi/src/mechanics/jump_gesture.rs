@@ -8,9 +8,17 @@ use std::time::Instant;
 
 unsafe extern "C" {
     fn cvr_cpp_xr_get_shared_slot(slot: i32) -> f32;
+    static g_hasWeaponEquipped: bool;
 }
-/// The right and the left grip held, a vehicle.
-const BUSY_SLOTS: [i32; 3] = [49, 155, 31];
+/// A vehicle, or a grip held: not the one of the hand with the gun, which xr_weapon_grip_hold keeps closed.
+fn busy() -> bool {
+    // SAFETY: reads of the shared block (0 when it is not there) and of plain state.
+    unsafe {
+        let held = |slot: i32| cvr_cpp_xr_get_shared_slot(slot) > 0.5;
+        let gun = core::ptr::read_volatile(&raw const g_hasWeaponEquipped).then(|| cvr_rig::vrik::weapon_arm::cvr_anim_weapon_in_left_hand());
+        held(31) || (held(49) && gun != Some(false)) || (held(155) && gun != Some(true))
+    }
+}
 
 fn sample() -> Option<Sample> {
     let place = |name: &str, args: &[Value]| native::<[f32; 4]>(name, args).filter(|v| v[3] > 0.5);
@@ -29,9 +37,7 @@ pub(super) fn tick() {
     let mut state = STATE.lock().unwrap_or_else(|p| p.into_inner());
     let (gesture, epoch) = state.get_or_insert_with(|| (JumpGesture::default(), Instant::now()));
     let fork = cvr_settings::fork_controls::current();
-    // SAFETY: reads of the shared block (0 when it is not there).
-    let busy = BUSY_SLOTS.iter().any(|&s| unsafe { cvr_cpp_xr_get_shared_slot(s) } > 0.5);
-    let sample = if fork.jump_gesture == 0 || busy { None } else { sample() };
+    let sample = if fork.jump_gesture == 0 || busy() { None } else { sample() };
     let Some(s) = sample else {
         gesture.reset();
         return;

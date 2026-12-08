@@ -63,6 +63,7 @@ extern "C" fn write_default_subsystems(file: *mut c_void) {
     unsafe {
         crate::foveated::cvr_foveated_write_settings(file, crate::foveated::Settings::default());
         crate::eye_gaze::write_settings(file, crate::eye_gaze::Settings::default());
+        crate::foveated_fsr::write_settings(file, 0);
         crate::vrs::cvr_vrs_write_settings(file, crate::vrs::Settings::default());
         crate::hidden_area::cvr_hidden_area_write_settings(
             file,
@@ -153,7 +154,7 @@ pub extern "C" fn cvr_init_runtime_paths() {
     lc_set!(xrBikeHeadOffsetY, 0.0);
     lc_set!(xrBikeHeadOffsetZ, 0.0);
     lc_set!(xrWheelGrab, 1);
-    lc_set!(xrWheelRadius, 0.28);
+    lc_set!(xrWheelRadius, 0.13);
     lc_set!(xrWheelSteerMaxDeg, cvr_settings::wheel_range::WHEEL_FULL_LOCK_DEFAULT);
     lc_set!(xrBikeBarLockDeg, cvr_settings::wheel_range::BIKE_BAR_LOCK_DEFAULT);
     lc_set!(xrBikeBodyLean, cvr_settings::wheel_range::BIKE_BODY_LEAN_DEFAULT);
@@ -225,10 +226,14 @@ pub extern "C" fn cvr_ensure_live_control_file_exists() {
     w(c"xr_threaded_submit=-1\n");
     w(c"xr_stage_replay=0\nxr_submit_chain=1\nxr_defer_present=1\nxr_gt_skip_render_queue=0\nxr_submit_chain_rev=1\n");
     w(c"xr_force_fov=0\n");
+    // The game pinned to the 3D V-Cache die at Load (cvr-ffi vcache_affinity.rs); 0 leaves the affinity alone.
+    w(c"xr_vcache_affinity=1\n");
     w(c"xr_menu_rect=0\n");
     w(c"xr_menu_fov=65.0\n");
     w(c"xr_menu_follow_deg=60.0\n");
     w(c"xr_hud_stereo_depth=1\n");
+    w(c"xr_hud_fov=70.0\n");
+    w(c"xr_hud_glow=0.0\n");
     w(c"xr_3dof_movement=0\n");
     w(c"xr_roomscale_movement=1\n");
     w(c"xr_tracked_body_rotation=0\n");
@@ -253,8 +258,8 @@ pub extern "C" fn cvr_ensure_live_control_file_exists() {
     w(&format(c"xr_sharpmix=%.1f\n", &[Arg::F(0.0)])); // cvr::sharpen::DefaultAmount
     // 0 auto: DLSS preset K for Performance / Ultra Performance on GPUs without FP8 (dlss_presets.rs); 1 DLSS's own; 2 K
     w(c"xr_dlss_preset=0\n");
-    // the engine's adaptive VRS luminance cutoff (engine_vrs.rs); 0 the engine's own 0.025
-    w(c"xr_vrs_adaptive_cutoff=0.2\n");
+    // the engine's adaptive VRS luminance cutoff (engine_vrs.rs); 0 off (every tile 1x1)
+    w(c"xr_vrs_adaptive_cutoff=0\n");
     (r.write_default_subsystems)(file.as_ptr());
     let mut w = |text: &core::ffi::CStr| file.puts(text);
     w(c"xr_mono_cascades=1\n");

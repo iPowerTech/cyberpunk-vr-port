@@ -561,6 +561,8 @@ pub(crate) unsafe fn cycle_copies(c: &mut CycleCopiesIn) -> bool {
 /// As cycle_copies; `profile` the cycle's batch or null.
 unsafe fn copies(c: &mut CycleCopiesIn, profile: *const c_void) -> bool {
     use core::sync::atomic::Ordering::Relaxed;
+    use windows::core::Interface as _;
+    use windows::Win32::Graphics::Direct3D12::ID3D12Fence;
     // SAFETY (whole body): as the caller promises.
     unsafe {
         let view_count = c.end.view_count as usize;
@@ -622,7 +624,8 @@ unsafe fn copies(c: &mut CycleCopiesIn, profile: *const c_void) -> bool {
         // eyes' images below -- a generated frame, the other stereo modes --; a menu pauses it. The images copied on
         // another queue than the game's read only canvases that queue is done with.
         let mut hud = None;
-        crate::hud_frame::xr_cycle(c.end.allocator_index);
+        let completed = ID3D12Fence::from_raw_borrowed(&c.fence).map_or(0, |f| f.GetCompletedValue());
+        crate::hud_frame::xr_cycle(c.end.allocator_index, completed);
         if c.end.menu_rect_active {
             // One picture without a menu (MaskNative): the game shows its HUD in it, so its slots must not stay masked.
             crate::hud_frame::pause(GetMenuRectMode() == 0 && GetMenuMode() == 0);
@@ -632,7 +635,7 @@ unsafe fn copies(c: &mut CycleCopiesIn, profile: *const c_void) -> bool {
             let size = [0, 1].map(|eye| swaps.get(eye).map_or((0, 0), |s| (s.width, s.height)));
             let head = cvr_xr::head::head_at(c.end.display_time).unwrap_or(c.end.head_pose);
             let finished = c.end.copy_queue != *cvr_xr::submit_state::SUBMIT.queue.get();
-            let plan = crate::hud_frame::XrPlan::new(&head, finished, c.end.device, c.end.swap_format, size, c.end.allocator_index);
+            let plan = crate::hud_frame::XrPlan::new(&head, finished, c.end.device, c.end.swap_format, size, c.end.allocator_index, *c.fence_value + 1);
             c.end.hud = if plan.main_shown() { crate::hud_frame::MAIN_SHOWN } else { 0 };
             hud = Some(plan);
         }
@@ -743,10 +746,13 @@ unsafe fn copies(c: &mut CycleCopiesIn, profile: *const c_void) -> bool {
             release_ok: false,
             depth_ok: false,
         };
-        // a generated frame copied here is FSR3's compute queue's work: the copies wait for its last generation
-        if c.end.fg_selected && crate::fsr3::enabled() {
+        // a generated frame copied here may come from an async compute queue (FSR3 or FidelityFX):
+        // always wait for any pending FidelityFX generator fence on `copy_queue` (O(1) no-op when inactive) to
+        // close the refused-cycle + stereo->mono `colors` cross-queue transition race (PR #371 audit fix).
+        if c.end.fg_selected {
             crate::fsr3::queue_wait_for_last(c.end.copy_queue);
         }
+        crate::framegen_presenter::queue_wait_for_generator(c.end.copy_queue);
         crate::framegen_presenter::copy_of_generated(c.end.fg_selected && c.end.fg_synthetic);
         crate::framegen_presenter::mark_copy_queue(c.end.copy_queue, 1);
         cvr_xr::swapchains::cvr_xr_submit_copies(&submit, &mut submitted);

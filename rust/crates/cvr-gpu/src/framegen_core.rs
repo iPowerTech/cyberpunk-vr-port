@@ -532,6 +532,7 @@ static METRICS: AtomicBool = AtomicBool::new(false);
 static DEPTH_CAPTURE: AtomicBool = AtomicBool::new(false);
 static AUTO_PACE: AtomicBool = AtomicBool::new(true);
 static PACING_READY: AtomicBool = AtomicBool::new(false);
+static PACING_READY_LAST_MS: AtomicU64 = AtomicU64::new(0);
 static DISPLAY_PERIOD: AtomicI64 = AtomicI64::new(0);
 /// The panel's own period in ns: the shortest predicted one (the fork's panelPeriod). SteamVR predicts two or more of them
 /// while it runs an application below the refresh; a game held to those never comes back up.
@@ -702,6 +703,7 @@ pub unsafe extern "C" fn cvr_framegen_set_settings(value: *const Settings) {
         }
         if !value.enabled {
             PACING_READY.store(false, Ordering::Relaxed);
+            f64_store(&PACING_READY_LAST_MS, 0.0);
             s.stats.generation_ms = 0.0;
         }
         if diagnostics() && !value.overlay && disabled_report_changed {
@@ -1053,15 +1055,25 @@ pub fn display_hz() -> f64 {
 fn fsr3_backend() -> bool {
     matches!(with(|s| s.settings.backend), 4 | 5)
 }
-/// The rate the game should render at: the headset's, half of it while frame generation makes every other frame (not
-/// the fork's FSR3).
-pub fn target_game_hz() -> f64 {
-    let hz = display_hz();
-    if cvr_framegen_enabled() && !fsr3_backend() {
+fn target_hz(hz: f64, enabled: bool, pacing_ready: bool, last_ready_ms: f64, now: f64) -> f64 {
+    const HOLD_MS: f64 = 1000.0;
+    let active = pacing_ready || (last_ready_ms > 0.0 && now >= last_ready_ms && now - last_ready_ms < HOLD_MS);
+    if enabled && active {
         hz * 0.5
     } else {
         hz
     }
+}
+/// The rate the game should render at: the headset's, half of it while frame generation makes every other frame (not
+/// the fork's FSR3).
+pub fn target_game_hz() -> f64 {
+    target_hz(
+        display_hz(),
+        cvr_framegen_enabled() && !fsr3_backend(),
+        PACING_READY.load(Ordering::Relaxed),
+        f64_load(&PACING_READY_LAST_MS),
+        now_ms(),
+    )
 }
 #[no_mangle]
 pub extern "C" fn cvr_framegen_fps_cap() -> bool {
@@ -1151,7 +1163,9 @@ fn cap_to_display(period: i64) {
 #[no_mangle]
 pub extern "C" fn cvr_framegen_pacing_ready(ready: bool) {
     PACING_READY.store(ready, Ordering::Relaxed);
-    if !ready {
+    if ready {
+        f64_store(&PACING_READY_LAST_MS, now_ms());
+    } else {
         f64_store(&PACING_INTERVAL_MS, 0.0);
         RESET_PACING.store(true, Ordering::Relaxed);
     }
@@ -1731,5 +1745,14 @@ mod tests {
         assert_eq!(s.p99, 10.0);
         assert_eq!(s.p999, 50.0);
         assert!((s.low1 - 20.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn target_hz_halves_only_while_framegen_is_active_with_hysteresis() {
+        assert_eq!(target_hz(90.0, false, true, 1000.0, 1050.0), 90.0);
+        assert_eq!(target_hz(90.0, true, false, 0.0, 1050.0), 90.0);
+        assert_eq!(target_hz(90.0, true, true, 1000.0, 1050.0), 45.0);
+        assert_eq!(target_hz(90.0, true, false, 1000.0, 1500.0), 45.0);
+        assert_eq!(target_hz(90.0, true, false, 1000.0, 2000.0), 90.0);
     }
 }

@@ -1538,7 +1538,7 @@ pub unsafe extern "C" fn VRIK_PlaceBodyUnderHMD(
         let mut target = [
             s_referenceModelPos[hu][0],
             s_referenceModelPos[hu][1],
-            s_referenceModelPos[hu][2] + cam_pos[2] - s_referenceCameraHeight - (if bend_placed { 0.0 } else { squat_drop }),
+            s_referenceModelPos[hu][2] + (cam_pos[2] - s_referenceCameraHeight) - (if bend_placed { 0.0 } else { squat_drop }),
         ];
         // The avatar placed about the optical centre in model space.
         if let Some(o) = orbit {
@@ -1728,4 +1728,28 @@ pub unsafe extern "C" fn VRIK_NoteShake(hand: i32, stage: i32, pos: *const f32) 
     if h.n < 2 {
         h.n += 1;
     }
+}
+
+/// Reset cached squat/bend/clip/restore state while VRIK is suspended during cutscenes, workspots,
+/// vehicle transitions, or paired animations.
+pub unsafe fn reset_cutscene_posture() {
+    s_squatEMA = 0.0;
+    s_squatInit = false;
+    s_vrSharedSquatDrop = 0.0;
+    s_bendLimitW = 0.0;
+    s_bendLimitUs = 0;
+    s_bendEased = 0.0;
+    s_clipBodyWeight = 0.0;
+    s_clipBodyAtUs = 0;
+    s_clipLatched = false;
+    s_clipOffset = [0.0, 0.195];
+    g_VRIKBodyBendAngle = 0.0;
+    g_VRIKBodyBendPelvis = [0.0; 3];
+    s_nativeTorso = [NativeTorso::ZERO; 4];
+    s_nativeTorsoNext = 0;
+    s_seatedRestore = [SeatedPoseRestore::ZERO; 8];
+    s_seatedRestoreCursor = 0;
+    s_bendLegRestore = [BendLegRestore::ZERO; 8];
+    s_bendRestoreCursor = 0;
+    s_localCacheSeated = false;
 }

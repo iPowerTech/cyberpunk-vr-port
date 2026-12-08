@@ -592,6 +592,7 @@ fn seed(v: &mut LiveControlsValues) {
     v.xrMovementSource = lc!(xrMovementSource);
     v.xrMovementSpeedMode = 0;
     v.xrSprintMode = 0;
+    v.fork = cvr_settings::fork_controls::ForkControls::DEFAULT;
     v.xrLeftStickDeadzone = 0.15;
     v.xrRightStickDeadzone = 0.15;
     v.xrMaxInputThreshold = 0.90;
@@ -1124,7 +1125,8 @@ fn apply(v: &mut LiveControlsValues, sub: &Subsystems) {
     }
     lc_set!(xrMovementSource, v.xrMovementSource);
     lc_set!(xrMovementSpeedMode, b(v.xrMovementSpeedMode == 1));
-    lc_set!(xrSprintMode, b(v.xrSprintMode == 1));
+    lc_set!(xrSprintMode, if (0..=2).contains(&v.xrSprintMode) { v.xrSprintMode } else { 0 });
+    cvr_settings::fork_controls::set(v.fork);
     // SAFETY: Rust's own functions under their C names.
     let (left, right, full) = unsafe {
         (

@@ -99,6 +99,8 @@ mod hud_clearance;
 mod hud_panel;
 mod hud_hints;
 mod interaction_depth;
+mod jump_gesture;
+mod to_take;
 mod keypad_input;
 mod optics;
 mod cyberware;
@@ -572,6 +574,8 @@ fn update_frame() -> bool {
         keypad_input::tick(dt);
         world_touch::tick(dt);
         reach::tick(dt);
+        to_take::tick();
+        jump_gesture::tick();
         optics::tick(dt);
         hands_only::tick(dt);
         hand_collision::tick(dt);

@@ -1,0 +1,149 @@
+//! THE FORK'S OWN SETTINGS, in one place: the keys of vrport.ini the fork adds to the port's, their defaults, ranges, text
+//! and current values. The ini poll's values and the overlay's snapshot each carry them whole, as their last field.
+use crate::crt::{ptr, scan};
+use crate::wheel_range::{bike_throttle_full_degrees, BIKE_THROTTLE_FULL_DEFAULT};
+use core::ffi::{c_char, c_void, CStr};
+use std::ffi::CString;
+use std::sync::RwLock;
+
+/// xr_swap_x_a: the buttons as they are / always swapped / swapped only while the game shows something to take.
+pub const SWAP_XA_OFF: i32 = 0;
+pub const SWAP_XA_ALWAYS: i32 = 1;
+pub const SWAP_XA_TO_TAKE: i32 = 2;
+/// xr_scanner_button: what opens the scanner with the hand at the ear.
+pub const SCANNER_GRIP: i32 = 0;
+pub const SCANNER_STICK: i32 = 1;
+/// xr_sprint_mode: the left stick held forward, its click, the right stick pushed forward.
+pub const SPRINT_STICK_CLICK: i32 = 1;
+pub const SPRINT_RIGHT_STICK: i32 = 2;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ForkControls {
+    pub swap_x_a: i32,
+    pub scanner_button: i32,
+    /// Both hands flicked up jump; the height they must reach (metres over the eyes, negative below) and their speed (m/s).
+    pub jump_gesture: i32,
+    pub jump_gesture_height: f32,
+    pub jump_gesture_speed: f32,
+    /// A motorcycle's right grip rolled back opens the throttle, full at this many degrees.
+    pub bike_twist_throttle: i32,
+    pub bike_throttle_full_deg: f32,
+}
+
+pub const JUMP_HEIGHT_MIN: f32 = -0.45;
+pub const JUMP_HEIGHT_MAX: f32 = -0.05;
+pub const JUMP_SPEED_MIN: f32 = 0.5;
+pub const JUMP_SPEED_MAX: f32 = 4.0;
+
+fn within(v: f32, lo: f32, hi: f32, default: f32) -> f32 {
+    if v.is_finite() {
+        v.clamp(lo, hi)
+    } else {
+        default
+    }
+}
+
+impl ForkControls {
+    pub const DEFAULT: ForkControls = ForkControls {
+        swap_x_a: SWAP_XA_TO_TAKE,
+        scanner_button: SCANNER_GRIP,
+        jump_gesture: 1,
+        jump_gesture_height: -0.30,
+        jump_gesture_speed: 1.5,
+        bike_twist_throttle: 1,
+        bike_throttle_full_deg: BIKE_THROTTLE_FULL_DEFAULT,
+    };
+    /// One line of vrport.ini: true when it was one of these keys.
+    ///
+    /// # Safety
+    /// `line` is a C string.
+    pub unsafe fn parse_line(&mut self, line: *const c_char) -> bool {
+        // SAFETY: the caller's line; each field of the type its format converts into.
+        let read = |format: &CStr, field: *mut c_void| unsafe { scan(line, format, &[field]) == 1 };
+        read(c"xr_swap_x_a = %d", ptr(&mut self.swap_x_a))
+            || read(c"xr_scanner_button = %d", ptr(&mut self.scanner_button))
+            || read(c"xr_jump_gesture = %d", ptr(&mut self.jump_gesture))
+            || read(c"xr_jump_gesture_height = %f", ptr(&mut self.jump_gesture_height))
+            || read(c"xr_jump_gesture_speed = %f", ptr(&mut self.jump_gesture_speed))
+            || read(c"xr_bike_twist_throttle = %d", ptr(&mut self.bike_twist_throttle))
+            || read(c"xr_bike_throttle_full_deg = %f", ptr(&mut self.bike_throttle_full_deg))
+    }
+    pub fn clamped(self) -> ForkControls {
+        let d = Self::DEFAULT;
+        ForkControls {
+            swap_x_a: if (0..=2).contains(&self.swap_x_a) { self.swap_x_a } else { d.swap_x_a },
+            scanner_button: i32::from(self.scanner_button == SCANNER_STICK),
+            jump_gesture: i32::from(self.jump_gesture != 0),
+            jump_gesture_height: within(self.jump_gesture_height, JUMP_HEIGHT_MIN, JUMP_HEIGHT_MAX, d.jump_gesture_height),
+            jump_gesture_speed: within(self.jump_gesture_speed, JUMP_SPEED_MIN, JUMP_SPEED_MAX, d.jump_gesture_speed),
+            bike_twist_throttle: i32::from(self.bike_twist_throttle != 0),
+            bike_throttle_full_deg: bike_throttle_full_degrees(self.bike_throttle_full_deg),
+        }
+    }
+    /// Its lines of vrport.ini.
+    pub fn ini_text(&self) -> CString {
+        let v = self.clamped();
+        let text = format!(
+            "xr_swap_x_a={}\nxr_scanner_button={}\nxr_jump_gesture={}\nxr_jump_gesture_height={:.2}\nxr_jump_gesture_speed={:.2}\n\
+             xr_bike_twist_throttle={}\nxr_bike_throttle_full_deg={:.1}\n",
+            v.swap_x_a,
+            v.scanner_button,
+            v.jump_gesture,
+            v.jump_gesture_height,
+            v.jump_gesture_speed,
+            v.bike_twist_throttle,
+            v.bike_throttle_full_deg,
+        );
+        CString::new(text).unwrap_or_default()
+    }
+}
+
+static CURRENT: RwLock<ForkControls> = RwLock::new(ForkControls::DEFAULT);
+/// The settings as they are now.
+pub fn current() -> ForkControls {
+    *CURRENT.read().unwrap_or_else(|p| p.into_inner())
+}
+pub fn set(v: ForkControls) {
+    *CURRENT.write().unwrap_or_else(|p| p.into_inner()) = v.clamped();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(v: &mut ForkControls, text: &str) -> i32 {
+        text.lines()
+            .filter(|l| {
+                let line = CString::new(*l).unwrap();
+                // SAFETY: a C string.
+                unsafe { v.parse_line(line.as_ptr()) }
+            })
+            .count() as i32
+    }
+    #[test]
+    fn its_text_reads_back() {
+        let v = ForkControls {
+            swap_x_a: 1,
+            scanner_button: 1,
+            jump_gesture: 0,
+            jump_gesture_height: -0.25,
+            jump_gesture_speed: 2.5,
+            bike_twist_throttle: 0,
+            bike_throttle_full_deg: 45.0,
+        };
+        let mut back = ForkControls::DEFAULT;
+        assert_eq!(parse(&mut back, v.ini_text().to_str().unwrap()), 7);
+        assert_eq!(back, v);
+        assert_eq!(ForkControls::DEFAULT.clamped(), ForkControls::DEFAULT);
+    }
+    #[test]
+    fn one_key_is_not_another_and_the_values_are_kept_in_range() {
+        let mut v = ForkControls::DEFAULT;
+        assert_eq!(parse(&mut v, "xr_jump_gesture_height = -2\nxr_jump_gesture_speed=99\nxr_swap_x_a=7\nxr_bike_body_lean=1"), 3);
+        assert_eq!(v.jump_gesture, 1, "xr_jump_gesture is not read from the longer keys");
+        let v = v.clamped();
+        assert_eq!((v.jump_gesture_height, v.jump_gesture_speed, v.swap_x_a), (JUMP_HEIGHT_MIN, JUMP_SPEED_MAX, SWAP_XA_TO_TAKE));
+        assert_eq!(ForkControls { jump_gesture_speed: f32::NAN, ..v }.clamped().jump_gesture_speed, 1.5);
+    }
+}

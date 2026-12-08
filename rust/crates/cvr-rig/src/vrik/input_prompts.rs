@@ -34,6 +34,8 @@ extern "C" {
 struct PromptLayout {
     /// Mounted with the seat's mirrors on: pad X <- A, pad B <- X (held).
     vehicle: bool,
+    /// X and A swapped in play (xr_swap_x_a).
+    swap_xa: bool,
     /// The controllers' roles traded.
     left_handed: bool,
     /// How far (xr_left_handed_bindings): 0 triggers, 1 + buttons, 2 + sticks.
@@ -56,6 +58,7 @@ fn current_layout() -> PromptLayout {
         let seat = vehicle_button_policy(core::ptr::read_volatile(&raw const g_isInVehicle), cvr_cpp_pose_vehicle_state());
         PromptLayout {
             vehicle: seat.confirm_on_a && seat.exit_on_x && CyberpunkVR_VehicleDialogConfirmOnA != 0,
+            swap_xa: super::xinput::swap_xa_active(),
             left_handed: controls.left_handed != 0,
             bindings: controls.left_handed_bindings,
             mounted: core::ptr::read_volatile(&raw const g_isInVehicle),
@@ -80,6 +83,12 @@ fn prompt_part(part: &str, layout: &PromptLayout) -> String {
             physical = "a"; // DialogConfirm / Choice1: A mirrors X while seated
         } else if base == "b" {
             physical = "x"; // ExitVehicle: a held X becomes B
+        }
+    } else if layout.swap_xa {
+        match base {
+            "x" => physical = "a",
+            "a" => physical = "x",
+            _ => {}
         }
     }
     let out = format!("{physical}{state}");
@@ -111,7 +120,8 @@ fn current_place() -> Place {
         Place {
             menu: (menu_mode || cvr_cpp_in_braindance() || map) && !cvr_cpp_lobby_world_shown(),
             mounted,
-            click_sprint: controls.sprint_mode == 1,
+            click_sprint: controls.sprint_mode == cvr_settings::fork_controls::SPRINT_STICK_CLICK,
+            right_sprint: controls.sprint_mode == cvr_settings::fork_controls::SPRINT_RIGHT_STICK,
         }
     }
 }
@@ -367,7 +377,7 @@ unsafe fn icon_lookup_mapped(mapping: *mut c_void, key: *mut c_void, out: *mut u
         }
     }
     let layout = current_layout();
-    if !layout.vehicle && !layout.left_handed {
+    if !layout.vehicle && !layout.left_handed && !layout.swap_xa {
         return found;
     }
     let text = part.text();
@@ -464,6 +474,7 @@ unsafe fn refresh_prompt_icons() -> bool {
 /// The layout the icons on screen were looked up with.
 static SHOWN: Mutex<PromptLayout> = Mutex::new(PromptLayout {
     vehicle: false,
+    swap_xa: false,
     left_handed: false,
     bindings: 2,
     mounted: false,

@@ -97,8 +97,8 @@ pub struct InputFrame {
     pub psvr2: bool,
     /// xrSyncActions returned XR_SUCCESS.
     pub sync_ok: bool,
-    /// The physical left grip relative to the raw head at the same instant (the scanner's ear zone, head axes).
-    pub scanner_hand: [f32; 3],
+    /// The physical grips (left, right) relative to the raw head at the same instant (the scanner's ear zone, head axes).
+    pub scanner_hand: [[f32; 3]; 2],
 }
 
 /// The snapshots (OpenXRManager's m_inputMutex, m_controllerState and m_rawControllerState, owned here): the one the
@@ -315,7 +315,9 @@ pub fn dpad_chord(ctrl: &mut ControllerState, chord: &mut Chord, chord_stick: f3
 struct ClickOwners {
     deferred: cvr_input::scanner::DeferredLeftStickClick,
     scanner: cvr_input::scanner::ScannerClick,
+    scanner_grip: cvr_input::scanner::GripClick,
     scanner_tick: u64,
+    menu_press: cvr_input::menu_press::MenuPress,
     grenade: cvr_input::grenade_stick::GrenadeStick,
 }
 static CLICKS: Mutex<Option<ClickOwners>> = Mutex::new(None);
@@ -345,6 +347,8 @@ extern "C" {
     fn cvr_fingergrip_grip_from_fingers() -> bool;
     /// rust/crates/cvr-rig/src/vrik/cyberware_chord.rs.
     fn cvr_cyberware_chord_update(l3: bool, grip: f32, r3: bool, input_active: bool) -> bool;
+    /// rust/crates/cvr-rig/src/vrik/haptics.rs: an event's pulse on the hands in the mask (1 left, 2 right).
+    fn cvr_haptics_play(event: i32, hand_mask: i32);
     /// The game's menu mode (cvr-render cpp_services.rs), the lobby's world shown (menu_lobby.rs), the VR menu holding
     /// the buttons (cvr-rig vr_menu).
     fn GetMenuMode() -> i32;
@@ -460,6 +464,7 @@ unsafe fn read_vec2(session: xr::Session, action: u64, path: u64) -> (f32, f32) 
 }
 
 static TRIANGLE_LOGGED: AtomicBool = AtomicBool::new(false);
+static LONG_PRESS: AtomicBool = AtomicBool::new(false);
 static MENU_LOGGED: AtomicBool = AtomicBool::new(false);
 
 /// The controllers for this frame: read, mapped, chorded, published. `ctrl` comes with the hands' validity set;
@@ -552,7 +557,9 @@ pub unsafe extern "C" fn cvr_xr_sample_controllers(
         let owners = owners.get_or_insert_with(|| ClickOwners {
             deferred: Default::default(),
             scanner: Default::default(),
+            scanner_grip: Default::default(),
             scanner_tick: 0,
+            menu_press: Default::default(),
             grenade: Default::default(),
         });
         // A pin-type belt prop held: its controller's fresh click is the grenade's (the script side picks the hand).
@@ -563,14 +570,19 @@ pub unsafe extern "C" fn cvr_xr_sample_controllers(
             ctrl.buttons &= !XB_RIGHT_THUMB;
         }
         // THE SCANNER'S CLICK: the physical left hand at the left ear and a fresh left-stick click, before the click's
-        // D-pad and deferred-sprint conversion.
+        // D-pad and deferred-sprint conversion. With the grip for a click (xr_scanner_button=0) the hand without the weapon
+        // at its own ear and a fresh squeeze: the zone is the left ear's, so a left-hander's right hand is seen mirrored.
+        let scanner_grip = cvr_settings::fork_controls::current().scanner_button == cvr_settings::fork_controls::SCANNER_GRIP;
+        let right_ear = scanner_grip && cvr_settings::lc!(xrLeftHanded) != 0;
+        let squeezed = owners.scanner_grip.update(if right_ear { ctrl.right_grip } else { ctrl.left_grip });
         let tick = windows_sys::Win32::System::SystemInformation::GetTickCount64();
         let scanner_dt = if owners.scanner_tick != 0 && tick >= owners.scanner_tick { (tick - owners.scanner_tick) as f64 } else { 0.0 };
         owners.scanner_tick = tick;
         let scanner_enabled = core::ptr::read_volatile(&raw const CyberpunkVR_ScannerGesture) != 0
             && f.gameplay_active
             && f.sync_ok
-            && left_click_valid
+            // the stick clicked with the grip held is the cyberware's chord
+            && if scanner_grip { !chord.left_stick_clicked } else { left_click_valid }
             && cvr_settings::lc!(xrXInputHook) != 0
             && !menu
             && !cvr_menu_lobby_world_shown()
@@ -584,12 +596,12 @@ pub unsafe extern "C" fn cvr_xr_sample_controllers(
             radius: core::ptr::read_volatile(&raw const CyberpunkVR_ScannerEarRadius),
             margin: core::ptr::read_volatile(&raw const CyberpunkVR_ScannerEarMargin),
         };
-        let [sx, sy, sz] = f.scanner_hand;
-        let scanner_claim = owners.scanner.update(
+        let [sx, sy, sz] = f.scanner_hand[usize::from(right_ear)];
+        let scanner_press = owners.scanner.update(
             scanner_enabled,
-            chord.left_stick_clicked,
-            f.sync_ok && ctrl.left_hand_valid,
-            sx,
+            if scanner_grip { squeezed } else { chord.left_stick_clicked },
+            f.sync_ok && if right_ear { ctrl.right_hand_valid } else { ctrl.left_hand_valid },
+            if right_ear { -sx } else { sx },
             sy,
             sz,
             scanner_dt,
@@ -597,6 +609,8 @@ pub unsafe extern "C" fn cvr_xr_sample_controllers(
             core::ptr::read_volatile(&raw const CyberpunkVR_ScannerEnterMs),
             core::ptr::read_volatile(&raw const CyberpunkVR_ScannerExitMs),
         );
+        // a squeeze takes nothing from the stick's click
+        let scanner_claim = scanner_press && !scanner_grip;
         ctrl.scanner_presses = owners.scanner.presses();
         ctrl.scanner_held = scanner_enabled && owners.scanner.held();
         // THE MODIFIER (cvr_input::modifier): the left thumbrest held past 0.2 s on a Touch controller shifts the right
@@ -665,7 +679,21 @@ pub unsafe extern "C" fn cvr_xr_sample_controllers(
         // THE DEFERRED L3 (sprint): emitted on a release no other owner used.
         let overlay_chord = cvr_settings::lc!(xrVrInterface) != 0 && ui[0].stick_click && right_clicked;
         let other_owner = grenade_claim == 0 || scanner_claim || claim || overlay_chord || chord.dpad_used || cvr_input::modifier::SWIPE_USED_CLICK.load(Ordering::Relaxed);
-        if owners.deferred.update(chord.left_stick_clicked, other_owner) {
+        // held longer, the click alone is the pause menu; in a vehicle it is the autodrive's (below)
+        let long_press = {
+            let allowed = f.gameplay_active && f.sync_ok && focused && !captured && !core::ptr::read_volatile(&raw const g_isInVehicle);
+            owners.menu_press.step(chord.left_stick_clicked, other_owner, allowed, menu, tick)
+        };
+        if long_press.pulse {
+            cvr_haptics_play(1, 1); // the belt touch's pulse, on the left controller
+        }
+        ctrl.buttons |= long_press.button;
+        if long_press.button != 0 && cvr_host::log::verbose() && !LONG_PRESS.swap(true, Ordering::Relaxed) {
+            log!("[input] the left stick's long press: {}\n", if menu { "Start (in a menu)" } else { "Back (the pause menu)" });
+        } else if long_press.button == 0 {
+            LONG_PRESS.store(false, Ordering::Relaxed);
+        }
+        if owners.deferred.update(chord.left_stick_clicked, other_owner) && !long_press.long {
             ctrl.buttons |= XB_LEFT_THUMB;
             CyberpunkVR_LeftStickClicks.fetch_add(1, Ordering::SeqCst);
         }

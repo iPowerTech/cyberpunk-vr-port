@@ -97,8 +97,8 @@ pub struct HandsOut {
     pub yaw_valid: *const AtomicBool,
     pub ctrl: *mut ControllerState,
     pub pose_valid: *mut bool,
-    /// The physical left grip in the raw head's axes, [x, y, z] (left unchanged when it was not located).
-    pub scanner_hand: *mut [f32; 3],
+    /// The physical grips (left, right) in the raw head's axes, [x, y, z] (left unchanged when one was not located).
+    pub scanner_hand: *mut [[f32; 3]; 2],
 }
 
 const K_PI: f32 = 3.1415926535;
@@ -299,14 +299,14 @@ pub unsafe extern "C" fn cvr_xr_locate_hands(f: *const HandsFrame, out: *const H
                     hand.ori = [rel_ori.x, rel_ori.y, rel_ori.z, rel_ori.w];
                     hand.valid = true;
                     pose_valid = true;
-                    if i == 0 && !o.scanner_hand.is_null() {
-                        // The scanner's geometry: the raw head and the physical left grip at this same instant.
+                    if !o.scanner_hand.is_null() {
+                        // The scanner's geometry: the raw head and the physical grip at this same instant.
                         let r = &f.raw_head;
                         let s = rotate_vector(
                             cvr_body::xr::conjugate_quat(r.orientation),
                             Vec3 { x: pose.position.x - r.position.x, y: pose.position.y - r.position.y, z: pose.position.z - r.position.z },
                         );
-                        *o.scanner_hand = [s.x, s.y, s.z];
+                        (*o.scanner_hand)[i] = [s.x, s.y, s.z];
                     }
                     update_motion(motion, &pose, f.time, f.origin, head_inv);
                 }

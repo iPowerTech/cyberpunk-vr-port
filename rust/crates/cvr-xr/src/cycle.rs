@@ -109,7 +109,7 @@ pub unsafe extern "C" fn cvr_xr_cycle_hands(input: *const CycleHandsIn) {
         let gameplay_active = GetInputActionsEnabled() != 0 && a.thumbstick != 0;
         let mut ctrl: ControllerState = core::mem::zeroed();
         let mut pose_valid = [false; 2];
-        let mut scanner_hand = [0.0f32; 3];
+        let mut scanner_hand = [[0.0f32; 3]; 2];
         let hands = &crate::tracking::HANDS;
         let guard = hands.lock.lock();
         {

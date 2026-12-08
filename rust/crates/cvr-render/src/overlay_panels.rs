@@ -1116,6 +1116,22 @@ pub unsafe extern "C" fn cvr_draw_driving_controls(state: *mut LiveControlsUiSta
             changed = true;
         }
         ui::tooltip(c"Lean your body sideways to steer a motorcycle, added to your arms while holding the bars.\nThe value is the share of full lock from a 15 cm lean; 0 turns it off.\nCentre is where your body was when you grabbed the bars.");
+        changed |= checkbox_int(c"Bike twist throttle", &mut st.fork.bike_twist_throttle);
+        ui::tooltip(
+            c"Right hand on a motorcycle's bars: roll the grip towards you to open the throttle, as on a real bike.
+Zero is how the controller lay when you took hold; letting go closes it.
+The right trigger still works: the higher of the two counts.",
+        );
+        if st.fork.bike_twist_throttle != 0 {
+            changed |= ui::slider_float(
+                c"Twist for full throttle (deg)",
+                &mut st.fork.bike_throttle_full_deg,
+                cvr_settings::wheel_range::BIKE_THROTTLE_FULL_MIN,
+                cvr_settings::wheel_range::BIKE_THROTTLE_FULL_MAX,
+                c"%.0f",
+            );
+            ui::tooltip(c"How far the right grip rolls back for full throttle. Lower = more sensitive. The first 3 degrees open nothing.");
+        }
         let mut d = if st.xrWheelSteerDeadDeg >= 0.0 {
             st.xrWheelSteerDeadDeg
         } else {
@@ -2858,11 +2874,12 @@ OFF - no weapons on the body, fixed slot per zone:
     changed |= ui::combo_z(
         c"Sprint",
         &mut st.xrSprintMode,
-        b"Hold the left stick forward\0Click the left stick\0\0",
+        b"Hold the left stick forward\0Click the left stick\0Push the right stick forward\0\0",
     );
     ui::tooltip(
         c"Hold the left stick forward: the stick held at the stop for a moment sprints (default).
-Click the left stick: a click sprints until the stick is let go.",
+Click the left stick: a click sprints until the stick is let go.
+Push the right stick forward: one push to the stop sprints until the left stick is let go; a second quick push dashes.",
     );
     let mut move_source = st.xrMovementSource;
     if !(0..=3).contains(&move_source) {
@@ -2942,6 +2959,33 @@ instead of smooth rotation. Helps with motion sickness.",
             90.0,
             c"%.0f deg",
         );
+    }
+    changed | draw_fork_controls(&mut st.fork)
+}
+
+/// The fork's own controls: X and A swapped, the scanner's button at the ear, the jump by hand.
+fn draw_fork_controls(fork: &mut cvr_settings::fork_controls::ForkControls) -> bool {
+    use cvr_settings::fork_controls::{JUMP_HEIGHT_MAX, JUMP_HEIGHT_MIN, JUMP_SPEED_MAX, JUMP_SPEED_MIN};
+    ui::separator();
+    let mut changed = ui::combo(c"Swap X and A", &mut fork.swap_x_a, &[c"Off", c"Always", c"With something to take (default)"]);
+    ui::tooltip(
+        c"The game's X interacts and reloads, on the hand of the movement stick.
+Always: A interacts and reloads, X jumps.
+With something to take: A takes it while the game shows an interaction or a dialogue choice; otherwise A jumps and X reloads.
+Menus, braindances and vehicles are never swapped.",
+    );
+    changed |= ui::combo(c"Scanner at the ear", &mut fork.scanner_button, &[c"Grip (default)", c"Stick click"]);
+    ui::tooltip(c"What opens and closes the scanner with the hand at the ear: a squeeze of the grip, or a click of the left stick.");
+    changed |= checkbox_int(c"Jump by flicking both hands up", &mut fork.jump_gesture);
+    ui::tooltip(
+        c"Swing both hands up together, from the belly to the shoulders, in one quick movement: the game jumps.
+Not with a grip held, nor in a vehicle.",
+    );
+    if fork.jump_gesture != 0 {
+        changed |= ui::slider_float(c"Jump hand height (m below eyes)", &mut fork.jump_gesture_height, JUMP_HEIGHT_MIN, JUMP_HEIGHT_MAX, c"%.2f");
+        ui::tooltip(c"How high both hands must get, measured from the eyes. Toward 0 = higher = fewer false jumps.");
+        changed |= ui::slider_float(c"Jump hand speed", &mut fork.jump_gesture_speed, JUMP_SPEED_MIN, JUMP_SPEED_MAX, c"%.1f m/s");
+        ui::tooltip(c"How fast both hands must go up. Higher = only a quick, decisive swing jumps.");
     }
     changed
 }

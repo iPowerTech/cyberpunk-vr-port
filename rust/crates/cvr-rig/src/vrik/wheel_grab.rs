@@ -16,7 +16,7 @@ use super::*;
 use crate::math::quat_norm;
 use crate::math::{quat_conj, quat_mul, quat_rotate_vec};
 use crate::wheel::{
-    bike_bar_lock_degrees, car_input_for_cabin_angle, wheel_full_lock_for_vehicle, wheel_gamepad_axis, TrackedWheelSteering, WheelTrackingFrame,
+    bike_bar_lock_degrees, car_input_for_cabin_angle, wheel_full_lock_for_vehicle, wheel_gamepad_axis, BikeTwistThrottle, TrackedWheelSteering, WheelTrackingFrame,
     CAR_CABIN_WHEEL_LOCK_DEG,
 };
 use cvr_body::vehicle_minimap::{build_vehicle_minimap_pose, fresh_vehicle_minimap, VehicleMinimapAnchor};
@@ -788,6 +788,38 @@ pub unsafe extern "C" fn cvr_anim_wheel_control_state() -> i32 {
 #[no_mangle]
 pub unsafe extern "C" fn cvr_anim_wheel_holds_car() -> bool {
     MOUNTED_CAR.load(Ordering::Relaxed) && (cvr_anim_wheel_control_state() & 4) != 0 && (GRAB_STATE.load(Ordering::Acquire) & 3) != 0
+}
+
+/// A motorcycle's throttle from the right grip's roll (0..1; crate::wheel::BikeTwistThrottle), sampled at input-poll time:
+/// 0 off a motorcycle, with the hand off the bars or the setting off. An arm without a target for a moment still grips the
+/// bars (ENGAGED): its roll is read on, and the zero of the grab is kept.
+pub unsafe fn bike_twist_throttle() -> f32 {
+    static TWIST: Mutex<BikeTwistThrottle> = Mutex::new(BikeTwistThrottle::NEW);
+    static LOGGED_AT: AtomicU64 = AtomicU64::new(0);
+    let fork = cvr_settings::fork_controls::current();
+    let bike = fork.bike_twist_throttle != 0 && MOUNTED_BIKE.load(Ordering::Relaxed) && !MOUNTED_CAR.load(Ordering::Relaxed);
+    let held = bike && cvr_anim_wheel_control_state() & 4 != 0 && ENGAGED.load(Ordering::Acquire) & 1 != 0;
+    let (mut hand, mut origin) = (None, 0);
+    let now = now_ms();
+    if held && now.wrapping_sub(WHEEL_STAMP_MS.load(Ordering::Relaxed)) <= 250 {
+        let mut head = super::camera_link::HeadPose::default();
+        let mut hands = [super::camera_link::HeadPose::default(); 2];
+        let (mut sequence, mut stamp) = (0u64, 0u64);
+        // the tracking's order is left, right; a hand's orientation is relative to the head
+        if super::xr_calls::gesture_hand_frame(&mut head, hands.as_mut_ptr(), &mut sequence, &mut stamp, false) && head.valid && hands[1].valid {
+            let quat = |q: [f32; 4]| XQuat { x: q[0], y: q[1], z: q[2], w: q[3] };
+            hand = Some(cvr_body::xr::multiply_quat(quat(head.ori), quat(hands[1].ori)));
+            origin = head.origin_serial;
+        }
+    }
+    let mut twist = TWIST.lock().unwrap_or_else(|e| e.into_inner());
+    let out = twist.update(held, hand, origin, fork.bike_throttle_full_deg);
+    // what the wrist gives against the setting, to tune it (Verbose log, once a second)
+    if held && cvr_host::log::verbose() && now.wrapping_sub(LOGGED_AT.load(Ordering::Relaxed)) >= 1000 {
+        LOGGED_AT.store(now, Ordering::Relaxed);
+        cvr_host::log!("[bike-throttle] twist {:+.1} deg, throttle {:.2} (full at {:.0}, tracked {})\n", twist.degrees(), out, fork.bike_throttle_full_deg, hand.is_some());
+    }
+    out
 }
 
 /// The latest coherent raw tracking, sampled at input-poll time.

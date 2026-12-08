@@ -521,9 +521,9 @@ fn gadget_chord_holds_rb() {
 
 mod prompts_tests {
     use crate::prompts::*;
-    const FOOT: Place = Place { menu: false, mounted: false, click_sprint: false };
-    const MENU: Place = Place { menu: true, mounted: false, click_sprint: false };
-    const CAR: Place = Place { menu: false, mounted: true, click_sprint: false };
+    const FOOT: Place = Place { menu: false, mounted: false, click_sprint: false, right_sprint: false };
+    const MENU: Place = Place { menu: true, mounted: false, click_sprint: false, right_sprint: false };
+    const CAR: Place = Place { menu: false, mounted: true, click_sprint: false, right_sprint: false };
     #[test]
     fn the_dpad_is_a_sticks_push_and_rb_the_sticks_click() {
         assert_eq!(chord_part("dpad_up", "UseConsumable", false, FOOT), Some(("right_axis_up".into(), CHORD_DPAD)));
@@ -635,8 +635,8 @@ fn the_other_pad_glyphs_are_no_sticks() {
 fn every_part_a_chord_shows_for_a_stick_has_a_joystick() {
     use crate::prompts::*;
     // what chord_part gives the D-pad, the zoom, the gadget, the dash, the crouch and the sprint: each a joystick
-    let foot = Place { menu: false, mounted: false, click_sprint: false };
-    let car = Place { menu: false, mounted: true, click_sprint: false };
+    let foot = Place { menu: false, mounted: false, click_sprint: false, right_sprint: false };
+    let car = Place { menu: false, mounted: true, click_sprint: false, right_sprint: false };
     for (part, action, at) in [
         ("dpad_up", "", foot),
         ("dpad_left_right", "", foot),
@@ -651,5 +651,117 @@ fn every_part_a_chord_shows_for_a_stick_has_a_joystick() {
             let (mapped, _) = chord_part(part, action, mirrored, at).unwrap_or_else(|| panic!("{part} {action}"));
             assert!(is_stick_part(&mapped) && stick_glyph(&mapped).is_some(), "{part} {action} -> {mapped}");
         }
+    }
+}
+
+#[test]
+fn the_sprint_on_the_right_stick_shows_its_push() {
+    use crate::prompts::{chord_part, Place};
+    let at = Place { right_sprint: true, ..Place::default() };
+    assert_eq!(chord_part("left_thumb", "ToggleSprint", false, at), Some(("right_axis_up".into(), 0)));
+}
+#[test]
+fn a_grip_held_lightly_is_one_squeeze() {
+    let mut g = crate::scanner::GripClick::default();
+    let seen: alloc::vec::Vec<bool> = [0.0, 0.5, 0.71, 0.6, 0.72, 0.36, 0.34, 0.5, NAN].into_iter().map(|v| g.update(v)).collect();
+    assert_eq!(seen, [false, false, true, true, true, true, false, false, false]);
+}
+#[test]
+fn a_swapped_press_keeps_its_way() {
+    use crate::swap_xa::*;
+    const B: u16 = 0x2000;
+    let mut s = SwapXa::default();
+    assert_eq!(s.update(A | B, true, false), A | B, "nothing to take: A is the jump");
+    assert_eq!(s.update(A, true, true), A, "a prompt appeared under a held A");
+    assert_eq!(s.update(0, true, true), 0);
+    assert_eq!(s.update(A, true, true), X, "something to take: A takes it");
+    assert_eq!(s.update(A, true, false), X, "the prompt went: the hold is still the interaction's");
+    assert_eq!(s.update(A | X, true, false), X, "both: A still X, X pressed as it is");
+    assert_eq!(s.update(0, true, false), 0);
+    assert_eq!(s.update(A | X, true, true), A | X, "both traded at once");
+    // out of play nothing is traded, and a press made there stays as it is
+    assert_eq!(s.update(0, true, true), 0);
+    assert_eq!(s.update(A, false, true), A);
+    assert_eq!(s.update(A, true, true), A);
+    assert_eq!(s.update(0, true, true), 0);
+    assert_eq!(s.update(X, true, true), A);
+    assert_eq!(s.update(X, false, true), X, "a menu opened under a traded press");
+}
+#[test]
+fn when_a_press_is_swapped() {
+    use crate::swap_xa::swaps;
+    assert!(!swaps(0, true, 0));
+    assert!(swaps(1, false, 0));
+    assert!(swaps(2, true, 0) && !swaps(2, false, 0));
+    assert!(swaps(2, false, 501), "unheard from, A must still interact");
+}
+#[test]
+fn the_left_sticks_long_press_is_the_pause_menu() {
+    use crate::menu_press::*;
+    // held for `ms` at 10 ms a frame, then let go; the pulses felt, the release's L3 withheld, the button that followed
+    let press = |ms: u64, used: bool, allowed: bool, menu: bool| {
+        let mut p = MenuPress::default();
+        let (mut now, mut pulses) = (1000u64, 0);
+        for _ in 0..ms / 10 {
+            pulses += u32::from(p.step(true, used, allowed, menu, now).pulse);
+            now += 10;
+        }
+        let end = p.step(false, false, allowed, menu, now);
+        let held = p.step(false, false, allowed, menu, now + MenuPress::PRESS_MS - 10);
+        assert_eq!(held.button, end.button);
+        assert_eq!(p.step(false, false, allowed, menu, now + MenuPress::PRESS_MS).button, 0, "a press, not a hold");
+        (pulses, end.long, end.button)
+    };
+    assert_eq!(press(300, false, true, false), (0, false, 0), "a click is the L3 it was");
+    assert_eq!(press(800, false, true, false), (1, true, BACK));
+    assert_eq!(press(800, false, true, true), (1, true, START), "the menus go on with Start");
+    assert_eq!(press(2000, false, true, false), (4, true, 0), "held past the limit: nothing, and three pulses said so");
+    assert_eq!(press(800, true, true, false), (0, false, 0), "a chord's click is the chord's");
+    assert_eq!(press(800, false, false, false), (0, false, 0), "in a vehicle a held L3 is the game's");
+}
+mod jump {
+    use crate::jump_gesture::*;
+    const HEIGHT: f64 = -0.30;
+    const SPEED: f64 = 1.5;
+    /// Both hands from `from` up by `rise` in `ms` (a swing: slow, fast, slow) at 90 frames a second, `skew` the left's
+    /// share of the right's rise, the gap moving by `open`.
+    fn climb(g: &mut JumpGesture, t0: f64, from: f64, rise: f64, ms: f64, skew: f64, open: f64) -> Option<Climb> {
+        let dt = 1.0 / 90.0;
+        let n = (ms / 1000.0 / dt).ceil() as i32;
+        let mut end = None;
+        for i in -1..=n + 2 {
+            let k = (i.max(0) as f64 / n as f64).min(1.0);
+            let k = k * k * (3.0 - 2.0 * k);
+            let s = Sample { right: from + rise * k, left: from + rise * k * skew, gap: 0.35 + open * k };
+            end = end.or(g.step(s, t0 + i as f64 * dt, HEIGHT, SPEED));
+        }
+        end
+    }
+    fn jumped(c: Option<Climb>) -> bool {
+        c.is_some_and(|c| c.jump)
+    }
+    #[test]
+    fn the_measured_hops_jump_seated_and_standing() {
+        assert!(jumped(climb(&mut JumpGesture::default(), 1.0, -0.44, 0.26, 145.0, 1.0, 0.05)));
+        assert!(jumped(climb(&mut JumpGesture::default(), 1.0, -0.62, 0.38, 240.0, 0.97, 0.14)));
+    }
+    #[test]
+    fn the_other_gestures_do_not() {
+        let no = |from, rise, ms, skew, open| climb(&mut JumpGesture::default(), 1.0, from, rise, ms, skew, open);
+        assert!(!jumped(no(-0.45, 0.27, 900.0, 1.0, 0.0)), "the hands only raised");
+        assert!(!jumped(no(-0.60, 0.40, 368.0, 1.0, -0.16)), "the headset taken off");
+        assert!(!jumped(no(-0.60, 0.40, 220.0, 0.3, 0.0)), "one hand");
+        assert!(!jumped(no(-0.60, 0.40, 220.0, 1.0, -0.20)), "one hand brought to the other");
+        assert!(!jumped(no(-0.50, 0.12, 120.0, 1.0, 0.0)), "too short a climb");
+        assert!(!jumped(no(-0.15, 0.20, 140.0, 1.0, 0.0)), "the hands already up");
+    }
+    #[test]
+    fn one_gesture_is_one_jump() {
+        let mut g = JumpGesture::default();
+        assert!(jumped(climb(&mut g, 1.0, -0.5, 0.35, 200.0, 1.0, 0.05)));
+        g.reset();
+        assert!(!jumped(climb(&mut g, 1.4, -0.5, 0.35, 200.0, 1.0, 0.05)), "inside the cooldown");
+        g.reset();
+        assert!(jumped(climb(&mut g, 2.5, -0.5, 0.35, 200.0, 1.0, 0.05)));
     }
 }

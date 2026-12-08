@@ -159,9 +159,11 @@ pub struct LiveControlsUiState {
     pub xrLeftHandedBindings: i32,
     pub xrLadderAutoFinish: i32,
     pub xrLadderFinishDistance: f32,
+    /// The fork's own settings.
+    pub fork: crate::fork_controls::ForkControls,
 }
 const _: () = {
-    assert!(core::mem::size_of::<LiveControlsUiState>() == 1556);
+    assert!(core::mem::offset_of!(LiveControlsUiState, fork) == 1556);
     assert!(core::mem::offset_of!(LiveControlsUiState, xrWeaponLaserDot) == 0);
     assert!(core::mem::offset_of!(LiveControlsUiState, xrHeadOffsetX) == 4);
     assert!(core::mem::offset_of!(LiveControlsUiState, xrHeadOffsetY) == 8);

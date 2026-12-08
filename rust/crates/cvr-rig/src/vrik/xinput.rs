@@ -17,9 +17,11 @@ use cvr_input::handedness::{mirrored_buttons, trades_buttons, trades_sticks};
 use cvr_input::psvr2::SenseSystemButton;
 use cvr_input::scanner::{ScannerRequest, SCANNER_HAND_PHYSICS};
 use cvr_input::secondary::GameplaySecondary;
+use cvr_input::swap_xa::{self, SwapXa};
 use cvr_input::stick::{analog_axis, at_full_travel, full_input, use_analog_movement, StickPulse};
 use cvr_input::trigger::{FingerAction, FingerButton};
 use cvr_input::wheel_hold::WheelHold;
+use cvr_settings::fork_controls::{SPRINT_RIGHT_STICK, SPRINT_STICK_CLICK};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex};
 
@@ -313,6 +315,37 @@ static SPRINT_INPUT_ACTIVE: AtomicBool = AtomicBool::new(false);
 /// player_camera_state.rs) whenever the weapon in the primary hand changes, so a trigger held through an equip never
 /// presses for the new weapon.
 pub static PRIMARY_WEAPON_REVISION: AtomicU64 = AtomicU64::new(0);
+/// THE GAME SHOWS SOMETHING TO TAKE (an interaction's, a dialogue's or a loot window's choices): the tick it was said at in
+/// the high bits, the answer in the low one; said each frame by cvr-ffi's mechanics::to_take.
+static TO_TAKE: AtomicU64 = AtomicU64::new(0);
+pub fn publish_to_take(shown: bool) {
+    TO_TAKE.store(tick() << 1 | u64::from(shown), Ordering::Relaxed);
+}
+/// The jump gesture's A (cvr-ffi's mechanics::jump_gesture): pressed until then. A deadline, not a level, so a producer that
+/// stops cannot leave it held; Jump is a tap binding.
+static JUMP_UNTIL: AtomicU64 = AtomicU64::new(0);
+pub fn press_jump() {
+    JUMP_UNTIL.store(tick() + 200, Ordering::Relaxed);
+}
+/// X and A may be swapped here: in play, on foot, with the scanner down (its own navigation reads X).
+unsafe fn swap_xa_in_play() -> bool {
+    cvr_cpp_menu_mode() == 0
+        && !cvr_cpp_keypad_input_active()
+        && !g_isInVehicle
+        && !cvr_cpp_braindance_active()
+        && !cvr_cpp_in_braindance()
+        && cvr_input_scanner_vision() != 1
+}
+/// A press of A or X made now is swapped (xr_swap_x_a), were the player in play.
+fn swap_xa_now(mode: i32) -> bool {
+    let said = TO_TAKE.load(Ordering::Relaxed);
+    swap_xa::swaps(mode, said & 1 != 0, tick().saturating_sub(said >> 1))
+}
+/// X and A are swapped now: the prompts show the button that does it.
+pub(super) unsafe fn swap_xa_active() -> bool {
+    let mode = cvr_settings::fork_controls::current().swap_x_a;
+    mode != 0 && swap_xa_in_play() && swap_xa_now(mode)
+}
 /// The physics hands' finger-layer trace (main's cvr::physhands::Tracing, the PhysHands settings' trace=1): the right
 /// grip's published reason is logged while it is on. Set by the physics hands' settings.
 pub static PHYSHANDS_TRACE: AtomicBool = AtomicBool::new(false);
@@ -413,6 +446,10 @@ struct Merge {
     crouch_pulse: StickPulse,
     dash_armed_dir: i32,
     dash_until: u64,
+    first_push: u64,
+    sprint_pushes: i32,
+    sprint_mode: i32,
+    swap_xa: SwapXa,
     a_was: bool,
     exit_hold: VehicleExitHold,
     b_prev: bool,
@@ -559,7 +596,9 @@ pub unsafe extern "C" fn cvr_xinput_merge(user: u32, state: *mut XState, real_re
     }
     // the face buttons as the game means them, before a VR capture masks them (the VR menu's own holds read them)
     MENU_FACE_BUTTONS.store(u64::from(GetTickCount()) << 32 | u64::from(vr.buttons), Ordering::Relaxed);
-    if cvr_cpp_reach_use_held() {
+    let fork = cvr_settings::fork_controls::current();
+    let reach_use = cvr_cpp_reach_use_held();
+    if reach_use {
         vr.buttons |= 0x4000;
     }
     cvr_cpp_cyberware_chord_dispatch();
@@ -640,7 +679,24 @@ pub unsafe extern "C" fn cvr_xinput_merge(user: u32, state: *mut XState, real_re
     if gameplay_screen {
         owned_now = if vehicle_buttons.owned != 0 { vehicle_buttons.owned } else { port_owned };
     }
-    st.pad.buttons |= vr.buttons & !owned_now;
+    // X AND A SWAPPED (cvr_input::swap_xa), only what the thumbs press: the reach's X is the game's interaction and stays X.
+    {
+        let reach_x = if reach_use { vr.buttons & swap_xa::X } else { 0 };
+        let before = m.swap_xa;
+        let pressed = m.swap_xa.update(vr.buttons & !reach_x, fork.swap_x_a != 0 && swap_xa_in_play(), swap_xa_now(fork.swap_x_a));
+        st.pad.buttons |= (pressed | reach_x) & !owned_now;
+        if before != m.swap_xa && cvr_cpp_verbose_log() != 0 {
+            let said = TO_TAKE.load(Ordering::Relaxed);
+            log(&format!(
+                "[swap-xa] mode {}, to take {} said {} ms ago: pressed {:04X}, the game gets {:04X}\n",
+                fork.swap_x_a,
+                said & 1,
+                tick().saturating_sub(said >> 1),
+                vr.buttons & (swap_xa::A | swap_xa::X),
+                (pressed | reach_x) & (swap_xa::A | swap_xa::X)
+            ));
+        }
+    }
 
     // MENU-ONLY: the grips stand in for the shoulders, a squeeze that starts inside the menu.
     let in_braindance = cvr_cpp_in_braindance();
@@ -787,7 +843,9 @@ pub unsafe extern "C" fn cvr_xinput_merge(user: u32, state: *mut XState, real_re
     cvr_cyberware_publish_grips(wire_owns_grip && physical.left_grip > 0.5, wire_owns_grip && physical.right_grip > 0.5);
     let mut scanner_hold;
     {
-        let enabled = CyberpunkVR_ScannerGesture != 0 && gameplay_screen && !menu_capture && !cvr_cpp_lobby_world_shown();
+        // opened by the grip, not while the monowire has the grips
+        let grip_taken = fork.scanner_button == cvr_settings::fork_controls::SCANNER_GRIP && wire_owns_grip;
+        let enabled = CyberpunkVR_ScannerGesture != 0 && gameplay_screen && !menu_capture && !cvr_cpp_lobby_world_shown() && !grip_taken;
         if !enabled || CyberpunkVR_ScannerToggle == 0 {
             m.scanner_latch = false;
         } else if fresh_scanner_presses & 1 != 0 {
@@ -1070,6 +1128,8 @@ pub unsafe extern "C" fn cvr_xinput_merge(user: u32, state: *mut XState, real_re
             st.pad.thumb_lx = float_to_short(cvr_anim_wheel_gamepad_steer(steer));
         }
     }
+    // A MOTORCYCLE'S TWIST GRIP: the higher of it and the trigger is the throttle (with a gun out the stick drives, below).
+    st.pad.right_trigger = st.pad.right_trigger.max(float_to_byte(super::wheel_grab::bike_twist_throttle()));
     // THE HORN HAS NO BUTTON ANY MORE: counted, not pressed.
     if cvr_cpp_is_driving() && lc.wheel_horn != 0 && g_wheelHornMask.load(Ordering::Relaxed) != 0 && diagnostics() {
         CyberpunkVR_DebugWheelHornGestures += 1;
@@ -1144,10 +1204,17 @@ pub unsafe extern "C" fn cvr_xinput_merge(user: u32, state: *mut XState, real_re
         {
             const CLICK_WAIT_MS: f64 = 600.0;
             const CLICK_REST_MS: f64 = 100.0;
-            let clicks = core::ptr::read_volatile(core::ptr::addr_of!(CyberpunkVR_LeftStickClicks));
+            // the right stick's pushes to the stop (the dash's block below counts them) are the same gesture as the left
+            // one's clicks
+            let right_stick = lc.sprint_mode == SPRINT_RIGHT_STICK;
+            if m.sprint_mode != lc.sprint_mode {
+                m.sprint_mode = lc.sprint_mode;
+                m.clicks_seen = -1; // another count to follow
+            }
+            let clicks = if right_stick { m.sprint_pushes } else { core::ptr::read_volatile(core::ptr::addr_of!(CyberpunkVR_LeftStickClicks)) };
             let clicked = m.clicks_seen >= 0 && clicks != m.clicks_seen;
             m.clicks_seen = clicks;
-            if lc.sprint_mode == 1 {
+            if lc.sprint_mode == SPRINT_STICK_CLICK || right_stick {
                 let pushed = if analog_movement { full_forward } else { lx * lx + ly * ly > 1e-4 };
                 if clicked && !m.click_sprint {
                     m.click_sprint = true;
@@ -1264,17 +1331,29 @@ pub unsafe extern "C" fn cvr_xinput_merge(user: u32, state: *mut XState, real_re
         if CyberpunkVR_CrouchPulseMs > 0 { CyberpunkVR_CrouchPulseMs as u32 } else { 100 },
         crouch_allowed,
     );
-    // DASH on the right stick fully up, edge-triggered with a re-arm.
+    // DASH on the right stick fully up, edge-triggered with a re-arm. With the sprint on this stick (xr_sprint_mode=2) the
+    // first push is the sprint's, with no wait; a second one within SPRINT_DASH_DOUBLE_MS dashes, and the push after it is a
+    // first one again.
     let dash_pulse;
     {
-        let allow_dash = CyberpunkVR_DashStickUp != 0 && !in_water && !scanner_active && !device_screen && !device_cam && !g_isInVehicle && menu_mode == 0;
+        const SPRINT_DASH_DOUBLE_MS: u64 = 400;
+        let sprint_push = lc.sprint_mode == SPRINT_RIGHT_STICK;
+        let allow_dash = (CyberpunkVR_DashStickUp != 0 || sprint_push) && !in_water && !scanner_active && !device_screen && !device_cam && !g_isInVehicle && menu_mode == 0;
         if allow_dash {
             let now = tick();
             if full_up {
                 if m.dash_armed_dir == 0 {
                     m.dash_armed_dir = 1;
                     let ms = if CyberpunkVR_DashPulseMs > 0 { CyberpunkVR_DashPulseMs } else { 100 };
-                    m.dash_until = now + ms as u64;
+                    if sprint_push && (m.first_push == 0 || now - m.first_push > SPRINT_DASH_DOUBLE_MS) {
+                        m.first_push = now;
+                        m.sprint_pushes = m.sprint_pushes.wrapping_add(1) & i32::MAX;
+                    } else {
+                        m.first_push = 0;
+                        if CyberpunkVR_DashStickUp != 0 {
+                            m.dash_until = now + ms as u64;
+                        }
+                    }
                 }
             } else if legacy_ry < 0.50 {
                 m.dash_armed_dir = 0;
@@ -1283,6 +1362,7 @@ pub unsafe extern "C" fn cvr_xinput_merge(user: u32, state: *mut XState, real_re
         } else {
             m.dash_armed_dir = 0;
             m.dash_until = 0;
+            m.first_push = 0;
             dash_pulse = false;
         }
     }
@@ -1330,6 +1410,10 @@ pub unsafe extern "C" fn cvr_xinput_merge(user: u32, state: *mut XState, real_re
     }
     if dash_pulse {
         synth |= 0x2000;
+    }
+    // THE JUMP GESTURE'S A: on foot, where A is the jump; on a ladder it would let go of it, in the water it is the ascent.
+    if !g_isInVehicle && !in_water && !cvr_cpp_ladder_active() && tick() < JUMP_UNTIL.load(Ordering::Relaxed) {
+        synth |= 0x1000;
     }
     if scanner_hold {
         synth |= 0x0100;

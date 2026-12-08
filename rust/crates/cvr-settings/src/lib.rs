@@ -17,6 +17,7 @@ pub mod launcher_presets;
 pub mod xml_merge;
 pub mod yaml;
 pub mod archive_manifest;
+pub mod fork_controls;
 pub mod live_controls;
 pub mod live_controls_block;
 pub mod live_controls_ui_state;

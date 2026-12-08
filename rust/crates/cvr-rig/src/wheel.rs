@@ -3,7 +3,8 @@
 //! the signed angle integrated from the hands' vector, the conservative feed-forward lead, and the wheel held through
 //! tracking gaps.
 use cvr_body::cmath::{atan2, clamp, cos, hypot, min, sin, sqrt};
-use cvr_body::xr::{rotate_vector, Quat, Vec3};
+use cvr_body::xr::{conjugate_quat, multiply_quat, rotate_vector, Quat, Vec3};
+use cvr_settings::wheel_range::{bike_throttle_full_degrees, BIKE_THROTTLE_DEAD_DEG};
 
 pub use cvr_settings::wheel_range::{
     bike_bar_lock_degrees, bike_body_lean_share, bike_lean_degrees, wheel_full_lock_degrees, BIKE_BAR_LOCK_DEFAULT,
@@ -479,9 +480,87 @@ impl TrackedWheelSteering {
     }
 }
 
+/// A MOTORCYCLE'S TWIST GRIP. The right hand on the bars turns the throttle as on a real bike: the grip rolled towards the
+/// rider (wrist back) opens it. Measured about the recenter space's right axis, the axis the bars lie along: a controller
+/// held along the bar or upright reads the same roll, and pushing and pulling the bars, which turns the hand about the
+/// vertical, is not counted. Zero is how the controller lay when it took hold; rolled the other way is the closed stop.
+#[derive(Clone, Copy, Debug)]
+pub struct BikeTwistThrottle {
+    zero: Option<(Quat, u64)>,
+    degrees: f32,
+}
+impl BikeTwistThrottle {
+    pub const NEW: BikeTwistThrottle = BikeTwistThrottle { zero: None, degrees: 0.0 };
+    pub fn degrees(&self) -> f32 {
+        self.degrees
+    }
+    /// 0..1. `held`: the right hand has the bars; `hand`: its orientation in the recenter space of `origin`, when tracked.
+    /// A lost controller closes the throttle and keeps the zero; a new tracking space takes a new zero.
+    pub fn update(&mut self, held: bool, hand: Option<Quat>, origin: u64, full: f32) -> f32 {
+        if !held {
+            *self = Self::NEW;
+            return 0.0;
+        }
+        self.degrees = 0.0;
+        let Some(q) = hand else { return 0.0 };
+        let norm = q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w;
+        if !(0.5..=1.5).contains(&norm) {
+            return 0.0;
+        }
+        let k = 1.0 / sqrt(norm);
+        let now = Quat { x: q.x * k, y: q.y * k, z: q.z * k, w: q.w * k };
+        let zero = match self.zero {
+            Some((zero, space)) if space == origin => zero,
+            _ => {
+                self.zero = Some((now, origin));
+                return 0.0;
+            }
+        };
+        let r = multiply_quat(now, conjugate_quat(zero));
+        let (x, w) = if r.w < 0.0 { (-r.x, -r.w) } else { (r.x, r.w) };
+        self.degrees = (2.0 * atan2(x, w)).to_degrees();
+        clamp((self.degrees - BIKE_THROTTLE_DEAD_DEG) / (bike_throttle_full_degrees(full) - BIKE_THROTTLE_DEAD_DEG), 0.0, 1.0)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The cases of the fork's tools/driving_tests BikeThrottle.
+    #[test]
+    fn the_twist_grip_is_the_throttle() {
+        let turn = |x: f32, y: f32, z: f32, degrees: f32| {
+            let h = degrees.to_radians() / 2.0;
+            Quat { x: x * h.sin(), y: y * h.sin(), z: z * h.sin(), w: h.cos() }
+        };
+        // the grip as it lay at the grab: pitched and rolled, as a hand holds a controller on the bars
+        let held = multiply_quat(turn(0.0, 0.0, 1.0, 70.0), turn(1.0, 0.0, 0.0, -35.0));
+        let open = |degrees: f32| multiply_quat(turn(1.0, 0.0, 0.0, degrees), held);
+        let mut t = BikeTwistThrottle::NEW;
+        let mut near = |hold: bool, hand: Option<Quat>, origin: u64, full: f32, want: f32, why: &str| {
+            let got = t.update(hold, hand, origin, full);
+            assert!((got - want).abs() < 1e-3, "{why}: {got}, not {want}");
+            t.degrees()
+        };
+        near(true, Some(held), 1, 30.0, 0.0, "the grab is the zero");
+        near(true, Some(open(2.5)), 1, 30.0, 0.0, "tremor opens nothing");
+        let degrees = near(true, Some(open(16.5)), 1, 30.0, 0.5, "half the travel past the dead zone");
+        assert!((degrees - 16.5).abs() < 0.01, "{degrees}");
+        near(true, Some(open(45.0)), 1, 30.0, 1.0, "past full");
+        near(true, Some(open(-20.0)), 1, 30.0, 0.0, "rolled forward is the closed stop");
+        near(true, Some(multiply_quat(turn(0.0, 1.0, 0.0, 25.0), held)), 1, 30.0, 0.0, "steering opens nothing");
+        near(true, Some(multiply_quat(turn(0.0, 1.0, 0.0, -25.0), open(16.5))), 1, 30.0, 0.5, "steering takes nothing from it");
+        near(true, Some(multiply_quat(turn(0.0, 0.0, 1.0, 20.0), held)), 1, 30.0, 0.0, "a sideways roll opens nothing");
+        near(true, Some(open(9.0)), 1, 15.0, 0.5, "the full-throttle setting");
+        near(true, Some(open(30.0)), 1, 0.0, 1.0, "unset, the setting is 30");
+        near(true, None, 1, 30.0, 0.0, "a lost controller closes it");
+        near(true, Some(open(30.0)), 1, 30.0, 1.0, "and keeps the zero");
+        near(true, Some(Quat { x: f32::NAN, ..held }), 1, 30.0, 0.0, "a NaN pose");
+        near(true, Some(open(30.0)), 2, 30.0, 0.0, "a recenter takes a new zero");
+        near(false, Some(open(30.0)), 2, 30.0, 0.0, "let go");
+        near(true, Some(open(30.0)), 2, 30.0, 0.0, "a new grab takes a new zero");
+    }
 
     #[test]
     fn frame_layout_is_the_cpp_one() {

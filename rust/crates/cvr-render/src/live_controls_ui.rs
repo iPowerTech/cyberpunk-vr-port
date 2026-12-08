@@ -445,6 +445,7 @@ pub unsafe extern "C" fn cvr_make_live_controls_ui_state(state: *mut LiveControl
     st.xrMovementSource = lc!(xrMovementSource);
     st.xrMovementSpeedMode = lc!(xrMovementSpeedMode);
     st.xrSprintMode = lc!(xrSprintMode);
+    st.fork = cvr_settings::fork_controls::current();
     st.xrLeftStickDeadzone = lc!(xrLeftStickDeadzone);
     st.xrRightStickDeadzone = lc!(xrRightStickDeadzone);
     st.xrMaxInputThreshold = lc!(xrMaxInputThreshold);
@@ -983,7 +984,8 @@ pub unsafe extern "C" fn cvr_persist_live_controls_ui_state(state: *const LiveCo
             st.xrMovementSource
         },
     );
-    o.i(c"xr_sprint_mode=%d\n", b(st.xrSprintMode == 1));
+    o.i(c"xr_sprint_mode=%d\n", if (0..=2).contains(&st.xrSprintMode) { st.xrSprintMode } else { 0 });
+    o.0.puts(&st.fork.ini_text());
     // SAFETY: Rust's own functions under their C names.
     let (left, right, full) = unsafe {
         (
@@ -1432,7 +1434,8 @@ pub unsafe extern "C" fn SetLiveControlsUiState(
     lc_set!(xrMovementControl, b(source != 0));
     lc_set!(xrPhysicalBodyRotation, b(st.xrPhysicalBodyRotation != 0));
     lc_set!(xrMovementSpeedMode, b(st.xrMovementSpeedMode == 1));
-    lc_set!(xrSprintMode, b(st.xrSprintMode == 1));
+    lc_set!(xrSprintMode, if (0..=2).contains(&st.xrSprintMode) { st.xrSprintMode } else { 0 });
+    cvr_settings::fork_controls::set(st.fork);
     // SAFETY: as above.
     let (left, right, full) = unsafe {
         (

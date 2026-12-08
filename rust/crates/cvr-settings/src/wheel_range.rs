@@ -17,6 +17,20 @@ pub const BIKE_BAR_LOCK_DEFAULT: f32 = 40.0;
 pub const BIKE_BODY_LEAN_DEFAULT: f32 = 0.5;
 pub const BIKE_LEAN_DEAD_M: f32 = 0.03;
 pub const BIKE_LEAN_FULL_M: f32 = 0.15;
+/// A MOTORCYCLE'S TWIST GRIP: the right grip's roll that is full throttle; the first degrees are the wrist's tremor and
+/// open nothing.
+pub const BIKE_THROTTLE_DEAD_DEG: f32 = 3.0;
+pub const BIKE_THROTTLE_FULL_MIN: f32 = 15.0;
+pub const BIKE_THROTTLE_FULL_MAX: f32 = 60.0;
+pub const BIKE_THROTTLE_FULL_DEFAULT: f32 = 30.0;
+
+pub fn bike_throttle_full_degrees(value: f32) -> f32 {
+    if value.is_finite() && value > 0.0 {
+        cpp_clamp(value, BIKE_THROTTLE_FULL_MIN, BIKE_THROTTLE_FULL_MAX)
+    } else {
+        BIKE_THROTTLE_FULL_DEFAULT
+    }
+}
 
 pub fn bike_body_lean_share(value: f32) -> f32 {
     if value.is_finite() && value >= 0.0 {

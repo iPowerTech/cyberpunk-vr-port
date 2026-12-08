@@ -494,6 +494,19 @@ pub mod scanner {
         }
     }
 
+    /// The grip as the scanner's click (xr_scanner_button=0): pressed past PRESS and let go only under RELEASE, so a grip
+    /// held a little lightly is not a new squeeze at each dip.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct GripClick(bool);
+    impl GripClick {
+        pub const PRESS: f32 = 0.70;
+        pub const RELEASE: f32 = 0.35;
+        pub fn update(&mut self, grip: f32) -> bool {
+            self.0 = grip >= if self.0 { Self::RELEASE } else { Self::PRESS };
+            self.0
+        }
+    }
+
     /// The scanner's click (main's ScannerClick): the physical LEFT stick sampled before its D-pad and deferred-sprint
     /// conversion. Only a new press inside the settled LEFT ear zone belongs to the scanner; ownership lasts through
     /// the release, even after leaving the zone or opening a menu, so it cannot become a late sprint.
@@ -982,6 +995,8 @@ pub mod prompts {
         pub mounted: bool,
         /// The sprint is the stick's click (else the left stick pushed to its stop).
         pub click_sprint: bool,
+        /// The sprint is the right stick pushed to its stop.
+        pub right_sprint: bool,
     }
 
     /// The glyph of the physical control that gives the pad button `part` names for `action` (the display's input action,
@@ -994,7 +1009,7 @@ pub mod prompts {
     ///   LB / RB     in a menu the grips (the icon replaced);
     ///   R3          in the scanner the right trigger (the tag);
     ///   B, R3       the dash is the right stick pushed up, the crouch pushed down;
-    ///   L3          the sprint is the left stick pushed up (unless it is set to the click).
+    ///   L3          the sprint is the left stick pushed up (unless it is set to the click, or to the right stick's push).
     ///
     /// The chords are physical controls, never traded again for a left-hander; the controls alone are the merge's roles and
     /// traded with them. The hold variants keep the same glyph (the game draws the hold's own ring).
@@ -1039,6 +1054,7 @@ pub mod prompts {
             "right_thumb" if action == "TagButton" => Some(("right_trigger".into(), 0)),
             "b" if matches!(action, "Dodge" | "Dodge_Tutorial" | "UI_FakeDodge") && !at.mounted => Some(("right_axis_up".into(), 0)),
             "b" | "right_thumb" if matches!(action, "ToggleCrouch" | "Crouch") && !at.mounted => Some(("right_axis_down".into(), 0)),
+            "left_thumb" if action == "ToggleSprint" && at.right_sprint => Some(("right_axis_up".into(), 0)),
             "left_thumb" if action == "ToggleSprint" && !at.click_sprint => Some(("left_axis_up".into(), 0)),
             _ => None,
         }
@@ -1171,5 +1187,230 @@ pub mod cyberware_hold {
         }
     }
 }
+/// X AND A TRADED (xr_swap_x_a). The game's X is Interact and Reload, on the hand of the movement stick; A is Jump, on the
+/// hand that only turns. Only the buttons pressed by a thumb are traded: what the port presses itself stays what it is.
+pub mod swap_xa {
+    pub const A: u16 = 0x1000;
+    pub const X: u16 = 0x4000;
+    /// The script side has not said what the game shows for this long: A must not stay a Jump that cannot interact.
+    pub const UNHEARD_MS: u64 = 500;
+
+    /// A press made now is traded: always in mode 1; in mode 2 while the game shows something to take (`shown`, said
+    /// `age_ms` ago), so that with nothing to take A jumps and X reloads.
+    pub fn swaps(mode: i32, shown: bool, age_ms: u64) -> bool {
+        mode == 1 || (mode == 2 && (shown || age_ms > UNHEARD_MS))
+    }
+
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    struct Press {
+        held: bool,
+        swapped: bool,
+    }
+    /// EACH PRESS KEEPS THE WAY IT STARTED until it is let go: a held interaction does not turn into a jump when its
+    /// prompt goes, nor a jump into an interaction when one appears.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct SwapXa {
+        a: Press,
+        x: Press,
+    }
+    impl SwapXa {
+        /// The buttons as the game gets them. Out of play (a menu, a vehicle, a braindance) nothing is traded, and a press
+        /// made there stays as it is until it is let go.
+        pub fn update(&mut self, buttons: u16, in_play: bool, swap_now: bool) -> u16 {
+            let mut out = buttons & !(A | X);
+            for (press, own, other) in [(&mut self.a, A, X), (&mut self.x, X, A)] {
+                let down = buttons & own != 0;
+                if !in_play || !down {
+                    press.swapped = false;
+                } else if !press.held {
+                    press.swapped = swap_now;
+                }
+                press.held = down;
+                if down {
+                    out |= if press.swapped { other } else { own };
+                }
+            }
+            out
+        }
+    }
+}
+
+/// THE LEFT STICK'S LONG PRESS IS THE PAUSE MENU: some controllers have no menu button of their own for the game (SteamVR
+/// keeps the Index's). The click alone, let go after HOLD_MS and before MAX_MS, is Back for PRESS_MS -- in a menu Start,
+/// which is what the menus go on with; longer, it is nothing. Decided on the release: a click still held is the start of
+/// a chord.
+/// The hand is told what a release would send: one pulse when it becomes the menu, three when it has become nothing.
+pub mod menu_press {
+    pub const BACK: u16 = 0x0020;
+    pub const START: u16 = 0x0010;
+
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct MenuPressResult {
+        /// Held past HOLD_MS: its release is no L3.
+        pub long: bool,
+        /// The button pressed for the game now.
+        pub button: u16,
+        /// A threshold just passed: a pulse on the left controller.
+        pub pulse: bool,
+    }
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct MenuPress {
+        held: bool,
+        used: bool,
+        since: u64,
+        pulses: u64,
+        button: u16,
+        until: u64,
+    }
+    impl MenuPress {
+        pub const HOLD_MS: u64 = 500;
+        pub const MAX_MS: u64 = 1500;
+        /// A press the game cannot miss, not a held button.
+        pub const PRESS_MS: u64 = 120;
+        pub const PULSE_GAP_MS: u64 = 150;
+        /// Each frame: the click, whether something else has made use of it, whether the long press means anything here
+        /// (not in a vehicle, where a held L3 is the game's autodrive), and whether a menu is up.
+        pub fn step(&mut self, down: bool, other_owner: bool, allowed: bool, in_menu: bool, now: u64) -> MenuPressResult {
+            let mut r = MenuPressResult::default();
+            if down && !self.held {
+                self.used = false;
+                self.since = now;
+                self.pulses = 0;
+            }
+            self.used |= other_owner || !allowed;
+            let held_ms = now.saturating_sub(self.since);
+            if (down || self.held) && !self.used {
+                r.long = held_ms >= Self::HOLD_MS;
+                if down {
+                    let due = if self.pulses == 0 { Self::HOLD_MS } else { Self::MAX_MS + (self.pulses - 1) * Self::PULSE_GAP_MS };
+                    if self.pulses < 4 && held_ms >= due {
+                        self.pulses += 1;
+                        r.pulse = true;
+                    }
+                } else if r.long && held_ms < Self::MAX_MS {
+                    self.button = if in_menu { START } else { BACK };
+                    self.until = now + Self::PRESS_MS;
+                }
+            }
+            self.held = down;
+            if !allowed {
+                self.until = 0;
+            }
+            if now < self.until {
+                r.button = self.button;
+            }
+            r
+        }
+    }
+}
+
+/// A JUMP WITHOUT A THUMB: both hands flicked up together, the way a person mimes a hop. One unbroken climb of both, from
+/// below the shoulders to the setting's height, far enough, quick enough and side by side. The numbers are measured (the
+/// fork's CyberpunkVRPort_Jump, 2026-10): seated the hands rise 0.22-0.30 m in 132-152 ms, standing 0.36-0.39 m in 212-280.
+/// What it must not take for a hop fails one of the tests: a reload brings one hand to the other, the headset taken off is
+/// slower (368 ms) and closes the hands, a throw has a grip held (the caller gives no sample then).
+/// The heights are over the eyes, never the world's: in a lift the floor moves.
+pub mod jump_gesture {
+    /// Where the climb may start, and where it is no hop any more.
+    const START_BELOW: f64 = -0.22;
+    const CAP_ABOVE: f64 = 0.10;
+    const MIN_RISE: f64 = 0.18;
+    const MAX_S: f64 = 0.32;
+    /// How alike the hands' heights are, and how far their distance may open (a hop opens it) or close.
+    const PARALLEL: f64 = 0.12;
+    const SEP_OPEN_MAX: f64 = 0.25;
+    const SEP_CLOSE_MAX: f64 = 0.08;
+    /// What a hand may give back in a frame without breaking the climb, and what it must gain to start one.
+    const DIP: f64 = 0.025;
+    const STIR: f64 = 0.002;
+    /// One gesture is one jump.
+    const COOLDOWN_S: f64 = 0.60;
+
+    /// Both palms' heights over the eyes (metres, negative below) and their distance seen from above.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct Sample {
+        pub right: f64,
+        pub left: f64,
+        pub gap: f64,
+    }
+    /// A climb that ended: a jump, or what it failed on, with its numbers.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct Climb {
+        pub jump: bool,
+        pub why: &'static str,
+        pub rise: f64,
+        pub seconds: f64,
+        /// The slower hand's peak speed (m/s).
+        pub speed: f64,
+    }
+    #[derive(Clone, Copy, Debug, Default)]
+    pub struct JumpGesture {
+        last: Option<(Sample, f64)>,
+        start: Option<(Sample, f64)>,
+        speed: f64,
+        peak_speed: f64,
+        ready_at: f64,
+    }
+    impl JumpGesture {
+        /// Nothing to measure: no pose, a grip held, a vehicle.
+        pub fn reset(&mut self) {
+            self.last = None;
+            self.start = None;
+        }
+        /// One frame at `now` (seconds): `height` both hands must reach, `min_speed` the slower one must have had.
+        pub fn step(&mut self, s: Sample, now: f64, height: f64, min_speed: f64) -> Option<Climb> {
+            let last = self.last.replace((s, now));
+            let (was, was_at) = last?;
+            let Some((from, at)) = self.start else {
+                let up = s.right > was.right + STIR && s.left > was.left + STIR;
+                if up && s.right <= START_BELOW && s.left <= START_BELOW && now > self.ready_at {
+                    self.start = Some((Sample { gap: s.gap, ..was }, now));
+                    self.speed = 0.0;
+                    self.peak_speed = 0.0;
+                }
+                return None;
+            };
+            let seconds = now - at;
+            let rise = (s.right - from.right).min(s.left - from.left);
+            let spread = s.gap - from.gap;
+            let failed = if s.right.max(s.left) > CAP_ABOVE {
+                self.ready_at = now + COOLDOWN_S;
+                "above the head"
+            } else if (s.right - s.left).max(s.left - s.right) > PARALLEL {
+                "the hands were not side by side"
+            } else if spread > SEP_OPEN_MAX {
+                "the hands flew apart"
+            } else if spread < -SEP_CLOSE_MAX {
+                "the hands closed on each other"
+            } else if s.right < was.right - DIP || s.left < was.left - DIP {
+                "the climb broke"
+            } else if seconds > MAX_S {
+                if rise >= MIN_RISE && s.right >= height && s.left >= height {
+                    "too gentle"
+                } else {
+                    "too slow"
+                }
+            } else {
+                ""
+            };
+            if !failed.is_empty() {
+                self.reset();
+                return Some(Climb { jump: false, why: failed, rise, seconds, speed: self.peak_speed });
+            }
+            let dt = now - was_at;
+            if dt > 0.0005 {
+                self.speed = self.speed * 0.5 + (s.right - was.right).min(s.left - was.left) / dt * 0.5;
+                self.peak_speed = self.peak_speed.max(self.speed);
+            }
+            if s.right < height || s.left < height || rise < MIN_RISE || self.peak_speed < min_speed {
+                return None; // the climb goes on
+            }
+            self.reset();
+            self.ready_at = now + COOLDOWN_S;
+            Some(Climb { jump: true, why: "", rise, seconds, speed: self.peak_speed })
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests;

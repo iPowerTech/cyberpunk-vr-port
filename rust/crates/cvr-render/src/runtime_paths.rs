@@ -170,6 +170,7 @@ pub extern "C" fn cvr_init_runtime_paths() {
     lc_set!(xrInputActions, 1);
     lc_set!(xrMovementSpeedMode, 0);
     lc_set!(xrSprintMode, 0);
+    cvr_settings::fork_controls::set(cvr_settings::fork_controls::ForkControls::DEFAULT);
     lc_set!(xrLeftStickDeadzone, 0.15);
     lc_set!(xrRightStickDeadzone, 0.15);
     lc_set!(xrMaxInputThreshold, 0.90);
@@ -285,6 +286,7 @@ pub extern "C" fn cvr_ensure_live_control_file_exists() {
     w(c"xr_snap_turn_angle_deg=30\n");
     w(c"xr_movement_source=0\n");
     w(c"xr_sprint_mode=0\n");
+    w(&cvr_settings::fork_controls::ForkControls::DEFAULT.ini_text());
     w(c"xr_movement_speed_mode=0\nxr_left_stick_deadzone=0.15\nxr_right_stick_deadzone=0.15\nxr_max_input_threshold=0.90\n");
     // Both flags on: the VR controller reaches the game as an XInput pad only with both.
     w(c"xr_xinput_install=1\n");

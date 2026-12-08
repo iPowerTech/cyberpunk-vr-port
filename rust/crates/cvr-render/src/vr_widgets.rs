@@ -536,7 +536,7 @@ pub fn tabs(id: &CStr, selected: &mut i32, labels: &[*const c_char]) {
 
 /// The bindings page's rows: an input and what it does.
 type Binding = (&'static CStr, &'static CStr);
-const FOOT: [Binding; 16] = [
+const FOOT: [Binding; 18] = [
     (
         c"LEFT STICK",
         c"Move. Hold fully forward for 0.2 seconds to sprint.",
@@ -551,12 +551,13 @@ const FOOT: [Binding; 16] = [
         c"RIGHT STICK  Press",
         c"Rack the weapon / release the slide.",
     ),
-    (c"A  Right controller", c"Jump."),
+    (c"A  Right controller", c"Jump / interact."),
+    (c"BOTH HANDS  Flick up", c"Jump."),
     (
         c"B  Right controller",
         c"With a weapon: release the magazine. Holstered: Back / close.",
     ),
-    (c"X  Left controller", c"Interact / reload."),
+    (c"X  Left controller", c"Reload."),
     (c"Y  Left controller", c"Switch weapon."),
     (c"RIGHT TRIGGER", c"Fire."),
     (c"LEFT TRIGGER", c"Aim / block in melee."),
@@ -566,14 +567,15 @@ const FOOT: [Binding; 16] = [
     ),
     (c"LEFT GRIP", c"Grab the magazine during a reload."),
     (
-        c"LEFT L3  Near left ear",
-        c"Toggle the scanner with a fresh left-stick click. Release and click again to close. Always the physical left hand, including left-handed mode.",
+        c"LEFT GRIP  At the left ear",
+        c"Open or close the scanner.",
     ),
     (
         c"L3 + LEFT GRIP  Hold 0.5 seconds",
         c"Activate cyberware once. Release both to use again.",
     ),
     (c"LEFT MENU BUTTON", c"Open the game's pause menu."),
+    (c"LEFT STICK  Press 0.5 to 1.5 seconds", c"Open the game's pause menu."),
 ];
 const SWIMMING: [Binding; 3] = [
     (
@@ -603,10 +605,11 @@ const DPAD: [Binding; 2] = [
         c"Send the normal left-stick press (L3).",
     ),
 ];
-const DRIVING: [Binding; 5] = [
+const DRIVING: [Binding; 6] = [
     (c"Hold X  Left controller", c"Exit the vehicle."),
     (c"A  Right controller", c"Confirm a dialogue choice. The normal handbrake action remains available."),
     (c"LEFT / RIGHT TRIGGER", c"Brake / throttle."),
+    (c"RIGHT GRIP  Rolled back on the bars", c"Motorcycle throttle."),
     (c"GRIP  At the wheel", c"Grab the wheel or handlebars with that hand. Release to let go."),
     (
         c"GAME CAMERA",

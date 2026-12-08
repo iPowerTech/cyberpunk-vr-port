@@ -262,8 +262,10 @@ pub struct LiveControlsValues {
     pub xrBikeBarLockDeg: f32,
     pub xrBikeBodyLean: f32,
     pub savedPlaneAsScene: i32,
+    /// The fork's own keys.
+    pub fork: crate::fork_controls::ForkControls,
 }
-const _: () = assert!(core::mem::size_of::<LiveControlsValues>() == 1088); // static_assert in src/Core/LiveControlsPoll.cpp
+const _: () = assert!(core::mem::offset_of!(LiveControlsValues, fork) == 1088); // static_assert in src/Core/LiveControlsPoll.cpp
 
 extern "C" {
     fn cvr_cpp_settings_parse_subsystem(which: i32, line: *const c_char, s: *mut c_void) -> bool;
@@ -1274,6 +1276,9 @@ pub unsafe fn parse_line(line: *const c_char, v: &mut LiveControlsValues, s: *mu
             }
             if ((scan(line, c"xr_bike_bar_lock_deg=%f", &[ptr(&mut value)]) == 1i32) || (scan(line, c"xr_bike_bar_lock_deg = %f", &[ptr(&mut value)]) == 1i32)) {
                 v.xrBikeBarLockDeg = value;
+                break 'line;
+            }
+            if (v.fork.parse_line(line)) {
                 break 'line;
             }
             if ((scan(line, c"xr_bike_body_lean=%f", &[ptr(&mut value)]) == 1i32) || (scan(line, c"xr_bike_body_lean = %f", &[ptr(&mut value)]) == 1i32)) {

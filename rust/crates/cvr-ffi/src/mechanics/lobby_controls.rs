@@ -70,8 +70,8 @@ static SECTIONS: &[Section] = &[
         title: "General",
         entries: &[
             e(&["ls_press", "+", "rs_press", "hold"], "VR menu", Some("hold both sticks in for half a second"), true),
-            e(&["ls_press", "+", "rs_vertical"], "Dialogue choices", Some("hold L3, right stick up or down to the stop; X picks (A in a car)"), true),
-            e(&["menu"], "Pause menu", Some("left on Touch; right on Steam Frame"), false),
+            e(&["ls_press", "+", "rs_vertical"], "Dialogue choices", Some("hold L3, right stick up or down to the stop; A picks"), true),
+            e(&["menu", "/", "ls_press", "hold"], "Pause menu", Some("or the left stick held in for a second"), false),
             e(&["ls_press", "+", "rs_vertical", "rs_horizontal"], "D-pad", Some("hold L3, right stick to the stop; let go alone for a plain L3"), false),
         ],
     },
@@ -84,15 +84,15 @@ static SECTIONS: &[Section] = &[
             e(&["rs_horizontal"], "Turn", Some("snap or smooth"), true),
             e(&["rs_down"], "Crouch", Some("to the stop"), false),
             e(&["squat"], "Crouch in the room", Some("squat; the stick still works"), true),
-            e(&["ear_left", "+", "ls_press"], "Scanner", Some("left controller to your left ear, click; again to close"), true),
+            e(&["ear_left", "+", "lg"], "Scanner", Some("left controller to your left ear, squeeze; again to close"), true),
             e(&["ls_vertical"], "Quickhack list", Some("to the stop, scanner open"), false),
             e(&["rt", "/", "lt"], "Fire / Aim", Some("the left trigger also blocks"), true),
             e(&["holster", "rg"], "Draw / holster", Some("the right grip at a holster"), true),
             e(&["b"], "Drop the magazine", Some("With a gun drawn, on foot or in a vehicle (driver or passenger)"), true),
             e(&["lg"], "Grab the magazine", Some("during a reload"), true),
             e(&["rs_press"], "Rack the slide", Some("physical reload"), true),
-            e(&["x"], "Reload / interact", None, true),
-            e(&["a"], "Jump", None, true),
+            e(&["a"], "Jump / interact", Some("interacts while there is something to take; both hands flicked up jump too"), true),
+            e(&["x"], "Reload", None, true),
             e(&["y"], "Next weapon", Some("tap"), false),
             e(&["y", "hold"], "Weapon wheel", Some("point and let go of Y"), true),
             e(&["ls_press", "+", "lg", "hold"], "Cyberware", Some("Sandevistan, Berserk, overclock"), false),
@@ -107,6 +107,7 @@ static SECTIONS: &[Section] = &[
             e(&["steer"], "Steer", Some("tilt the line through both hands"), true),
             e(&["horn"], "Horn", Some("a hand on the middle of the wheel"), false),
             e(&["rt", "/", "lt"], "Throttle / Brake", Some("with a weapon drawn RT fires"), true),
+            e(&["wheel_grab", "rg"], "Motorcycle throttle", Some("roll the right grip back, as on a real bike"), false),
             e(&["x", "hold"], "Get out", Some("a hold, never B"), true),
             e(&["a"], "Confirm a dialogue line", Some("X is the exit here"), false),
         ],
@@ -276,7 +277,7 @@ mod tests {
     fn english_comes_from_the_glyphs_and_the_glyphs_are_icons_or_separators() {
         let all = all();
         let en = &all["en-us"];
-        assert_eq!(binding_text(en, &SECTIONS[1].entries[13]), ("Reload / interact".to_string(), None));
+        assert_eq!(binding_text(en, &SECTIONS[1].entries[14]), ("Reload".to_string(), None));
         assert_eq!(binding_text(en, &SECTIONS[0].entries[0]).1.as_deref(), Some("hold both sticks in for half a second"));
         for sec in SECTIONS {
             for entry in sec.entries {

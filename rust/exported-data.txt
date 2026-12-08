@@ -2670,6 +2670,7 @@ CyberpunkVR_NrMotionScaleY
 CyberpunkVR_NrDepthConversion
 CyberpunkVR_NrReset
 CyberpunkVR_NrAlternateEyes
+CyberpunkVR_NrDoublePass
 CyberpunkVR_NrArmed
 CyberpunkVR_NrInited
 CyberpunkVR_NrContexts

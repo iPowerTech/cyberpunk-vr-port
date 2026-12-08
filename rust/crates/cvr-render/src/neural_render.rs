@@ -85,6 +85,12 @@ pub static mut CyberpunkVR_NrReset: i32 = 0;
 /// One eye per frame (left on even Presents, right on odd): half the NR work, each eye's history at half rate.
 #[no_mangle]
 pub static mut CyberpunkVR_NrAlternateEyes: i32 = 0;
+/// X2 PASS (experimental, the fork's): each eye's NR runs twice in the game's frame, the second on the first one's result,
+/// before the eye goes on to the capture and frame generation. The second pass has an NR context of its own per eye --
+/// its own feature and history (the same history fed the same frame twice would reproject it by motion that never
+/// happened) -- so about as much video memory again and twice the NR GPU time. Not saved, like the switch above.
+#[no_mangle]
+pub static mut CyberpunkVR_NrDoublePass: i32 = 0;
 /// Status. Fault: 0 none, 1 nvngx_dlssnr.dll missing, 2 an NGX export missing, 3 feature unavailable, 4 reserved,
 /// 5 CreateFeature faulted, 6 the evaluate faulted, 7 an output format the codec does not read, 8 the hooks would not go
 /// in. Disabled: a fault stopped NR (the menu's Retry clears both).
@@ -215,8 +221,8 @@ unsafe fn floats_round_trip(p: Params) -> bool {
 }
 
 // ---- the colour codec -----------------------------------------------------------------------------------------------
-/// Two descriptors a pass, four passes a frame: reused after 32 frames.
-const CODEC_RING: usize = 256;
+/// Two descriptors a dispatch, an encode and a decode a pass, four passes a frame with the x2 pass: reused after 32 frames.
+const CODEC_RING: usize = 512;
 struct Codec {
     root: ID3D12RootSignature,
     encode: ID3D12PipelineState,
@@ -391,6 +397,10 @@ const FORWARDER: &str = "nvngx.dll_dlssnr.dll";
 #[derive(Default)]
 struct Context {
     handle: usize,
+    /// 1: the x2 pass's second NR for this handle, with a history of its own.
+    pass: usize,
+    /// The Present count of its last pass (or of its creation).
+    last: u32,
     feature: usize,
     params: usize,
     color: Option<ID3D12Resource>,
@@ -404,20 +414,25 @@ struct Context {
     /// evaluated in one command list is how the working callers hung the GPU).
     created: u32,
 }
+/// A context no longer wanted (NR off, or the x2 pass off) is released when it has not run for this many Presents: its last
+/// pass is that long finished on the GPU, and the video memory (about 0.7 GB each at 2536x2040) is the game's again.
+const IDLE_FRAMES: u32 = 240;
 
 /// Four timestamps a pass -- before the encode, before NR, after NR, after the decode -- resolved into a readback ring of
 /// 16 frames. Present reads the frame recorded 8 Presents ago, long finished on the GPU, and averages a second of them
-/// into CyberpunkVR_NrGpuMs: what the codec and the model cost, apart from the rest of the frame.
+/// into CyberpunkVR_NrGpuMs: what the codec and the model cost, apart from the rest of the frame. A slot is a pass:
+/// eye + 2 * pass (the x2 pass's second NR is slots 2 and 3).
 const TIMER_FRAMES: u32 = 16;
 const TIMER_STAMPS: u32 = 4;
+const TIMER_SLOTS: usize = 4;
 struct Timer {
     heap: ID3D12QueryHeap,
     readback: ID3D12Resource,
     ticks_to_ms: f64,
 }
 impl Timer {
-    fn index(frame: u32, eye: usize, stamp: u32) -> u32 {
-        ((frame % TIMER_FRAMES) * 2 + eye as u32) * TIMER_STAMPS + stamp
+    fn index(frame: u32, slot: usize, stamp: u32) -> u32 {
+        ((frame % TIMER_FRAMES) * TIMER_SLOTS as u32 + slot as u32) * TIMER_STAMPS + stamp
     }
     unsafe fn new(device: &ID3D12Device) -> Option<Self> {
         // the frequency is a queue's; every queue of the adapter counts at the same rate
@@ -425,7 +440,7 @@ impl Timer {
         let queue = device.CreateCommandQueue::<ID3D12CommandQueue>(&qd).ok()?;
         let frequency = queue.GetTimestampFrequency().ok().filter(|&f| f != 0)?;
         drop(queue);
-        let count = TIMER_FRAMES * 2 * TIMER_STAMPS;
+        let count = TIMER_FRAMES * TIMER_SLOTS as u32 * TIMER_STAMPS;
         let hd = D3D12_QUERY_HEAP_DESC { Type: D3D12_QUERY_HEAP_TYPE_TIMESTAMP, Count: count, NodeMask: 0 };
         let mut heap: Option<ID3D12QueryHeap> = None;
         device.CreateQueryHeap(&hd, &mut heap).ok()?;
@@ -444,16 +459,16 @@ impl Timer {
         device.CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_COPY_DEST, None, &mut readback).ok()?;
         Some(Timer { heap: heap?, readback: readback?, ticks_to_ms: 1000.0 / frequency as f64 })
     }
-    unsafe fn stamp(&self, list: &ID3D12GraphicsCommandList, frame: u32, eye: usize, stamp: u32) {
-        list.EndQuery(&self.heap, D3D12_QUERY_TYPE_TIMESTAMP, Self::index(frame, eye, stamp));
+    unsafe fn stamp(&self, list: &ID3D12GraphicsCommandList, frame: u32, slot: usize, stamp: u32) {
+        list.EndQuery(&self.heap, D3D12_QUERY_TYPE_TIMESTAMP, Self::index(frame, slot, stamp));
     }
-    unsafe fn resolve(&self, list: &ID3D12GraphicsCommandList, frame: u32, eye: usize) {
-        let first = Self::index(frame, eye, 0);
+    unsafe fn resolve(&self, list: &ID3D12GraphicsCommandList, frame: u32, slot: usize) {
+        let first = Self::index(frame, slot, 0);
         list.ResolveQueryData(&self.heap, D3D12_QUERY_TYPE_TIMESTAMP, first, TIMER_STAMPS, &self.readback, u64::from(first) * 8);
-        WRITTEN[(frame % TIMER_FRAMES) as usize].fetch_or(1 << eye, Relaxed);
+        WRITTEN[(frame % TIMER_FRAMES) as usize].fetch_or(1 << slot, Relaxed);
     }
 }
-/// Per ring frame, a bit per eye whose pass was resolved.
+/// Per ring frame, a bit per slot whose pass was resolved.
 static WRITTEN: [AtomicU8; TIMER_FRAMES as usize] = [const { AtomicU8::new(0) }; TIMER_FRAMES as usize];
 
 struct State {
@@ -621,14 +636,26 @@ impl State {
         Some((info.CurrentUsage as f64 / 1048576.0, info.Budget as f64 / 1048576.0))
     }
 
-    /// The NR feature of `handle` at this size: found, or made (its parameter object filled for a native pass -- colour
+    /// Present thread: the contexts no longer wanted, once their last pass is long done (IDLE_FRAMES).
+    unsafe fn release_idle(&mut self, frame: u32) {
+        let off = get!(CyberpunkVR_NrEnable) == 0 || get!(CyberpunkVR_NrDisabled) != 0;
+        let single = get!(CyberpunkVR_NrDoublePass) == 0;
+        for i in 0..self.contexts.len() {
+            let c = &self.contexts[i];
+            if c.handle != 0 && (off || (single && c.pass != 0)) && frame.wrapping_sub(c.last) > IDLE_FRAMES {
+                self.release_context(i, if off { "NR off" } else { "x2 pass off" });
+            }
+        }
+    }
+
+    /// The NR feature of `handle` and `pass` at this size: found, or made (its parameter object filled for a native pass -- colour
     /// and output the same size, Upscaling 0: the upscaling contract was refused, 0xBAD00005).
-    unsafe fn context_for(&mut self, handle: usize, device: &ID3D12Device, list: &ID3D12GraphicsCommandList, w: u32, h: u32) -> Option<usize> {
+    unsafe fn context_for(&mut self, handle: usize, pass: usize, device: &ID3D12Device, list: &ID3D12GraphicsCommandList, w: u32, h: u32) -> Option<usize> {
         let mut free = None;
         for (i, c) in self.contexts.iter().enumerate() {
             // The game may still have commands in flight at the old extent: its release retires every context of the
             // handle.
-            if c.handle == handle && c.w == w && c.h == h {
+            if c.handle == handle && c.pass == pass && c.w == w && c.h == h {
                 return Some(i);
             }
             if c.handle == 0 && free.is_none() {
@@ -681,7 +708,8 @@ impl State {
             .map_or(GUARD_FAULT_CREATE, |r| r as usize as u32);
         put!(CyberpunkVR_NrCreateResult, r);
         if r == GUARD_FAULT_CREATE {
-            self.contexts[index] = Context { handle, params: params as usize, w, h, broken: true, ..Default::default() };
+            let last = PRESENT_FRAME.load(Relaxed);
+            self.contexts[index] = Context { handle, pass, last, params: params as usize, w, h, broken: true, ..Default::default() };
             fault(5);
             log(&format!("[nr] CreateFeature(18) FAULTED (handle {handle:#x})\n"));
             return Some(index);
@@ -704,7 +732,7 @@ impl State {
         }
         let broken = color.is_none() || output.is_none() || self.codec.is_none();
         let created = PRESENT_FRAME.load(Relaxed);
-        self.contexts[index] = Context { handle, feature: feature as usize, params: params as usize, color, output, w, h, broken, fresh: true, created };
+        self.contexts[index] = Context { handle, pass, last: created, feature: feature as usize, params: params as usize, color, output, w, h, broken, fresh: true, created };
         put!(CyberpunkVR_NrContexts, self.live());
         let after = self.vram(device.GetAdapterLuid());
         let now = windows::Win32::System::SystemInformation::GetLocalTime();
@@ -717,7 +745,8 @@ impl State {
             self.live()
         ));
         log(&format!(
-            "[nr] context handle {handle:#x} feature {:#x}, {w}x{h}{}\n",
+            "[nr] context handle {handle:#x} pass {} feature {:#x}, {w}x{h}{}\n",
+            pass + 1,
             feature as usize,
             if broken { " BROKEN" } else { "" }
         ));
@@ -848,6 +877,8 @@ struct Job<'a> {
     eye: usize,
     /// The Present count, for the timer's ring.
     frame: u32,
+    /// 0 the pass, 1 the x2 pass's second NR (on the first one's result).
+    pass: usize,
 }
 
 impl State {
@@ -858,9 +889,10 @@ impl State {
         };
         let c = &self.contexts[index];
         let (w, h, feature, params) = (c.w, c.h, c.feature, Params(c.params as *mut c_void));
+        let slot = j.eye + 2 * j.pass;
         let stamp = |s: &State, stamp: u32| {
             if let Some(t) = &s.timer {
-                t.stamp(j.list, j.frame, j.eye, stamp);
+                t.stamp(j.list, j.frame, slot, stamp);
             }
         };
         let (uav, read) = (D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
@@ -959,7 +991,7 @@ impl State {
         transition(j.list, &result, read, uav);
         stamp(self, 3);
         if let Some(t) = &self.timer {
-            t.resolve(j.list, j.frame, j.eye);
+            t.resolve(j.list, j.frame, slot);
         }
         true
     }
@@ -968,16 +1000,18 @@ impl State {
     unsafe fn read_times(&mut self, present: u32) {
         let Some(t) = &self.timer else { return };
         let frame = present.wrapping_sub(8);
-        let eyes = WRITTEN[(frame % TIMER_FRAMES) as usize].swap(0, Relaxed);
-        if eyes != 0 {
+        let slots = WRITTEN[(frame % TIMER_FRAMES) as usize].swap(0, Relaxed);
+        if slots != 0 {
             let first = Timer::index(frame, 0, 0) as usize;
-            let range = D3D12_RANGE { Begin: first * 8, End: (first + 2 * TIMER_STAMPS as usize) * 8 };
+            let range = D3D12_RANGE { Begin: first * 8, End: (first + TIMER_SLOTS * TIMER_STAMPS as usize) * 8 };
             let mut data = core::ptr::null_mut();
             if t.readback.Map(0, Some(&range), Some(&mut data)).is_ok() && !data.is_null() {
-                let all = core::slice::from_raw_parts((data as *const u64).add(first), 2 * TIMER_STAMPS as usize);
-                for eye in 0..2 {
-                    let s = &all[eye * TIMER_STAMPS as usize..(eye + 1) * TIMER_STAMPS as usize];
-                    if eyes & (1 << eye) == 0 || s[1] < s[0] || s[2] < s[1] || s[3] < s[2] {
+                let all = core::slice::from_raw_parts((data as *const u64).add(first), TIMER_SLOTS * TIMER_STAMPS as usize);
+                // per pass: with the x2 pass on, an eye's two passes are averaged (each costs about the same)
+                for slot in 0..TIMER_SLOTS {
+                    let eye = slot & 1;
+                    let s = &all[slot * TIMER_STAMPS as usize..(slot + 1) * TIMER_STAMPS as usize];
+                    if slots & (1 << slot) == 0 || s[1] < s[0] || s[2] < s[1] || s[3] < s[2] {
                         continue;
                     }
                     for phase in 0..3 {
@@ -1119,41 +1153,49 @@ unsafe fn after_evaluate(list: *mut c_void, handle: *const c_void, params: *cons
         return;
     }
     let (w, h) = (areas.output.width, areas.output.height);
-    let Some(index) = s.context_for(handle as usize, &device, list, w, h) else { return };
-    let c = &s.contexts[index];
-    // made in this frame: its set-up goes through the game's submit first, the first evaluate is the next frame's
-    if c.broken || c.w != w || c.h != h || c.created == frame {
-        return;
-    }
-    if s.timer.is_none() && !s.timer_tried {
-        s.timer_tried = true;
-        s.timer = Timer::new(&device);
-    }
     let eye = usize::from(eye == 1);
-    let job = Job {
-        list,
-        device: &device,
-        output: &output,
-        format: od.Format,
-        at: [areas.output.left, areas.output.top],
-        motion: &motion,
-        motion_area: areas.motion,
-        depth: &depth,
-        depth_area: areas.depth,
-        motion_scale: areas.motion_scale,
-        eye,
-        frame,
-    };
-    if s.run(index, &job) {
-        if !ngx_failed(get!(CyberpunkVR_NrLastResult)) {
-            let mut evals = get!(CyberpunkVR_NrEvals);
-            evals[eye] = evals[eye].wrapping_add(1);
-            put!(CyberpunkVR_NrEvals, evals);
-            PASSES_SINCE_PRESENT.fetch_add(1, Relaxed);
+    // One pass, or two with the x2 pass: the second encodes the eye as the first decoded it, in the same command list, so
+    // both are done before the eye's capture and frame generation. It runs only after a first pass that worked.
+    let passes = if get!(CyberpunkVR_NrDoublePass) != 0 { 2 } else { 1 };
+    for pass in 0..passes {
+        let Some(index) = s.context_for(handle as usize, pass, &device, list, w, h) else { return };
+        let c = &mut s.contexts[index];
+        c.last = frame;
+        // made in this frame: its set-up goes through the game's submit first, the first evaluate is the next frame's
+        if c.broken || c.w != w || c.h != h || c.created == frame {
+            return;
         }
-    } else {
-        log("[nr] evaluate FAULTED -- NR stopped\n");
-        fault(6);
+        if s.timer.is_none() && !s.timer_tried {
+            s.timer_tried = true;
+            s.timer = Timer::new(&device);
+        }
+        let job = Job {
+            list,
+            device: &device,
+            output: &output,
+            format: od.Format,
+            at: [areas.output.left, areas.output.top],
+            motion: &motion,
+            motion_area: areas.motion,
+            depth: &depth,
+            depth_area: areas.depth,
+            motion_scale: areas.motion_scale,
+            eye,
+            frame,
+            pass,
+        };
+        if !s.run(index, &job) {
+            log(&format!("[nr] evaluate FAULTED (pass {}) -- NR stopped\n", pass + 1));
+            fault(6);
+            return;
+        }
+        if ngx_failed(get!(CyberpunkVR_NrLastResult)) {
+            return;
+        }
+        let mut evals = get!(CyberpunkVR_NrEvals);
+        evals[eye] = evals[eye].wrapping_add(1);
+        put!(CyberpunkVR_NrEvals, evals);
+        PASSES_SINCE_PRESENT.fetch_add(1, Relaxed);
     }
 }
 
@@ -1312,6 +1354,7 @@ pub fn on_present() {
         unsafe {
             s.read_times(frame);
             s.count_frame();
+            s.release_idle(frame);
         }
     }
     if enabled && !armed && get!(CyberpunkVR_NrDisabled) == 0 {
@@ -1453,6 +1496,8 @@ pub fn draw_controls() {
     ui::tooltip(c"The GPU time of each eye's pass, averaged over a second: the colour encode, the neural\nrender model itself and the decode back onto the eye.");
     checkbox(c"Alternate eyes (one eye per frame)", &raw mut CyberpunkVR_NrAlternateEyes);
     ui::tooltip(c"Half the work: the left eye on even frames, the right on odd, the other eye showing\nthe game's own picture. Each eye's history updates at half rate and may shimmer.");
+    checkbox(c"x2 pass (experimental)", &raw mut CyberpunkVR_NrDoublePass);
+    ui::tooltip(c"Runs the neural render twice on each eye, the second pass on the first one's picture,\nbefore the frame goes on to frame generation: 4 passes per frame. Twice the GPU time and\nabout twice the video memory (a second neural render per eye). Off at every start.");
 
     crate::vr_widgets::section(c"MODEL");
     combo(
@@ -1510,7 +1555,9 @@ mod tests {
         use super::Timer;
         assert_eq!(Timer::index(0, 0, 0), 0);
         assert_eq!(Timer::index(0, 1, 3), 7);
+        assert_eq!(Timer::index(0, 3, 3), 15);
+        assert_eq!(Timer::index(1, 0, 0), 16);
         assert_eq!(Timer::index(16, 0, 0), 0);
-        assert_eq!(Timer::index(15, 1, 3), (15 * 2 + 1) * 4 + 3);
+        assert_eq!(Timer::index(15, 3, 3), 16 * 4 * 4 - 1);
     }
 }

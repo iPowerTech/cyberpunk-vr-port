@@ -135,6 +135,8 @@ struct Give {
     through: bool,
 }
 static mut GIVE: Option<Give> = None;
+/// The hand and the gun meeting, for the controllers' tap.
+static mut MEETING: cvr_input::strike::Strike = cvr_input::strike::Strike::NONE;
 /// The physics step's count (before_simulate).
 static mut STEP: u64 = 0;
 /// Each hand's target as its step sent it before any give, and that step's count: the gun's pose is its holding hand's
@@ -526,6 +528,21 @@ pub unsafe fn keep_off(side: usize, body_now: &PxTransform, to: &mut PxTransform
     }
     to.p = add3(&fp, &v.hand);
     let now = tick_ms();
+    // FELT IN BOTH HANDS, the one on the gun too: PhysX stops neither body here, so the steering's own test (body.rs) never
+    // sees the two meet. How far they were put apart in the step is how fast they met. A hand already on the gun as it is
+    // first solved (just let go by the reload) has struck nothing.
+    if met > 0 {
+        let meeting = &mut *core::ptr::addr_of_mut!(MEETING);
+        let speed = apart / dt.max(1e-3);
+        if new_meet {
+            meeting.resting(now);
+        } else if meeting.step(speed, now, cvr_settings::fork_controls::current().contact_haptic_speed) {
+            super::super::haptics::cvr_haptics_play(29, 3);
+            if super::body::cvr_cpp_verbose_log() != 0 {
+                cvr_host::log!("[physhands] the {} hand and the gun met at {:.2} m/s, both tapped\n", if side == 1 { "right" } else { "left" }, speed);
+            }
+        }
+    }
     if cvr_host::log::verbose() && met > 0 {
         // EVERY STEP IN CONTACT (a diagnostic): the give in the gun's frame, the parts in it, and the body against where
         // it is sent (its place and its turn)

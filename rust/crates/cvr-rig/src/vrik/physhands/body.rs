@@ -288,6 +288,8 @@ pub unsafe fn keeps_statics(mask: u64, rest: u64) -> bool {
 }
 extern "C" {
     static g_isInVehicle: bool;
+    /// F10's "Verbose log".
+    pub(super) fn cvr_cpp_verbose_log() -> i32;
 }
 pub unsafe fn safe_to_drop(mask: u64, e: &Enclosed) -> u64 {
     let mut drop = 0u64;
@@ -745,7 +747,9 @@ pub unsafe fn steer(side: usize, to: &PxTransform, dt: f32, s: &Settings, put: b
             let feel = cvr_settings::fork_controls::current().contact_haptic_speed;
             if strike[side].step(dl.sqrt(), tick, feel) {
                 super::super::haptics::cvr_haptics_play(29, if side == 0 { 1 } else { 2 });
-                cvr_host::vlog!("[physhands] {} hand struck: stopped by {:.2} m/s, tapped\n", if side == 0 { "left" } else { "right" }, dl.sqrt());
+                if cvr_cpp_verbose_log() != 0 {
+                    cvr_host::log!("[physhands] {} hand struck: stopped by {:.2} m/s, tapped\n", if side == 0 { "left" } else { "right" }, dl.sqrt());
+                }
             }
         }
         // a short window: past it the hand is quick again (at 250 ms a hand drawn off a table fell behind and caught up

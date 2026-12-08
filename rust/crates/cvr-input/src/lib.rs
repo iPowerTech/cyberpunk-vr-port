@@ -1585,6 +1585,10 @@ pub mod strike {
     }
     impl Strike {
         pub const NONE: Strike = Strike { touched: 0, began: 0, most: 0.0, felt: true };
+        /// On it already as the two are first looked at: no strike until it has been off.
+        pub fn resting(&mut self, now: u64) {
+            *self = Strike { touched: now, began: now, most: 0.0, felt: true };
+        }
         /// A step in which the hand's body was stopped by `speed` (m/s); `feel` is the setting, 0 never. True for the tap.
         pub fn step(&mut self, speed: f32, now: u64, feel: f32) -> bool {
             if now.saturating_sub(self.touched) > 100 {

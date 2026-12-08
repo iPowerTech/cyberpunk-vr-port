@@ -861,5 +861,9 @@ fn a_strike_taps_once() {
     assert!(s.step(0.5, off + 90 + 101, 0.2), "a tenth of a second off, a new one");
     let mut slow = Strike::NONE;
     assert!(!slow.step(0.1, 1000, 0.2) && !slow.step(0.1, 1060, 0.2) && !slow.step(0.5, 1090, 0.2), "pressed harder later is no strike");
+    let mut on_it = Strike::NONE;
+    on_it.resting(2000);
+    assert!(!on_it.step(1.0, 2010, 0.05) && !on_it.step(1.0, 2100, 0.05), "on it from the start");
+    assert!(on_it.step(1.0, 2300, 0.05), "struck after it was off");
     assert!(!Strike::NONE.clone().step(2.0, 1000, 0.0), "off");
 }

@@ -69,27 +69,21 @@ pub static MENU_CALL: AtomicI32 = AtomicI32::new(MENU_CALL_AUTO);
 /// The launcher's "Check for updates" switch.
 pub static CHECK_UPDATES: AtomicI32 = AtomicI32::new(1);
 
-/// The VR menu's call: by the headset picked (Quest 3: its thumbrest, every other headset: the left stick held in),
-/// the thumbrest, the left stick held in, or the right grip held -- each with the right hand's swipe down.
+/// The VR menu's call: automatic (the right grip held), the thumbrest, the left stick held in, or the right grip held --
+/// each with the right hand's swipe down.
 pub const MENU_CALL_AUTO: i32 = 0;
 pub const MENU_CALL_THUMBREST: i32 = 1;
 pub const MENU_CALL_STICK: i32 = 2;
 pub const MENU_CALL_GRIP: i32 = 3;
-/// The headset whose controllers the automatic call takes the thumbrest of (launcher_presets: Meta Quest 3).
-pub const HMD_QUEST3: i32 = 2;
 
 /// A menu_call value, an unknown one automatic.
 pub fn parse_menu_call(value: i32) -> i32 {
     if (MENU_CALL_AUTO..=MENU_CALL_GRIP).contains(&value) { value } else { MENU_CALL_AUTO }
 }
-/// The call in effect: the automatic one resolved by the headset picked in the launcher.
+/// The call in effect: the automatic one is the fork's, the right grip held.
 pub fn menu_call_effective() -> i32 {
     match MENU_CALL.load(Ordering::Relaxed) {
-        MENU_CALL_AUTO => {
-            // SAFETY: the C++ half's launcher int, alive for the process.
-            let hmd = globals().map_or(-1, |g| unsafe { *g.hmd_type });
-            if hmd == HMD_QUEST3 { MENU_CALL_THUMBREST } else { MENU_CALL_STICK }
-        }
+        MENU_CALL_AUTO => MENU_CALL_GRIP,
         call => call,
     }
 }

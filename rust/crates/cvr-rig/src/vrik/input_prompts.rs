@@ -57,7 +57,7 @@ fn current_layout() -> PromptLayout {
         super::live_reads::input_controls(&mut controls);
         let seat = vehicle_button_policy(core::ptr::read_volatile(&raw const g_isInVehicle), cvr_cpp_pose_vehicle_state());
         PromptLayout {
-            vehicle: seat.confirm_on_a && seat.exit_on_x && CyberpunkVR_VehicleDialogConfirmOnA != 0,
+            vehicle: seat.confirm_on_a && seat.exit_hold == 0x4000 && CyberpunkVR_VehicleDialogConfirmOnA != 0,
             swap_xa: super::xinput::swap_xa_active(),
             left_handed: controls.left_handed != 0,
             bindings: controls.left_handed_bindings,

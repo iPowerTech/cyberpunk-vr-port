@@ -370,7 +370,7 @@ pub unsafe extern "C" fn cvr_draw_vr_shell(
         CYAN,
         c"TRIGGER  Select     STICK  Scroll     GRIP  Drag     GRIP + STICK  Distance",
     );
-    imgui::text_disabled(c"F10 / INSERT  Toggle     ESC  Close     L3 + R3  Hold 0.5 sec  VR menu");
+    imgui::text_disabled(c"F10 / INSERT  Toggle     ESC  Close     L3 + R3  Hold 1.5 sec  VR menu");
     imgui::end();
     let draw = imgui::foreground_draw_list();
     draw.rect_filled([0.0, 0.0], [4.0, 4.0], col32(76, 224, 240, 255));

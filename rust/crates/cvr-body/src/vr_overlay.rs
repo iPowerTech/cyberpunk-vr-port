@@ -18,6 +18,7 @@ use core::ffi::{c_char, c_void};
 use core::sync::atomic::{AtomicBool, Ordering::*};
 use crate::cmath::{atan2, cos, sin};
 use crate::xr::{conjugate_quat, rotate_vector, v3, Quat, Vec3};
+use cvr_input::both_sticks::{HOLD_S, MENU_S};
 use std::sync::Mutex;
 
 pub const CANVAS_WIDTH: u32 = 1440;
@@ -191,18 +192,25 @@ pub fn intersect(ray: &Pose, panel: &Pose, width: f32, height: f32) -> Hit {
     }
 }
 
-/// Both sticks clicked and held: fires once per hold, after half a second.
+/// Both sticks clicked and held: fires once per hold, after HOLD_S, or on a release after MENU_S (cvr_input::both_sticks;
+/// let go sooner, the two are the world map's).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct HoldChord {
     pub held: f64,
     pub latched: bool,
+    /// How long the two were held together, the last time.
+    pub released: f64,
 }
 impl HoldChord {
     pub fn update(&mut self, both: bool, dt: f32) -> bool {
         if !both {
+            let early = !self.latched && self.held >= MENU_S;
+            if self.held > 0.0 {
+                self.released = self.held;
+            }
             self.held = 0.0;
             self.latched = false;
-            return false;
+            return early;
         }
         if self.latched {
             return false;
@@ -212,7 +220,7 @@ impl HoldChord {
         } else {
             self.held = 0.0;
         }
-        if self.held >= 0.5 {
+        if self.held >= HOLD_S {
             self.latched = true;
             return true;
         }
@@ -635,7 +643,11 @@ pub extern "C" fn cvr_vrui_captures_input() -> bool {
 pub extern "C" fn cvr_vrui_toggle() {
     with(|s| s.toggle());
 }
-/// L3 + R3 held half a second: the VR menu is asked to open or close, once per hold. Read and cleared.
+/// How long both sticks were held in together, the last time they were (seconds).
+pub fn chord_released_seconds() -> f64 {
+    with(|s| s.chord.released)
+}
+/// L3 + R3 held (HoldChord): the VR menu is asked to open or close, once per hold. Read and cleared.
 #[no_mangle]
 pub extern "C" fn cvr_vrui_consume_menu_summon() -> bool {
     with(|s| core::mem::take(&mut s.menu_summon))
@@ -848,9 +860,14 @@ mod tests {
     #[test]
     fn the_chord_fires_once_per_hold() {
         let mut c = HoldChord::default();
-        assert!((0..49).all(|_| !c.update(true, 0.01)));
+        assert!((0..149).all(|_| !c.update(true, 0.01)));
         assert!((0..3).any(|_| c.update(true, 0.01)));
         assert!((0..300).all(|_| !c.update(true, 0.01)));
+        assert!(!c.update(false, 0.01), "the hold had fired already");
+        assert!((0..120).all(|_| !c.update(true, 0.01)));
+        assert!(c.update(false, 0.01), "let go after a second");
+        assert!(!c.update(false, 0.01) && (c.released - 1.2).abs() < 1e-3);
+        assert!((0..50).all(|_| !c.update(true, 0.01)) && !c.update(false, 0.01), "the map's");
     }
     #[test]
     fn sanitize_bounds_the_settings() {

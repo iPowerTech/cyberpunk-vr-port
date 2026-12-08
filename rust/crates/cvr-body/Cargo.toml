@@ -7,6 +7,7 @@ license.workspace = true
 
 [dependencies]
 cvr-crt = { path = "../cvr-crt" }
+cvr-input = { path = "../cvr-input" }
 
 [lints]
 workspace = true

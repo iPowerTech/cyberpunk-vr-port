@@ -8,11 +8,12 @@
 namespace cvr::input {
 struct VehicleButtons {
     uint16_t owned{};
-    bool exitOnX{},confirmOnA{};
+    uint16_t exitHold{};   // held for CyberpunkVR_VehicleExitHoldMs, this button leaves the car (as B)
+    bool confirmOnA{},autodriveOnR3{};
 };
 #if CVR_RUST_ROOM
 // rust/crates/cvr-body/src/policy.rs; VehicleExitHold keeps its fields (Rust has its layout).
-static_assert(sizeof(VehicleButtons) == 4);
+static_assert(sizeof(VehicleButtons) == 6);
 inline VehicleButtons VehicleButtonPolicy(bool mounted,int state) {
     VehicleButtons out;
     cvr_vehicle_button_policy(mounted,state,&out);
@@ -20,8 +21,8 @@ inline VehicleButtons VehicleButtonPolicy(bool mounted,int state) {
 }
 class VehicleExitHold {
 public:
-    bool Update(bool allowed,bool xHeld,uint64_t now,uint64_t holdMs) {
-        return cvr_vehicle_exit_hold_update(this,allowed,xHeld,now,holdMs);
+    bool Update(bool allowed,bool held,uint64_t now,uint64_t holdMs) {
+        return cvr_vehicle_exit_hold_update(this,allowed,held,now,holdMs);
     }
 private:
     uint64_t m_since{};
@@ -30,15 +31,15 @@ private:
 static_assert(sizeof(VehicleExitHold) == 16);
 #else
 inline VehicleButtons VehicleButtonPolicy(bool mounted,int state) {
-    // Window combat keeps vanilla X reload. B remains protected from an
-    // accidental exit; the ordinary seat's X hold and A mirror are suspended.
-    if(cvr::anim::IsPassengerWindowCombat(state))return {0x2000,false,false};
-    return mounted ? VehicleButtons{0x6000,true,true} : VehicleButtons{};
+    // Seated, X is the game's own (the horn, Choice1), B leaves once held, R3 is the autopilot and no L3
+    // reaches the game. Window combat keeps vanilla X reload and R3; B still exits only when held.
+    if(cvr::anim::IsPassengerWindowCombat(state))return {0x2000,0x2000,false,false};
+    return mounted ? VehicleButtons{0x2000|0x0080|0x0040,0x2000,false,true} : VehicleButtons{};
 }
 class VehicleExitHold {
 public:
-    bool Update(bool allowed,bool xHeld,uint64_t now,uint64_t holdMs) {
-        if(!allowed || !xHeld) { m_down=false;return false; }
+    bool Update(bool allowed,bool held,uint64_t now,uint64_t holdMs) {
+        if(!allowed || !held) { m_down=false;return false; }
         if(!m_down) { m_down=true;m_since=now; }
         return now>=m_since && now-m_since>=holdMs;
     }

@@ -50,52 +50,76 @@ pub(super) fn strip(parent: &Handle, tokens: &[&str], x: f64, y: f64, size: f64,
 }
 
 // ---------------------------------------------------------------- the guide
-/// A binding: its glyphs, what it does (the texts' key), a word on it; `board`: shown on the standing board.
+/// A binding: its glyphs, what it does (the texts' key), a word on it; `board`: shown on the standing board; `sprint`:
+/// shown only with the sprint set to one of these (xr_sprint_mode).
 struct Entry {
     tokens: &'static [&'static str],
     action: &'static str,
     hint: Option<&'static str>,
     board: bool,
+    sprint: &'static [i32],
+}
+impl Entry {
+    fn shown(&self, sprint: i32) -> bool {
+        self.sprint.contains(&sprint)
+    }
 }
 struct Section {
     title: &'static str,
     entries: &'static [Entry],
 }
 const fn e(tokens: &'static [&'static str], action: &'static str, hint: Option<&'static str>, board: bool) -> Entry {
-    Entry { tokens, action, hint, board }
+    Entry { tokens, action, hint, board, sprint: &[0, 1, 2] }
+}
+const fn sprint(modes: &'static [i32], entry: Entry) -> Entry {
+    Entry { sprint: modes, ..entry }
 }
 /// The README's Controls, in the same order.
 static SECTIONS: &[Section] = &[
     Section {
         title: "General",
         entries: &[
-            e(&["ls_press", "+", "rs_press", "hold"], "VR menu", Some("hold both sticks in for half a second"), true),
+            e(&["ls_press", "+", "rs_press", "hold"], "VR menu", Some("hold both sticks in for a second and a half, or squeeze the right grip and sweep the hand down"), true),
             e(&["ls_press", "+", "rs_vertical"], "Dialogue choices", Some("hold L3, right stick up or down to the stop; A picks"), true),
-            e(&["menu", "/", "ls_press", "hold"], "Pause menu", Some("or the left stick held in for a second"), false),
+            e(&["ls_press", "hold"], "Pause menu", Some("the left stick held in for a second, then let go"), true),
+            e(&["menu"], "Game menu", Some("a tap; held, the world map"), false),
+            e(&["ls_press", "+", "rs_press"], "World map", Some("hold the left stick in and click the right one"), true),
+            e(&["ls_press", "+", "lg", "/", "rg"], "Menu tabs", Some("the left stick held in, a grip squeezed"), false),
             e(&["ls_press", "+", "rs_vertical", "rs_horizontal"], "D-pad", Some("hold L3, right stick to the stop; let go alone for a plain L3"), false),
+            e(&["ls_press", "+", "rs_up"], "Heal", Some("D-pad up"), false),
+            e(&["ls_press", "+", "rs_down"], "Phone", Some("D-pad down, held; a tap is the next objective"), false),
+            e(&["ls_press", "+", "rs_left"], "Radio", Some("D-pad left; held, the list of stations"), false),
+            e(&["ls_press", "+", "rs_right"], "Call your vehicle", Some("D-pad right; in a vehicle, the camera"), false),
         ],
     },
     Section {
         title: "On Foot",
         entries: &[
             e(&["ls"], "Move", Some("one speed, the direction from the stick"), false),
-            e(&["ls_up"], "Sprint", Some("to the stop, held 0.2 s"), true),
-            e(&["rs_up"], "Dash", Some("to the stop, once per push"), true),
-            e(&["rs_horizontal"], "Turn", Some("snap or smooth"), true),
+            sprint(&[0], e(&["ls_up"], "Sprint", Some("to the stop, held 0.2 s"), true)),
+            sprint(&[1], e(&["ls_press"], "Sprint (click)", Some("a click of the left stick"), true)),
+            sprint(&[2], e(&["rs_up"], "Sprint (right stick)", Some("to the stop; a second quick push dashes"), true)),
+            sprint(&[0, 1], e(&["rs_up"], "Dash", Some("to the stop, once per push"), true)),
+            e(&["rs_horizontal"], "Turn", Some("snap or smooth"), false),
             e(&["rs_down"], "Crouch", Some("to the stop"), false),
             e(&["squat"], "Crouch in the room", Some("squat; the stick still works"), true),
             e(&["ear_left", "+", "lg"], "Scanner", Some("left controller to your left ear, squeeze; again to close"), true),
             e(&["ls_vertical"], "Quickhack list", Some("to the stop, scanner open"), false),
             e(&["rt", "/", "lt"], "Fire / Aim", Some("the left trigger also blocks"), true),
-            e(&["holster", "rg"], "Draw / holster", Some("the right grip at a holster"), true),
+            e(&["holster", "rg"], "Draw / holster", Some("keep the grip held; let go at the holster to put it away"), true),
             e(&["b"], "Drop the magazine", Some("With a gun drawn, on foot or in a vehicle (driver or passenger)"), true),
-            e(&["lg"], "Grab the magazine", Some("during a reload"), true),
-            e(&["rs_press"], "Rack the slide", Some("physical reload"), true),
+            e(&["lg", "+", "lt"], "Pull the magazine out", Some("both held, the hand on the magazine"), false),
+            e(&["lg"], "Grab the magazine", Some("a new one from the belt, with the old one out"), true),
+            e(&["lt"], "Rack the slide", Some("the left trigger at the slide, pull and let go"), true),
+            e(&["rs_press"], "Release the slide", Some("when it is locked back; opens and closes break-action shotguns"), false),
             e(&["a"], "Jump / interact", Some("interacts while there is something to take; both hands flicked up jump too"), true),
             e(&["x"], "Reload", None, true),
             e(&["y"], "Next weapon", Some("tap"), false),
             e(&["y", "hold"], "Weapon wheel", Some("point and let go of Y"), true),
+            e(&["b"], "Arm cyberware", Some("with empty hands, out and away"), false),
             e(&["ls_press", "+", "lg", "hold"], "Cyberware", Some("Sandevistan, Berserk, overclock"), false),
+            e(&["rg", "+", "rs_press", "hold"], "Combat gadget", Some("hold both to aim, let go to throw"), false),
+            e(&["lg", "/", "rg"], "Take / use", Some("the hand at the thing; far ones: squeeze and pull back"), true),
             e(&["swing"], "Melee", Some("swing the weapon"), true),
             e(&["lt", "+", "rg", "throw"], "Throw a melee weapon", Some("hold LT, grip it, throw and open the hand"), false),
         ],
@@ -104,12 +128,14 @@ static SECTIONS: &[Section] = &[
         title: "Driving",
         entries: &[
             e(&["wheel_grab", "lg", "/", "rg"], "Grab the wheel", Some("a grip with the hand at the wheel or the bars"), true),
-            e(&["steer"], "Steer", Some("tilt the line through both hands"), true),
-            e(&["horn"], "Horn", Some("a hand on the middle of the wheel"), false),
-            e(&["rt", "/", "lt"], "Throttle / Brake", Some("with a weapon drawn RT fires"), true),
+            e(&["steer"], "Steer", Some("tilt the line through both hands"), false),
+            e(&["x", "/", "horn"], "Horn", Some("X, or a push of the hand on the middle of the wheel"), false),
+            e(&["rt", "/", "lt"], "Throttle / Brake", Some("with a weapon drawn RT fires"), false),
             e(&["wheel_grab", "rg"], "Motorcycle throttle", Some("roll the right grip back, as on a real bike"), false),
-            e(&["x", "hold"], "Get out", Some("a hold, never B"), true),
-            e(&["a"], "Confirm a dialogue line", Some("X is the exit here"), false),
+            e(&["b", "hold"], "Get out", Some("held, so that a stray press does nothing"), true),
+            e(&["a"], "Handbrake / dialogue", Some("picks a line while choices are shown"), false),
+            e(&["rs_press"], "Autodrive", Some("on and off, with no gun in the hand"), false),
+            e(&["ls_press", "+", "rg"], "Car radio", Some("the left stick held in, the right grip squeezed"), false),
         ],
     },
 ];
@@ -155,10 +181,11 @@ fn binding_text(t: &J, entry: &Entry) -> (String, Option<String>) {
 /// The Controls page: every section, a header and its rows -- the glyphs on the left, what it does and a word on it.
 fn page_rows(t: &J) -> Vec<Row> {
     let full_width = t.get("fullWidth").and_then(J::as_bool) == Some(true);
+    let sprint = cvr_settings::lc!(xrSprintMode);
     let mut rows = Vec::new();
     for sec in SECTIONS {
         rows.push(Row { header: true, ..Row::new(&format!("h_{}", sec.title), &section_title(t, sec)) });
-        for (i, entry) in sec.entries.iter().enumerate() {
+        for (i, entry) in sec.entries.iter().enumerate().filter(|(_, e)| e.shown(sprint)) {
             let (label, hint) = binding_text(t, entry);
             let tokens = entry.tokens;
             let draw = move |c: &Handle, w: f64, h: f64, p: &Palette| {
@@ -212,9 +239,10 @@ pub(super) fn draw_board(layer: &Handle, cw: f64, ch: f64, c: &Palette) {
         Header(String),
         Entry(&'static Entry),
     }
+    let sprint = cvr_settings::lc!(xrSprintMode);
     let mut items = Vec::new();
     for sec in SECTIONS {
-        let mine: Vec<&'static Entry> = sec.entries.iter().filter(|e| e.board).collect();
+        let mine: Vec<&'static Entry> = sec.entries.iter().filter(|e| e.board && e.shown(sprint)).collect();
         if !mine.is_empty() {
             items.push(Item::Header(section_title(t, sec)));
             items.extend(mine.into_iter().map(Item::Entry));
@@ -277,14 +305,20 @@ mod tests {
     fn english_comes_from_the_glyphs_and_the_glyphs_are_icons_or_separators() {
         let all = all();
         let en = &all["en-us"];
-        assert_eq!(binding_text(en, &SECTIONS[1].entries[14]), ("Reload".to_string(), None));
-        assert_eq!(binding_text(en, &SECTIONS[0].entries[0]).1.as_deref(), Some("hold both sticks in for half a second"));
+        let reload = SECTIONS[1].entries.iter().find(|e| e.action == "Reload").expect("the reload");
+        assert_eq!(binding_text(en, reload), ("Reload".to_string(), None));
+        assert_eq!(binding_text(en, &SECTIONS[0].entries[3]).1.as_deref(), Some("a tap; held, the world map"));
         for sec in SECTIONS {
             for entry in sec.entries {
                 assert!(entry.tokens.iter().all(|t| is_icon(t) || *t == "+" || *t == "/"), "{}", entry.action);
             }
         }
-        let on_board: usize = SECTIONS.iter().map(|s| s.entries.iter().filter(|e| e.board).count()).sum();
-        assert_eq!(on_board, 20);
+        // the board holds twenty, whatever the sprint is set to
+        for sprint in 0..3 {
+            let on_board: usize = SECTIONS.iter().map(|s| s.entries.iter().filter(|e| e.board && e.shown(sprint)).count()).sum();
+            assert!((19..=20).contains(&on_board), "{sprint}: {on_board}");
+            let sprints = SECTIONS[1].entries.iter().filter(|e| e.action.starts_with("Sprint") && e.shown(sprint)).count();
+            assert_eq!(sprints, 1);
+        }
     }
 }

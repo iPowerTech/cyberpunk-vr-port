@@ -327,6 +327,8 @@ struct State {
     /// Re-arm latch after early firm-grip release (`analog <= 0.72` while still `> 0.35`): prevents the next
     /// frame's still-opening analog (`0.60 >= 0.55`) from firing a phantom `edge_closed` re-catch!
     grip_rearm: [bool; 2],
+    /// The VR UI has the controllers until then: the grips are kept as they were.
+    captured_until: f64,
     /// Per-hand post-throw re-catch cooldown timestamp (`s.t < no_catch_until[side]`).
     no_catch_until: [f64; 2],
     /// Last timestamp when two-hand grip was active on the held weapon (catches Left releasing shortly before Right).
@@ -2259,7 +2261,15 @@ fn update(s: &mut State, dt: f64) -> R<()> {
     }
     let mut edges = [false; 2];
     let mut opened = [false; 2];
+    // the VR UI has the controllers (both sticks pressed in, its panel): the grips read open and the gun would fall. They
+    // stay as they were, a tenth of a second more until the pad's poll has published them again.
+    if cvr_body::vr_overlay::cvr_vrui_captures_input() {
+        s.captured_until = s.t + 0.1;
+    }
     for side in 0..2 {
+        if s.t < s.captured_until {
+            break;
+        }
         let g = grip_value(side);
         let (now, edge, open) = step_grip(s.grip[side], &mut s.grip_peak[side], &mut s.grip_rearm[side], g);
         edges[side] = edge;

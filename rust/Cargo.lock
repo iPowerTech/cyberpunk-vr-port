@@ -57,6 +57,7 @@ name = "cvr-body"
 version = "0.2.8"
 dependencies = [
  "cvr-crt",
+ "cvr-input",
 ]
 
 [[package]]

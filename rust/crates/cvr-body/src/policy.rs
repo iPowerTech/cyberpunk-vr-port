@@ -127,17 +127,22 @@ pub fn route_controller_turn(raw_axis: f32, look_axis: f32, snap_enabled: bool, 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct VehicleButtons {
     pub owned: u16,
-    pub exit_on_x: bool,
+    /// Held for CyberpunkVR_VehicleExitHoldMs, this button leaves the car (as B).
+    pub exit_hold: u16,
     pub confirm_on_a: bool,
+    pub autodrive_on_r3: bool,
 }
 
-/// Window combat keeps vanilla X reload; B stays protected from an accidental exit.
+/// Seated, X is the game's own: the horn, and Choice1 in a conversation. The exit is the game's B, owned so that a brush
+/// of it at speed does nothing, and given back once held. R3 is the autopilot: the game has it on L3, which here is the
+/// D-pad's modifier and half of the radio's and the menus' chords, so no L3 reaches the game from a seat.
+/// Window combat keeps the vanilla X reload and R3; B still leaves only when held.
 pub fn vehicle_button_policy(mounted: bool, state: i32) -> VehicleButtons {
     if is_passenger_window_combat(state) {
-        return VehicleButtons { owned: 0x2000, exit_on_x: false, confirm_on_a: false };
+        return VehicleButtons { owned: 0x2000, exit_hold: 0x2000, confirm_on_a: false, autodrive_on_r3: false };
     }
     if mounted {
-        VehicleButtons { owned: 0x6000, exit_on_x: true, confirm_on_a: true }
+        VehicleButtons { owned: 0x2000 | 0x0080 | 0x0040, exit_hold: 0x2000, confirm_on_a: false, autodrive_on_r3: true }
     } else {
         VehicleButtons::default()
     }
@@ -151,8 +156,8 @@ pub struct VehicleExitHold {
 }
 
 impl VehicleExitHold {
-    pub fn update(&mut self, allowed: bool, x_held: bool, now: u64, hold_ms: u64) -> bool {
-        if !allowed || !x_held {
+    pub fn update(&mut self, allowed: bool, held: bool, now: u64, hold_ms: u64) -> bool {
+        if !allowed || !held {
             self.down = false;
             return false;
         }

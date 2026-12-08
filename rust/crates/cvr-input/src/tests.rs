@@ -596,6 +596,7 @@ mod prompts_tests {
         let click = Place { click_sprint: true, ..FOOT };
         assert_eq!(chord_part("left_thumb", "ToggleSprint", false, click), None);
         assert_eq!(chord_part("b", "Exit", false, CAR), None);
+        assert_eq!(chord_part("left_thumb_hold", "HoldAutodrive", false, CAR), Some(("right_thumb".into(), 0)));
         assert_eq!(chord_part("b", "", false, FOOT), None);
     }
     #[test]
@@ -610,31 +611,6 @@ mod prompts_tests {
         assert_eq!(chord_part("dpad_left_hold", "PocketRadio", false, FOOT), Some(("right_axis_left".into(), CHORD_DPAD)));
         assert_eq!(chord_part("dpad_up", "UseConsumable", false, CAR), Some(("right_axis_up".into(), CHORD_DPAD)));
     }
-}
-
-#[test]
-fn the_left_click_held_in_a_car_is_the_games() {
-    use crate::scanner::DeferredLeftStickClick;
-    let mut d = DeferredLeftStickClick::default();
-    let mut step = |down: bool, used: bool, car: bool, now: u64| (d.update(down, used), d.hold(car, now));
-    // a short click is the deferred one
-    assert_eq!(step(true, false, true, 1_000), (false, false));
-    assert_eq!(step(true, false, true, 1_300), (false, false));
-    assert_eq!(step(false, false, true, 1_350), (true, false));
-    // held: L3 from 0.4 s, and no click on its release
-    assert_eq!(step(true, false, true, 2_000), (false, false));
-    assert_eq!(step(true, false, true, 2_400), (false, true));
-    assert_eq!(step(true, false, true, 3_000), (false, true));
-    assert_eq!(step(false, false, true, 3_100), (false, false));
-    // the D-pad's chord takes it: never held
-    assert_eq!(step(true, false, true, 4_000), (false, false));
-    assert_eq!(step(true, true, true, 4_200), (false, false));
-    assert_eq!(step(true, false, true, 4_800), (false, false));
-    assert_eq!(step(false, false, true, 4_900), (false, false));
-    // on foot it stays the deferred click
-    assert_eq!(step(true, false, false, 5_000), (false, false));
-    assert_eq!(step(true, false, false, 6_000), (false, false));
-    assert_eq!(step(false, false, false, 6_100), (true, false));
 }
 
 /// The parts of vrport\ui\vr_hud_hints.inkatlas (tools/controls_icons/make_hud_hints.py) the joysticks are.
@@ -756,7 +732,42 @@ fn the_left_sticks_long_press_is_the_pause_menu() {
     assert_eq!(press(800, false, true, true), (1, true, START), "the menus go on with Start");
     assert_eq!(press(2000, false, true, false), (4, true, 0), "held past the limit: nothing, and three pulses said so");
     assert_eq!(press(800, true, true, false), (0, false, 0), "a chord's click is the chord's");
-    assert_eq!(press(800, false, false, false), (0, false, 0), "in a vehicle a held L3 is the game's");
+    assert_eq!(press(800, false, false, false), (0, false, 0), "the VR UI takes the input");
+}
+#[test]
+fn the_two_sticks_are_the_map_or_the_vr_menu() {
+    use crate::both_sticks::*;
+    // the left held, the right clicked `ms` at 10 ms a frame, then let go (the left first when `left_first`): the pulses,
+    // the map asked for, and whether an R3 of its own could come out of a right stick still in
+    let chord = |ms: u64, vr_menu: bool, left_first: bool| {
+        let mut b = BothSticks::default();
+        assert_eq!(b.step(true, false, 0.0, vr_menu, 900), BothResult::default());
+        let (mut now, mut pulses) = (1000u64, 0);
+        for _ in 0..ms / 10 {
+            let r = b.step(true, true, 0.0, vr_menu, now);
+            assert!(r.spent && !r.map);
+            pulses += u32::from(r.pulse);
+            now += 10;
+        }
+        let together = ms as f64 / 1000.0;
+        if left_first {
+            assert!(b.step(false, true, together, vr_menu, now).spent, "the right stick still in is the chord's");
+            now += 10;
+            let r = b.step(false, false, together, vr_menu, now);
+            assert!(!r.spent);
+            return (pulses, r.map);
+        }
+        let map = b.step(true, false, together, vr_menu, now).map;
+        assert_eq!(b.step(false, false, together, vr_menu, now + BothSticks::PRESS_MS - 10).map, map, "held past the game's 0.4 s");
+        assert!(!b.step(false, false, together, vr_menu, now + BothSticks::PRESS_MS).map);
+        assert!(!b.step(false, true, together, vr_menu, now + 2000).spent, "a click of its own again");
+        (pulses, map)
+    };
+    assert_eq!(chord(300, true, false), (0, true));
+    assert_eq!(chord(300, true, true), (0, false), "the left stick let go first: nothing");
+    assert_eq!(chord(1200, true, false), (1, false), "the VR menu's");
+    assert_eq!(chord(2200, true, false), (4, false));
+    assert_eq!(chord(1200, false, false), (0, false), "no VR menu, no pulse for it");
 }
 mod jump {
     use crate::jump_gesture::*;

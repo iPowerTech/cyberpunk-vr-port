@@ -740,13 +740,8 @@ pub mod scanner {
     pub struct DeferredLeftStickClick {
         held: bool,
         used: bool,
-        since: u64,
-        passed: bool,
     }
     impl DeferredLeftStickClick {
-        /// The click held this long in a vehicle with nothing else made of it is the game's own held L3 (its autodrive is
-        /// a half-second hold of it).
-        pub const HOLD_MS: u64 = 400;
         pub fn update(&mut self, down: bool, other_owner: bool) -> bool {
             if other_owner {
                 self.used = true;
@@ -755,22 +750,9 @@ pub mod scanner {
                 self.held = true;
                 return false;
             }
-            let emit = self.held && !self.used && !self.passed;
+            let emit = self.held && !self.used;
             *self = Self::default();
             emit
-        }
-        /// After `update`, each frame: in a vehicle the click held HOLD_MS with no other owner is the game's L3, held until
-        /// it is let go (its release is then no click of its own).
-        pub fn hold(&mut self, vehicle: bool, now: u64) -> bool {
-            if !self.held || self.used || !vehicle {
-                self.since = 0;
-                return false;
-            }
-            if self.since == 0 {
-                self.since = now.max(1);
-            }
-            self.passed |= now.wrapping_sub(self.since) >= Self::HOLD_MS;
-            self.passed
         }
     }
 }
@@ -1171,7 +1153,8 @@ pub mod prompts {
     ///   LB / RB     in a menu the grips (the icon replaced);
     ///   R3          in the scanner the right trigger (the tag);
     ///   B, R3       the dash is the right stick pushed up, the crouch pushed down;
-    ///   L3          the sprint is the left stick pushed up (unless it is set to the click, or to the right stick's push).
+    ///   L3          the sprint is the left stick pushed up (unless it is set to the click, or to the right stick's push);
+    ///               in a car the autopilot is the right stick's click.
     ///
     /// The chords are physical controls, never traded again for a left-hander; the controls alone are the merge's roles and
     /// traded with them. The hold variants keep the same glyph (the game draws the hold's own ring).
@@ -1216,6 +1199,7 @@ pub mod prompts {
             "right_thumb" if action == "TagButton" => Some(("right_trigger".into(), 0)),
             "b" if matches!(action, "Dodge" | "Dodge_Tutorial" | "UI_FakeDodge") && !at.mounted => Some(("right_axis_up".into(), 0)),
             "b" | "right_thumb" if matches!(action, "ToggleCrouch" | "Crouch") && !at.mounted => Some(("right_axis_down".into(), 0)),
+            "left_thumb" if matches!(action, "HoldAutodrive" | "ToggleAutodrive" | "VehicleAutodrive") => Some(("right_thumb".into(), 0)),
             "left_thumb" if action == "ToggleSprint" && at.right_sprint => Some(("right_axis_up".into(), 0)),
             "left_thumb" if action == "ToggleSprint" && !at.click_sprint => Some(("left_axis_up".into(), 0)),
             _ => None,
@@ -1397,6 +1381,64 @@ pub mod swap_xa {
     }
 }
 
+/// THE LEFT STICK HELD IN AND THE RIGHT ONE CLICKED IS THE WORLD MAP: the click let go with the left stick still in, the two
+/// together for less than MENU_S -- Start held for the game past its 0.4 s hold (a tap of Start is the hub). Held together
+/// longer, they are the VR menu's (cvr-body vr_overlay's HoldChord, whose count of the time this reads, so never both).
+/// The clicking hand is told what a release would do, as the left one is for the long press: one pulse when it has become
+/// the VR menu, three when the hold has opened it.
+pub mod both_sticks {
+    /// Let go after this long together, the VR menu; held HOLD_S, the VR menu without letting go.
+    pub const MENU_S: f64 = 1.0;
+    pub const HOLD_S: f64 = 1.5;
+
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct BothResult {
+        /// Start held for the game: the map.
+        pub map: bool,
+        /// A threshold just passed: a pulse on the clicking stick's controller.
+        pub pulse: bool,
+        /// The clicked stick was half of the two and is not up yet: no R3 of its own.
+        pub spent: bool,
+    }
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct BothSticks {
+        down: bool,
+        spent: bool,
+        since: u64,
+        pulses: u64,
+        map_until: u64,
+    }
+    impl BothSticks {
+        pub const PRESS_MS: u64 = 600;
+        pub const PULSE_GAP_MS: u64 = 150;
+        /// Each frame: the stick held in, the one clicked, how long the two were last held together (seconds, once they are
+        /// let go), and whether there is a VR menu to open.
+        pub fn step(&mut self, held: bool, clicked: bool, together_s: f64, vr_menu: bool, now: u64) -> BothResult {
+            let mut pulse = false;
+            if held && clicked {
+                if !self.down {
+                    self.since = now;
+                    self.pulses = 0;
+                }
+                self.down = true;
+                self.spent = true;
+                let due = if self.pulses == 0 { (MENU_S * 1000.0) as u64 } else { (HOLD_S * 1000.0) as u64 + (self.pulses - 1) * Self::PULSE_GAP_MS };
+                if vr_menu && self.pulses < 4 && now.saturating_sub(self.since) >= due {
+                    self.pulses += 1;
+                    pulse = true;
+                }
+            } else if self.down {
+                self.down = false;
+                if held && together_s < MENU_S {
+                    self.map_until = now + Self::PRESS_MS;
+                }
+            }
+            self.spent &= clicked;
+            BothResult { map: now < self.map_until, pulse, spent: self.spent }
+        }
+    }
+}
+
 /// THE LEFT STICK'S LONG PRESS IS THE PAUSE MENU: some controllers have no menu button of their own for the game (SteamVR
 /// keeps the Index's). The click alone, let go after HOLD_MS and before MAX_MS, is Back for PRESS_MS -- in a menu Start,
 /// which is what the menus go on with; longer, it is nothing. Decided on the release: a click still held is the start of
@@ -1431,7 +1473,7 @@ pub mod menu_press {
         pub const PRESS_MS: u64 = 120;
         pub const PULSE_GAP_MS: u64 = 150;
         /// Each frame: the click, whether something else has made use of it, whether the long press means anything here
-        /// (not in a vehicle, where a held L3 is the game's autodrive), and whether a menu is up.
+        /// (not while the VR UI takes the input), and whether a menu is up.
         pub fn step(&mut self, down: bool, other_owner: bool, allowed: bool, in_menu: bool, now: u64) -> MenuPressResult {
             let mut r = MenuPressResult::default();
             if down && !self.held {

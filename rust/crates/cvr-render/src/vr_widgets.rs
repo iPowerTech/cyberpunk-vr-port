@@ -536,46 +536,98 @@ pub fn tabs(id: &CStr, selected: &mut i32, labels: &[*const c_char]) {
 
 /// The bindings page's rows: an input and what it does.
 type Binding = (&'static CStr, &'static CStr);
-const FOOT: [Binding; 18] = [
-    (
-        c"LEFT STICK",
-        c"Move. Hold fully forward for 0.2 seconds to sprint.",
-    ),
-    (
-        c"RIGHT STICK  Left / right",
-        c"Turn. Uses your snap-turn setting.",
-    ),
-    (c"RIGHT STICK  Full up", c"Dash / dodge once per push."),
-    (c"RIGHT STICK  Full down", c"Crouch."),
-    (
-        c"RIGHT STICK  Press",
-        c"Rack the weapon / release the slide.",
-    ),
-    (c"A  Right controller", c"Jump / interact."),
-    (c"BOTH HANDS  Flick up", c"Jump."),
-    (
-        c"B  Right controller",
-        c"With a weapon: release the magazine. Holstered: Back / close.",
-    ),
-    (c"X  Left controller", c"Reload."),
-    (c"Y  Left controller", c"Switch weapon."),
-    (c"RIGHT TRIGGER", c"Fire."),
-    (c"LEFT TRIGGER", c"Aim / block in melee."),
+/// On foot, as the sprint, the X / A swap, the scanner's button and the jump by hand are set.
+fn foot_bindings() -> Vec<Binding> {
+    use cvr_settings::fork_controls as fc;
+    let (fork, sprint) = (fc::current(), cvr_settings::lc!(xrSprintMode));
+    let (a, x): (&CStr, &CStr) = match fork.swap_x_a {
+        fc::SWAP_XA_OFF => (c"Jump.", c"Interact / reload."),
+        fc::SWAP_XA_ALWAYS => (c"Interact / reload.", c"Jump."),
+        _ => (c"Jump. While something to take or use is shown: interact.", c"Reload."),
+    };
+    let mut rows: Vec<Binding> = match sprint {
+        fc::SPRINT_STICK_CLICK => vec![(c"LEFT STICK", c"Move."), (c"LEFT STICK  Click", c"Sprint.")],
+        fc::SPRINT_RIGHT_STICK => vec![(c"LEFT STICK", c"Move.")],
+        _ => vec![(c"LEFT STICK", c"Move. Hold fully forward for 0.2 seconds to sprint.")],
+    };
+    rows.push((c"RIGHT STICK  Left / right", c"Turn. Uses your snap-turn setting."));
+    rows.push(if sprint == fc::SPRINT_RIGHT_STICK {
+        (c"RIGHT STICK  Full up", c"Sprint. Push again within 0.4 seconds to dash.")
+    } else {
+        (c"RIGHT STICK  Full up", c"Dash / dodge once per push.")
+    });
+    rows.extend([(c"RIGHT STICK  Full down", c"Crouch."), (c"A  Right controller", a), (c"X  Left controller", x)]);
+    if fork.jump_gesture != 0 {
+        rows.push((c"BOTH HANDS  Flick up", c"Jump."));
+    }
+    rows.extend([
+        (c"Y  Left controller", c"Tap: next weapon. Hold: weapon wheel, point and let go."),
+        (
+            c"B  Right controller",
+            c"With a gun: release the magazine. Empty hands: draw or put away the arm cyberware.",
+        ),
+        if fork.scanner_button == fc::SCANNER_GRIP {
+            (c"LEFT GRIP  At the left ear", c"Open or close the scanner.")
+        } else {
+            (c"LEFT STICK  Click at the left ear", c"Open or close the scanner.")
+        },
+        (
+            c"L3 + LEFT GRIP  Hold 0.5 seconds",
+            c"Activate cyberware once. Release both to use again.",
+        ),
+        (
+            c"RIGHT GRIP + R3  Hold 0.5 seconds",
+            c"Combat gadget: aim while both are held, let go to throw.",
+        ),
+        (c"LEFT STICK  Press 0.5 to 1.5 seconds", c"Open the game's pause menu."),
+        (c"LEFT MENU BUTTON", c"Tap: the game's menu. Hold 0.4 seconds: the world map."),
+        (c"Hold LEFT STICK press + click RIGHT STICK", c"Open the world map."),
+    ]);
+    rows
+}
+const WEAPONS: [Binding; 12] = [
     (
         c"RIGHT GRIP  At a holster",
-        c"Equip or holster the weapon at the reached slot.",
+        c"Draw the weapon; the grip held keeps it in the hand. Let go at the holster to put it away.",
     ),
-    (c"LEFT GRIP", c"Grab the magazine during a reload."),
+    (c"RIGHT TRIGGER", c"Fire."),
+    (c"LEFT TRIGGER", c"Aim / block in melee."),
+    (c"LEFT GRIP  On the weapon", c"Hold it with both hands."),
     (
-        c"LEFT GRIP  At the left ear",
-        c"Open or close the scanner.",
+        c"LEFT GRIP  At the belt",
+        c"With the magazine out, take a new one, or shells; then push it into the weapon.",
+    ),
+    (c"LEFT GRIP + LEFT TRIGGER  At the magazine", c"Pull the magazine out by hand."),
+    (
+        c"LEFT TRIGGER  At the slide or bolt",
+        c"Pull back and let go to load a round. On some pistols the grip over the slide does it too.",
+    ),
+    (c"LEFT GRIP + LEFT TRIGGER  On the pump", c"Pull back, then push forward."),
+    (
+        c"RIGHT STICK  Press",
+        c"Release a slide locked back. Break-action shotguns: open and close.",
     ),
     (
-        c"L3 + LEFT GRIP  Hold 0.5 seconds",
-        c"Activate cyberware once. Release both to use again.",
+        c"TWO PISTOLS",
+        c"B drops the right magazine, a tap of Y the left one. Swing the hand down to load it.",
     ),
-    (c"LEFT MENU BUTTON", c"Open the game's pause menu."),
-    (c"LEFT STICK  Press 0.5 to 1.5 seconds", c"Open the game's pause menu."),
+    (c"MELEE", c"Swing to strike. Trigger held as the swing starts: strong attack."),
+    (c"LEFT TRIGGER + RIGHT GRIP  Swing and let go", c"Throw a melee weapon."),
+];
+const HANDS: [Binding; 7] = [
+    (
+        c"GRIP  At an item, container, door or device",
+        c"Take or use it. Out of reach: squeeze, then pull the hand back.",
+    ),
+    (c"FINGERTIP  On a screen, keypad or lift panel", c"Press its buttons."),
+    (c"GRIP  On a loose object or a body", c"Hold it. Let go in a swing to throw it."),
+    (c"GRIP  On a ledge or a ladder", c"Hold on and pull yourself up."),
+    (
+        c"GRIP  On a belt grenade",
+        c"Take it. Click that hand's stick to pull the pin (button types: hold its trigger), then throw it.",
+    ),
+    (c"FOOD or DRINK  At the mouth", c"Eat or drink it, the grip held."),
+    (c"GRIP  On your own car's door, hood or trunk", c"Open or shut it by hand, on foot."),
 ];
 const SWIMMING: [Binding; 3] = [
     (
@@ -595,30 +647,61 @@ const SCANNER: [Binding; 5] = [
     (c"RIGHT STICK  Press", c"Change scanner tab."),
     (c"LEFT TRIGGER + RIGHT STICK", c"Adjust scanner zoom."),
 ];
-const DPAD: [Binding; 2] = [
+const DPAD: [Binding; 7] = [
     (
         c"Hold LEFT STICK press + RIGHT STICK",
         c"Push the right stick fully up, down, left or right to send that D-pad direction.",
     ),
+    (c"D-PAD  Up", c"Heal with the selected consumable."),
+    (
+        c"D-PAD  Down",
+        c"Tap: next objective, or answer a call. Hold 0.5 seconds: the phone.",
+    ),
+    (
+        c"D-PAD  Left",
+        c"Tap: radio on / off. Hold: its list. In a dialogue: skip a line.",
+    ),
+    (
+        c"D-PAD  Right",
+        c"On foot: call your vehicle; hold to choose it. In a vehicle: the camera.",
+    ),
+    (c"D-PAD  Up / down", c"Dialogue: choose a line; A picks it."),
     (
         c"Release without a direction",
         c"Send the normal left-stick press (L3).",
     ),
 ];
-const DRIVING: [Binding; 6] = [
-    (c"Hold X  Left controller", c"Exit the vehicle."),
-    (c"A  Right controller", c"Confirm a dialogue choice. The normal handbrake action remains available."),
+const DRIVING: [Binding; 10] = [
+    (c"Hold B  Right controller", c"Exit the vehicle."),
+    (c"X  Left controller", c"Horn; so is a push of the hand on the middle of the wheel."),
+    (c"A  Right controller", c"Handbrake. While dialogue choices are shown: pick one."),
+    (c"RIGHT STICK  Press", c"Autodrive on / off. With a gun out it works the gun instead."),
+    (c"LEFT STICK press + RIGHT GRIP", c"Radio. Held: the list of stations."),
     (c"LEFT / RIGHT TRIGGER", c"Brake / throttle."),
     (c"RIGHT GRIP  Rolled back on the bars", c"Motorcycle throttle."),
     (c"GRIP  At the wheel", c"Grab the wheel or handlebars with that hand. Release to let go."),
+    (
+        c"GUN AT THE WHEEL",
+        c"Y draws it and the right trigger fires. The left stick drives: forward is the throttle, back the brake.",
+    ),
     (
         c"GAME CAMERA",
         c"VR follows the camera chosen by the game, including third-person scenes. Driving and seated-camera options are in DRIVING.",
     ),
 ];
-const OVERLAY: [Binding; 6] = [
+const MENUS: [Binding; 1] = [(c"L3 + LEFT / RIGHT GRIP", c"Previous / next tab.")];
+const BRAINDANCE: [Binding; 6] = [
+    (c"X  Left controller", c"Play / pause."),
+    (c"LEFT / RIGHT TRIGGER", c"Rewind / forward."),
+    (c"Hold Y  Left controller", c"Start over."),
+    (c"RIGHT GRIP", c"Change the layer."),
+    (c"LEFT GRIP", c"Switch between watching and editing."),
+    (c"B  Right controller", c"Leave the braindance."),
+];
+const OVERLAY: [Binding; 7] = [
+    (c"RIGHT GRIP held  Hand swept straight down", c"Open or close the VR menu."),
     (
-        c"L3 + R3  Hold 0.5 second",
+        c"L3 + R3  Hold 1.5 seconds",
         c"Open or close the VR menu in front of you (as the right-hand swipe down does).",
     ),
     (c"Point + TRIGGER", c"Select a control."),
@@ -670,11 +753,15 @@ pub fn draw_bindings() {
         c"VR shortcuts and default game actions. Button names follow the Touch / Xbox convention; game actions use your controller bindings.",
         &[],
     );
-    group(c"ON FOOT", &FOOT);
+    group(c"ON FOOT", &foot_bindings());
+    group(c"WEAPONS", &WEAPONS);
+    group(c"HANDS", &HANDS);
     group(c"SWIMMING", &SWIMMING);
     group(c"SCANNER", &SCANNER);
     group(c"D-PAD SHORTCUT", &DPAD);
     group(c"DRIVING", &DRIVING);
+    group(c"MENUS", &MENUS);
+    group(c"BRAINDANCE", &BRAINDANCE);
     group(c"OVERLAY", &OVERLAY);
     ui::spacing();
     ui::text_wrapped(

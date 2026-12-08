@@ -2223,10 +2223,11 @@ mod driving {
         }
     }
 
-    /// THE AUTOPILOT ON THE CYBERWARE CHORD. In the driver seat the plugin hands the chord (the left grip + the left
-    /// stick's click, held) here instead of pressing the cyberware key. The game's own autodrive is L3 held for half a
-    /// second, which the port never produces; this queues what the autodrive widget queues, so the system's own checks --
-    /// the player's own car, a valid lane, no race -- still decide, and it says so on the HUD when it refuses.
+    /// THE AUTOPILOT ON THE RIGHT STICK'S CLICK AND ON THE CYBERWARE CHORD. In the driver seat the plugin hands here the
+    /// click, and the chord (the left grip + the left stick's click, held) instead of pressing the cyberware key. The
+    /// game's own autodrive is L3 held for half a second, which the port never produces; this queues what the autodrive
+    /// widget queues, so the system's own checks -- the player's own car, a valid lane, no race -- still decide, and it
+    /// says so on the HUD when it refuses.
     fn autopilot_chord(s: &mut State) {
         if !cvr_rig::vrik::cyberware_chord::cvr_autopilot_chord_take() {
             return;
@@ -2371,7 +2372,7 @@ mod driving {
     }
 
     /// THE HORN, a hand laid on the wheel's hub (cvr-rig wheel_grab.rs's mask): the car's own ToggleHorn for as long
-    /// as it stays there -- no pad button (Vehicle_Horn is X, which now gets the player out of the car).
+    /// as it stays there (the game's own horn is X).
     fn horn(s: &mut State) {
         let mask = cvr_rig::vrik::shared_globals::g_wheelHornMask.load(core::sync::atomic::Ordering::Relaxed);
         let want = mask != 0;

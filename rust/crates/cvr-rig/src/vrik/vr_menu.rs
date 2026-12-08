@@ -512,13 +512,13 @@ pub unsafe extern "C" fn VRMenuGesture(
         || cvr_anim_grasp_holding(1)
         || super::physhands::grab::holds_on(1);
     let hand = [p[0] + head.pos[0], p[1] + head.pos[1], p[2] + head.pos[2]];
-    // THE SWIPE'S MODIFIER, as the launcher's "VR menu call" picks it: the left thumbrest held (by default on a Quest
-    // 3), the left stick held in (by default on every other headset), or the swiping hand's own grip held (closed on
-    // nothing: a grip that holds something -- the wheel, a rung, a thing -- is `holding` and calls no menu).
+    // THE SWIPE'S MODIFIER, as the launcher's "VR menu call" picks it: the swiping hand's own grip held (the default;
+    // closed on nothing: a grip that holds something -- the wheel, a rung, a thing -- is `holding` and calls no menu),
+    // the left thumbrest held, or the left stick held in.
     use cvr_settings::launcher::{menu_call_effective, MENU_CALL_GRIP, MENU_CALL_STICK, MENU_CALL_THUMBREST};
     let call = menu_call_effective();
     let modifier = match call {
-        MENU_CALL_GRIP => input.right_grip > 0.5,
+        MENU_CALL_GRIP => input.right_grip > 0.7,
         MENU_CALL_THUMBREST => cvr_input::modifier::thumbrest_held(GetTickCount64()),
         _ => cvr_input::modifier::LEFT_CLICK.load(Relaxed),
     };

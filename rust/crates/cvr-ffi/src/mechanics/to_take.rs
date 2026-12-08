@@ -1,5 +1,6 @@
 //! SOMETHING TO TAKE, told to the XInput merge each frame (cvr_rig::vrik::xinput): does the game show the choices of an
-//! interaction, a dialogue or a loot window? xr_swap_x_a=2 swaps X and A only then.
+//! interaction, a dialogue or a loot window? xr_swap_x_a=2 swaps X and A only then, and in a vehicle either mode swaps
+//! them only for a dialogue.
 use super::boards;
 use red4ext_abi::cname::CName;
 use red4ext_abi::handle::Handle;
@@ -34,12 +35,12 @@ fn shown() -> Option<(u32, u32, u32)> {
 }
 
 pub(super) fn tick() {
-    if cvr_settings::fork_controls::current().swap_x_a != cvr_settings::fork_controls::SWAP_XA_TO_TAKE {
+    if cvr_settings::fork_controls::current().swap_x_a == 0 {
         return;
     }
     let Some((interaction, dialogue, loot)) = shown() else { return };
     let to_take = interaction + dialogue + loot != 0;
-    cvr_rig::vrik::xinput::publish_to_take(to_take);
+    cvr_rig::vrik::xinput::publish_to_take(to_take, dialogue != 0);
     static LAST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     if LAST.swap(to_take, std::sync::atomic::Ordering::Relaxed) != to_take {
         cvr_host::vlog!("[swap-xa] something to take: {to_take} (interaction {interaction}, dialogue {dialogue}, loot {loot})\n");

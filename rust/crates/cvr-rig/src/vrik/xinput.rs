@@ -250,6 +250,8 @@ extern "C" {
     fn cvr_cpp_send_input(count: u32, inputs: *const c_void, size: i32) -> u32;
     fn cvr_cpp_fbt_note_locomotion_stick(moving: bool);
     fn cvr_xr_cyberfinger_buttons() -> u16;
+    /// The left stick held in and a grip squeezed in a menu: LB / RB (cvr-xr input.rs).
+    fn cvr_xr_tab_chord() -> u16;
     fn cvr_cpp_vrui_toggle();
 }
 
@@ -354,10 +356,16 @@ pub fn dev_sprint(arg: &str) -> String {
 /// presses for the new weapon.
 pub static PRIMARY_WEAPON_REVISION: AtomicU64 = AtomicU64::new(0);
 /// THE GAME SHOWS SOMETHING TO TAKE (an interaction's, a dialogue's or a loot window's choices): the tick it was said at in
-/// the high bits, the answer in the low one; said each frame by cvr-ffi's mechanics::to_take.
+/// the high bits, whether it is a dialogue in the second, the answer in the lowest; said each frame by cvr-ffi's
+/// mechanics::to_take.
 static TO_TAKE: AtomicU64 = AtomicU64::new(0);
-pub fn publish_to_take(shown: bool) {
-    TO_TAKE.store(tick() << 1 | u64::from(shown), Ordering::Relaxed);
+pub fn publish_to_take(shown: bool, dialogue: bool) {
+    TO_TAKE.store(tick() << 2 | u64::from(dialogue) << 1 | u64::from(shown), Ordering::Relaxed);
+}
+/// A dialogue's choices are on screen: in a vehicle, where A is the handbrake and X the horn, A and X are swapped only then.
+fn dialogue_shown() -> bool {
+    let said = TO_TAKE.load(Ordering::Relaxed);
+    said & 2 != 0 && tick().saturating_sub(said >> 2) <= swap_xa::UNHEARD_MS
 }
 /// The jump gesture's A (cvr-ffi's mechanics::jump_gesture): pressed until then. A deadline, not a level, so a producer that
 /// stops cannot leave it held; Jump is a tap binding.
@@ -365,11 +373,12 @@ static JUMP_UNTIL: AtomicU64 = AtomicU64::new(0);
 pub fn press_jump() {
     JUMP_UNTIL.store(tick() + 200, Ordering::Relaxed);
 }
-/// X and A may be swapped here: in play, on foot, with the scanner down (its own navigation reads X).
+/// X and A may be swapped here: in play, on foot or in a conversation in a vehicle, with the scanner down (its own
+/// navigation reads X).
 unsafe fn swap_xa_in_play() -> bool {
     cvr_cpp_menu_mode() == 0
         && !cvr_cpp_keypad_input_active()
-        && !g_isInVehicle
+        && (!g_isInVehicle || dialogue_shown())
         && !cvr_cpp_braindance_active()
         && !cvr_cpp_in_braindance()
         && cvr_input_scanner_vision() != 1
@@ -377,7 +386,7 @@ unsafe fn swap_xa_in_play() -> bool {
 /// A press of A or X made now is swapped (xr_swap_x_a), were the player in play.
 fn swap_xa_now(mode: i32) -> bool {
     let said = TO_TAKE.load(Ordering::Relaxed);
-    swap_xa::swaps(mode, said & 1 != 0, tick().saturating_sub(said >> 1))
+    swap_xa::swaps(mode, said & 1 != 0, tick().saturating_sub(said >> 2))
 }
 /// X and A are swapped now: the prompts show the button that does it.
 pub(super) unsafe fn swap_xa_active() -> bool {
@@ -537,6 +546,8 @@ struct Merge {
     swap_xa: SwapXa,
     a_was: bool,
     exit_hold: VehicleExitHold,
+    exit_spent: bool,
+    r3_prev: bool,
     b_prev: bool,
     popup_backs: f32,
     scan_output: u64,
@@ -766,6 +777,7 @@ pub unsafe extern "C" fn cvr_xinput_merge(user: u32, state: *mut XState, real_re
         physical.left_grip = 0.0;
         physical.right_grip = 0.0;
     }
+    let tab_chord = cvr_xr_tab_chord();
     let menu_mask = |st: &mut XState| {
         if map_sticks {
             st.pad.thumb_lx = 0;
@@ -778,7 +790,7 @@ pub unsafe extern "C" fn cvr_xinput_merge(user: u32, state: *mut XState, real_re
         }
         st.pad.left_trigger = 0;
         st.pad.right_trigger = 0;
-        st.pad.buttons &= 0x00FF;
+        st.pad.buttons &= 0x00FF | tab_chord;
     };
     let mut swim = SwimInput::default();
     // Through the service (rust/crates/cvr-render/src/cpp_services.rs in the plugin): vrik_tests' bench records it.
@@ -820,7 +832,7 @@ pub unsafe extern "C" fn cvr_xinput_merge(user: u32, state: *mut XState, real_re
                 "[swap-xa] mode {}, to take {} said {} ms ago: pressed {:04X}, the game gets {:04X}\n",
                 fork.swap_x_a,
                 said & 1,
-                tick().saturating_sub(said >> 1),
+                tick().saturating_sub(said >> 2),
                 vr.buttons & (swap_xa::A | swap_xa::X),
                 (pressed | reach_x) & (swap_xa::A | swap_xa::X)
             ));
@@ -851,7 +863,7 @@ pub unsafe extern "C" fn cvr_xinput_merge(user: u32, state: *mut XState, real_re
             menu_open_for_grip_shoulders = true;
         }
     }
-    let mut grip_shoulders: u16 = 0;
+    let mut grip_shoulders: u16 = tab_chord;
     {
         let grips = [physical.left_grip, physical.right_grip];
         for h in 0..2 {
@@ -1348,7 +1360,7 @@ pub unsafe extern "C" fn cvr_xinput_merge(user: u32, state: *mut XState, real_re
     }
     // A MOTORCYCLE'S TWIST GRIP: the higher of it and the trigger is the throttle (with a gun out the stick drives, below).
     st.pad.right_trigger = st.pad.right_trigger.max(float_to_byte(super::wheel_grab::bike_twist_throttle()));
-    // THE HORN HAS NO BUTTON ANY MORE: counted, not pressed.
+    // THE HORN BY THE HUB is the car's own (mechanics driving::horn): counted here, not pressed.
     if cvr_cpp_is_driving() && lc.wheel_horn != 0 && g_wheelHornMask.load(Ordering::Relaxed) != 0 && diagnostics() {
         CyberpunkVR_DebugWheelHornGestures += 1;
     }
@@ -1694,12 +1706,25 @@ pub unsafe extern "C" fn cvr_xinput_merge(user: u32, state: *mut XState, real_re
         }
         m.a_was = a_down;
     }
-    // X GETS YOU OUT OF THE CAR, HELD.
+    // B GETS YOU OUT OF THE CAR, HELD: the game's own exit button acts on its first frame, and brushed at speed it threw
+    // the player out. A press that met a popup closes it (below) and is spent until it is let go.
     {
         let need = if CyberpunkVR_VehicleExitHoldMs > 0 { CyberpunkVR_VehicleExitHoldMs as u64 } else { 400 };
-        if m.exit_hold.update(vehicle_buttons.exit_on_x && gameplay_screen, vr.buttons & 0x4000 != 0, tick(), need) {
+        let down = vr.buttons & vehicle_buttons.exit_hold != 0;
+        m.exit_spent = down && (m.exit_spent || ui_popup_open);
+        let allowed = gameplay_screen && !m.exit_spent;
+        if m.exit_hold.update(allowed, down, tick(), need) {
             synth |= 0x2000;
         }
+    }
+    // THE AUTOPILOT ON THE RIGHT STICK'S CLICK, once per press (the driving mechanic asks the game's own system for it, on
+    // or off). Not with a gun out: there the click lets its slide go.
+    {
+        let r3_down = vr.buttons & RIGHT_THUMB != 0;
+        if r3_down && !m.r3_prev && vehicle_buttons.autodrive_on_r3 && gameplay_screen && !scanner_active && !g_hasWeaponEquipped {
+            super::cyberware_chord::ask_autopilot();
+        }
+        m.r3_prev = r3_down;
     }
     // B CLOSES A POPUP IN THE CAR, THROUGH THE DRIVING MECHANIC. The radio list (D-pad left) closes on `cancel`, which
     // shares the pad's B with ExitVehicle_Button -- B stays held out of the car; Start is no way round it (the list

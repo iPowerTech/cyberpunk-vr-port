@@ -51,19 +51,30 @@ apply. The icons show the Meta Quest Touch controllers; other controllers use th
 
 | Input | Action |
 |---|---|
-| <img src="docs/controls/icons/ls_press.svg" alt="Left stick click (L3)" height="40"> + <img src="docs/controls/icons/rs_press.svg" alt="Right stick click (R3)" height="40"> <img src="docs/controls/icons/hold.svg" alt="held" height="40"> 0.5&nbsp;s | Open / close the **VR menu** |
-| <img src="docs/controls/icons/menu.svg" alt="Menu button" height="40"> | Pause menu (left controller on Touch, right on Steam Frame) |
+| <img src="docs/controls/icons/ls_press.svg" alt="Left stick click (L3)" height="40"> + <img src="docs/controls/icons/rs_press.svg" alt="Right stick click (R3)" height="40"> <img src="docs/controls/icons/hold.svg" alt="held" height="40"> 1.5&nbsp;s | Open / close the **VR menu** (a pulse at 1&nbsp;s: letting go then opens it too) |
+| <img src="docs/controls/icons/rg.svg" alt="Right grip" height="40"> <img src="docs/controls/icons/hold.svg" alt="held" height="40">, the hand swept straight down | Open / close the **VR menu** (the launcher can put the swipe on the thumbrest or the left stick) |
+| <img src="docs/controls/icons/ls_press.svg" alt="Left stick click (L3)" height="40"> <img src="docs/controls/icons/hold.svg" alt="held" height="40"> 0.5 to 1.5&nbsp;s, then let go | **Pause menu** (a pulse says when; three pulses: held too long, nothing) |
+| <img src="docs/controls/icons/menu.svg" alt="Menu button" height="40"> | The game's menu; held 0.4&nbsp;s, the world map (left controller on Touch, right on Steam Frame) |
+| <img src="docs/controls/icons/ls_press.svg" alt="Left stick click (L3)" height="40"> <img src="docs/controls/icons/hold.svg" alt="held" height="40"> + <img src="docs/controls/icons/rs_press.svg" alt="Right stick click (R3)" height="40"> click | **World map** |
+| <img src="docs/controls/icons/ls_press.svg" alt="Left stick click (L3)" height="40"> <img src="docs/controls/icons/hold.svg" alt="held" height="40"> + <img src="docs/controls/icons/lg.svg" alt="Left grip" height="40"> / <img src="docs/controls/icons/rg.svg" alt="Right grip" height="40"> | Previous / next tab in menus and on the map |
 | <img src="docs/controls/icons/ls_press.svg" alt="D-pad modifier, held" height="40"> + <img src="docs/controls/icons/rs_up.svg" alt="Right stick up" height="40"> <img src="docs/controls/icons/rs_down.svg" alt="Right stick down" height="40"> <img src="docs/controls/icons/rs_left.svg" alt="Right stick left" height="40"> <img src="docs/controls/icons/rs_right.svg" alt="Right stick right" height="40"> to&nbsp;the&nbsp;stop | **D-pad** (quick slots, healing, phone, car, radio, dialogue lines) — see below |
-| <img src="docs/controls/icons/x.svg" alt="X" height="40"> | Pick the dialogue line (**A** in a vehicle) |
+| <img src="docs/controls/icons/a.svg" alt="A" height="40"> | Pick the dialogue line, on foot and in a vehicle |
 
 **D-pad chord.** Hold the **modifier** and push the **right stick to the stop** in the direction you want. The
-modifier is the **left thumbrest** (thumb resting on it for 0.2&nbsp;s) on Touch controllers, and the **left stick
-clicked in** on all others. While the chord is held the right stick does not turn the camera. Released without a
-direction, the left stick click is an ordinary L3. On PSVR2, touching Triangle is the modifier; Steam Frame
-has its own D-pad and bumpers.
+modifier is the **left stick clicked in**, or the **left thumbrest** (thumb resting on it for 0.2&nbsp;s) on Touch
+controllers that have one. While the chord is held the right stick does not turn the camera. Released at once without
+a direction, the left stick click is an ordinary L3 on foot and nothing in a vehicle. On PSVR2, touching Triangle is
+the modifier; Steam Frame has its own D-pad and bumpers.
+
+| D-pad | Tap | Held |
+|---|---|---|
+| Up | Use the selected consumable (heal) | |
+| Down | Next objective; answer a call | Phone; reject a call |
+| Left | Radio on / off; skip a dialogue line on foot | List of stations |
+| Right | Call your vehicle; in a vehicle, the camera | Choose the vehicle |
 
 The HUD shows every prompt with the controller's own buttons and chords. In **menus** and **braindances** the pad
-is vanilla; the grips stand in for LB / RB in menus.
+is vanilla; the grips stand in for LB / RB in menus and braindances.
 
 Keyboard:
 
@@ -79,23 +90,28 @@ Keyboard:
 | Input | Action |
 |---|---|
 | <img src="docs/controls/icons/ls.svg" alt="Left stick" height="40"> | Move (fixed speed; *Analog movement* makes it follow the stick) |
-| <img src="docs/controls/icons/ls_up.svg" alt="Left stick fully forward" height="40"> to&nbsp;the&nbsp;stop, held 0.2&nbsp;s | **Sprint** |
+| <img src="docs/controls/icons/ls_up.svg" alt="Left stick fully forward" height="40"> to&nbsp;the&nbsp;stop, held 0.2&nbsp;s | **Sprint** (F10 &rarr; CONTROLS can put it on the left stick's click or on a push of the right stick, where a second quick push dashes) |
 | <img src="docs/controls/icons/rs_horizontal.svg" alt="Right stick left / right" height="40"> | Turn (snap or smooth) |
 | <img src="docs/controls/icons/rs_up.svg" alt="Right stick fully up" height="40"> to&nbsp;the&nbsp;stop | **Dash** in the direction of the left stick |
 | <img src="docs/controls/icons/rs_down.svg" alt="Right stick fully down" height="40"> to&nbsp;the&nbsp;stop | **Crouch** (or just squat in the room) |
-| <img src="docs/controls/icons/a.svg" alt="A" height="40"> | Jump |
-| <img src="docs/controls/icons/x.svg" alt="X" height="40"> | Interact · reload |
+| <img src="docs/controls/icons/a.svg" alt="A" height="40"> | Jump; **interact** while something to take or use is shown |
+| <img src="docs/controls/icons/x.svg" alt="X" height="40"> | Reload |
+| Both hands flicked up | Jump |
 | <img src="docs/controls/icons/rt.svg" alt="Right trigger" height="40"> / <img src="docs/controls/icons/lt.svg" alt="Left trigger" height="40"> | Fire / aim (the left trigger also blocks with a melee weapon) |
-| <img src="docs/controls/icons/holster.svg" alt="Hand at a holster" height="40"> + <img src="docs/controls/icons/rg.svg" alt="Grip" height="40"> | **Draw / holster** a weapon at its place on the body |
+| <img src="docs/controls/icons/holster.svg" alt="Hand at a holster" height="40"> + <img src="docs/controls/icons/rg.svg" alt="Grip" height="40"> | **Draw** a weapon from its place on the body; the grip held keeps it in the hand. Let go at the holster to put it away |
+| <img src="docs/controls/icons/lg.svg" alt="Left grip" height="40"> on the weapon | Hold it with both hands |
 | <img src="docs/controls/icons/y.svg" alt="Y" height="40"> tap | Next weapon |
 | <img src="docs/controls/icons/y.svg" alt="Y" height="40"> <img src="docs/controls/icons/hold.svg" alt="held" height="40"> | **VR weapon wheel**: point at a weapon, cyberware, a grenade or a consumable and let go |
 | <img src="docs/controls/icons/b.svg" alt="B" height="40"> weapon in hand | **Drop the magazine** (squeeze the free grip at the magazine to catch it) |
 | <img src="docs/controls/icons/b.svg" alt="B" height="40"> empty hands | Draw / put away the **arm cyberware** |
-| <img src="docs/controls/icons/lg.svg" alt="Free hand's grip" height="40"> at the magazine | **Grab the magazine** — pull it out, carry it, push it home |
-| <img src="docs/controls/icons/rs_press.svg" alt="Right stick click (R3)" height="40"> | **Slide release** (or rack the slide with the other hand) |
+| <img src="docs/controls/icons/lg.svg" alt="Left grip" height="40"> + <img src="docs/controls/icons/lt.svg" alt="Left trigger" height="40"> at the magazine | **Pull the magazine out** by hand |
+| <img src="docs/controls/icons/lg.svg" alt="Left grip" height="40"> at the belt | With the magazine out, **take a new one** (or shells) and push it home |
+| <img src="docs/controls/icons/lt.svg" alt="Left trigger" height="40"> at the slide or bolt | **Rack it**: pull back and let go (on some pistols the grip over the slide too) |
+| <img src="docs/controls/icons/lg.svg" alt="Left grip" height="40"> + <img src="docs/controls/icons/lt.svg" alt="Left trigger" height="40"> on the pump | Pull back, push forward |
+| <img src="docs/controls/icons/rs_press.svg" alt="Right stick click (R3)" height="40"> | **Release the slide** when it is locked back; open and close a break-action shotgun |
 | <img src="docs/controls/icons/rg.svg" alt="Right grip" height="40"> + <img src="docs/controls/icons/rs_press.svg" alt="Right stick click (R3)" height="40"> <img src="docs/controls/icons/hold.svg" alt="held" height="40"> 0.5&nbsp;s | **Combat gadget** (grenade, projectile launcher): aimed while held, used on release |
 | <img src="docs/controls/icons/ls_press.svg" alt="Left stick click (L3)" height="40"> + <img src="docs/controls/icons/lg.svg" alt="Left grip" height="40"> <img src="docs/controls/icons/hold.svg" alt="held" height="40"> 0.5&nbsp;s | **Cyberware ability** (Sandevistan, Berserk, overclock) |
-| <img src="docs/controls/icons/ear_left.svg" alt="Left hand at the left ear" height="40"> + <img src="docs/controls/icons/ls_press.svg" alt="Left stick click (L3)" height="40"> | **Scanner** on / off — left controller at your left ear, click the left stick |
+| <img src="docs/controls/icons/ear_left.svg" alt="Left hand at the left ear" height="40"> + <img src="docs/controls/icons/lg.svg" alt="Left grip" height="40"> | **Scanner** on / off — left controller at your left ear, squeeze the grip |
 | <img src="docs/controls/icons/swing.svg" alt="Swing" height="40"> | **Melee**: swing a melee weapon — the hit lands along the blade |
 | <img src="docs/controls/icons/lt.svg" alt="Left trigger" height="40"> <img src="docs/controls/icons/hold.svg" alt="held" height="40"> + <img src="docs/controls/icons/rg.svg" alt="Right grip" height="40">, <img src="docs/controls/icons/throw.svg" alt="Throw and open the grip" height="40"> | **Throw** a knife or a throwable weapon: hold the left trigger, take it in the right grip, throw and open the hand |
 | <img src="docs/controls/icons/squat.svg" alt="Squat" height="40"> | Squat in the room: crouch |
@@ -108,7 +124,11 @@ pages the quickhacks, **X** <img src="docs/controls/icons/x.svg" alt="X" height=
 
 **Hands:** close a grip on a loose object to pick it up, on a person or a body to take hold of them, on a ledge to
 climb. Loot, food and drink are ringed when a hand points at them; grip and flick back to pull them to the hand.
-Food and drink go into the inventory at the hip, or are eaten / drunk at the mouth.
+Food and drink go into the inventory at the hip, or are eaten / drunk at the mouth. A fingertip presses the buttons of
+screens, keypads and lift panels. A grenade is taken from the belt with a grip: click that hand's stick to pull the pin
+(button types: hold its trigger), then throw it.
+
+**Two pistols:** **B** drops the right magazine, a tap of **Y** the left one; swing the hand down to load it.
 
 ### Driving
 
@@ -116,12 +136,14 @@ Food and drink go into the inventory at the hip, or are eaten / drunk at the mou
 |---|---|
 | <img src="docs/controls/icons/wheel_grab.svg" alt="Hand at the wheel" height="40"> + <img src="docs/controls/icons/lg.svg" alt="Left grip" height="40"> / <img src="docs/controls/icons/rg.svg" alt="Right grip" height="40"> | **Grab the wheel** / the handlebars |
 | <img src="docs/controls/icons/steer.svg" alt="Turn the wheel" height="40"> | **Steer** — tilt the line through both controllers (one hand: around the wheel's centre) |
-| <img src="docs/controls/icons/horn.svg" alt="Hand on the middle of the wheel" height="40"> | Horn — a hand on the middle of the wheel |
+| <img src="docs/controls/icons/x.svg" alt="X" height="40"> / <img src="docs/controls/icons/horn.svg" alt="Hand on the middle of the wheel" height="40"> | Horn — X, or a push of the hand on the middle of the wheel |
 | <img src="docs/controls/icons/rt.svg" alt="Right trigger" height="40"> / <img src="docs/controls/icons/lt.svg" alt="Left trigger" height="40"> | Throttle / brake |
-| <img src="docs/controls/icons/rt.svg" alt="Right trigger" height="40"> with a weapon drawn | **Fire** — the left stick drives: forward is the throttle, back the brake |
-| <img src="docs/controls/icons/ls_press.svg" alt="Left stick click (L3)" height="40"> <img src="docs/controls/icons/hold.svg" alt="held" height="40"> 1&nbsp;s | **Autodrive** |
-| <img src="docs/controls/icons/x.svg" alt="X" height="40"> <img src="docs/controls/icons/hold.svg" alt="held" height="40"> | **Get out** (B never exits, so a stray press cannot throw you out at speed) |
-| <img src="docs/controls/icons/a.svg" alt="A" height="40"> | Pick the dialogue line |
+| <img src="docs/controls/icons/rt.svg" alt="Right trigger" height="40"> with a weapon drawn (**Y** draws it) | **Fire** — the left stick drives: forward is the throttle, back the brake |
+| <img src="docs/controls/icons/rg.svg" alt="Right grip" height="40"> rolled back on the bars | Motorcycle throttle |
+| <img src="docs/controls/icons/rs_press.svg" alt="Right stick click (R3)" height="40"> | **Autodrive** on / off (with no weapon drawn) |
+| <img src="docs/controls/icons/ls_press.svg" alt="Left stick click (L3)" height="40"> <img src="docs/controls/icons/hold.svg" alt="held" height="40"> + <img src="docs/controls/icons/rg.svg" alt="Right grip" height="40"> | **Radio**; held, the list of stations |
+| <img src="docs/controls/icons/b.svg" alt="B" height="40"> <img src="docs/controls/icons/hold.svg" alt="held" height="40"> | **Get out** (a hold, so a stray press cannot throw you out at speed) |
+| <img src="docs/controls/icons/a.svg" alt="A" height="40"> | Handbrake; picks the dialogue line while choices are shown |
 
 Each hand is independent: hold the wheel with one and keep a gun in the other.
 

@@ -87,6 +87,14 @@ pub struct InputActions {
     pub cyberfinger: [u64; 5],
 }
 
+/// The menus' tabs by the left stick held in and a grip squeezed: LB / RB for the XInput merge, which adds them to the pad
+/// past the VR menu's capture of the grips.
+static TAB_CHORD: core::sync::atomic::AtomicU16 = core::sync::atomic::AtomicU16::new(0);
+#[no_mangle]
+pub extern "C" fn cvr_xr_tab_chord() -> u16 {
+    TAB_CHORD.load(Ordering::Relaxed)
+}
+
 static CYBERFINGER_BUTTONS: core::sync::atomic::AtomicU16 = core::sync::atomic::AtomicU16::new(0);
 static CYBERFINGER_ACTIVE: AtomicBool = AtomicBool::new(false);
 
@@ -334,6 +342,9 @@ struct ClickOwners {
     scanner_grip: cvr_input::scanner::GripClick,
     scanner_tick: u64,
     menu_press: cvr_input::menu_press::MenuPress,
+    both_sticks: cvr_input::both_sticks::BothSticks,
+    /// The right grip has been open since the left stick was pressed in: its squeeze is the radio's.
+    radio_grip: bool,
     grenade: cvr_input::grenade_stick::GrenadeStick,
 }
 static CLICKS: Mutex<Option<ClickOwners>> = Mutex::new(None);
@@ -370,6 +381,8 @@ extern "C" {
     fn GetMenuMode() -> i32;
     fn cvr_menu_lobby_world_shown() -> bool;
     fn cvr_vrmenu_captures_buttons() -> bool;
+    /// The shared slots (cvr-render cpp_services.rs): 81 says the world map is open.
+    fn cvr_cpp_shot_shared() -> *mut f32;
     /// Mounted in a vehicle (cvr-render vrcore_exports): a hand on the wheel, RB the radio's.
     static g_isInVehicle: bool;
     /// The scanner gesture's switch and its ear zone (cvr-render input_exports.rs).
@@ -481,6 +494,7 @@ unsafe fn read_vec2(session: xr::Session, action: u64, path: u64) -> (f32, f32) 
 
 static TRIANGLE_LOGGED: AtomicBool = AtomicBool::new(false);
 static LONG_PRESS: AtomicBool = AtomicBool::new(false);
+static MAP_PRESS: AtomicBool = AtomicBool::new(false);
 static MENU_LOGGED: AtomicBool = AtomicBool::new(false);
 
 /// The controllers for this frame: read, mapped, chorded, published. `ctrl` comes with the hands' validity set;
@@ -576,6 +590,8 @@ pub unsafe extern "C" fn cvr_xr_sample_controllers(
             scanner_grip: Default::default(),
             scanner_tick: 0,
             menu_press: Default::default(),
+            both_sticks: Default::default(),
+            radio_grip: false,
             grenade: Default::default(),
         });
         // A pin-type belt prop held: its controller's fresh click is the grenade's (the script side picks the hand).
@@ -656,6 +672,32 @@ pub unsafe extern "C" fn cvr_xr_sample_controllers(
         chord.thumbrest_shift = f.gameplay_active && thumbrest && cvr_input::modifier::thumbrest_held(tick) && !captured;
         // The click's owner resolved before either chord sees L3.
         dpad_chord(ctrl, &mut chord, CyberpunkVR_DpadChordStick, scanner_claim, grenade_claim != 0);
+        let in_vehicle = core::ptr::read_volatile(&raw const g_isInVehicle);
+        // THE GRIPS WITH THE LEFT STICK HELD IN. In a menu, the map or the VR menu they are LB and RB, which step the tabs:
+        // the grips alone are the hands' there. In a vehicle the right one is the radio, as the D-pad's left is there
+        // (cvr-rig xinput.rs); squeezed during the hold, for the hand may be on the wheel already.
+        let tabs = {
+            let shared = cvr_cpp_shot_shared();
+            let map_open = !shared.is_null() && core::ptr::read_volatile((shared as *const u32).add(81)) != 0;
+            (menu || map_open || cvr_vrmenu_captures_buttons()) && !cvr_menu_lobby_world_shown()
+        };
+        owners.radio_grip = chord.left_stick_clicked && (owners.radio_grip || ctrl.right_grip < 0.5);
+        let mut tab_chord = 0u16;
+        if f.gameplay_active && chord.left_stick_clicked && !right_clicked {
+            if tabs {
+                if ctrl.left_grip >= 0.7 {
+                    tab_chord |= XB_LEFT_SHOULDER;
+                }
+                if ctrl.right_grip >= 0.7 {
+                    tab_chord |= XB_RIGHT_SHOULDER;
+                }
+                chord.dpad_used |= tab_chord != 0;
+            } else if in_vehicle && owners.radio_grip && ctrl.right_grip >= 0.7 {
+                ctrl.buttons |= XB_DPAD_LEFT;
+                chord.dpad_used = true;
+            }
+        }
+        TAB_CHORD.store(tab_chord, Ordering::Relaxed);
         // Left-handed with traded sticks (xr_left_handed_bindings >= 2): weapon-hand stick is LEFT (slide release /
         // combat gadget), off-hand stick is RIGHT (cyberware chord / deferred sprint). Prevents left-hand grip + stick
         // click from tripping the cyberware chord and zeroing ctrl.left_grip (dropping the held firearm!).
@@ -679,7 +721,7 @@ pub unsafe extern "C" fn cvr_xr_sample_controllers(
                 // L3 + R3 (the overlay) and PSVR2's Triangle + R3 are their own chords
                 && !other_stick
                 && !chord.triangle_shift
-                && !core::ptr::read_volatile(&raw const g_isInVehicle);
+                && !in_vehicle;
             let mut gadget = GADGET.lock().unwrap_or_else(|p| p.into_inner());
             let g = gadget.step(weapon_stick, weapon_grip, allowed, tick);
             if lh_sticks {
@@ -706,7 +748,7 @@ pub unsafe extern "C" fn cvr_xr_sample_controllers(
         }
         let claim = if lh_sticks {
             let c = cvr_cyberware_chord_update(right_clicked, ctrl.right_grip, chord.left_stick_clicked,
-                f.gameplay_active && !scanner_claim && grenade_claim < 0);
+                f.gameplay_active && !scanner_claim && grenade_claim < 0 && !tabs);
             if c {
                 ctrl.right_grip = 0.0;
                 ctrl.buttons &= !(0x000f | XB_RIGHT_THUMB);
@@ -714,7 +756,7 @@ pub unsafe extern "C" fn cvr_xr_sample_controllers(
             c
         } else {
             let c = cvr_cyberware_chord_update(chord.left_stick_clicked, ctrl.left_grip, right_clicked,
-                f.gameplay_active && !scanner_claim && grenade_claim < 0);
+                f.gameplay_active && !scanner_claim && grenade_claim < 0 && !tabs);
             if c {
                 ctrl.left_grip = 0.0;
                 ctrl.buttons &= !0x000f; // no D-pad from the same chord
@@ -722,17 +764,29 @@ pub unsafe extern "C" fn cvr_xr_sample_controllers(
             c
         };
         // THE DEFERRED L3 (sprint): emitted on a release no other owner used.
-        let overlay_chord = cvr_settings::lc!(xrVrInterface) != 0 && ui[0].stick_click && right_clicked;
+        let overlay_chord = ui[0].stick_click && right_clicked;
         // a left-hander whose sticks are traded moves with the right one: its click is the movement stick's
-        let move_click = if lh_sticks { right_clicked } else { chord.left_stick_clicked };
+        let (move_click, other_click) = if lh_sticks { (right_clicked, chord.left_stick_clicked) } else { (chord.left_stick_clicked, right_clicked) };
+        // the movement stick held in and the other one clicked: the world map, or the VR menu (cvr_input::both_sticks)
+        let both = owners.both_sticks.step(move_click, other_click, cvr_body::vr_overlay::chord_released_seconds(),
+            cvr_settings::lc!(xrVrInterface) != 0, tick);
+        if both.pulse && f.gameplay_active {
+            cvr_haptics_play(26, if lh_sticks { 1 } else { 2 });
+        }
+        if both.spent {
+            ctrl.buttons &= !if lh_sticks { XB_LEFT_THUMB } else { XB_RIGHT_THUMB };
+        }
+        if both.map != MAP_PRESS.swap(both.map, Ordering::Relaxed) && both.map && cvr_host::log::verbose() {
+            log!("[input] both sticks, {:.2} s together: the world map (Start held)\n", cvr_body::vr_overlay::chord_released_seconds());
+        }
         let other_owner = if lh_sticks { grenade_claim == 1 } else { grenade_claim == 0 || scanner_claim }
             || claim
             || overlay_chord
             || chord.dpad_used
             || cvr_input::modifier::SWIPE_USED_CLICK.load(Ordering::Relaxed);
-        // held longer, the click alone is the pause menu; in a vehicle it is the autodrive's (below)
+        // held longer, the click alone is the pause menu
         let long_press = {
-            let allowed = f.gameplay_active && f.sync_ok && focused && !captured && !core::ptr::read_volatile(&raw const g_isInVehicle);
+            let allowed = f.gameplay_active && f.sync_ok && focused && !captured;
             owners.menu_press.step(move_click, other_owner, allowed, menu, tick)
         };
         if long_press.pulse {
@@ -745,27 +799,13 @@ pub unsafe extern "C" fn cvr_xr_sample_controllers(
             LONG_PRESS.store(false, Ordering::Relaxed);
         }
         if !lh_sticks {
-            if owners.deferred.update(chord.left_stick_clicked, other_owner) && !long_press.long {
+            // no L3 from a seat: there it is the game's autodrive, and the click only a chord's half (R3 is the autopilot)
+            if owners.deferred.update(chord.left_stick_clicked, other_owner) && !long_press.long && !in_vehicle {
                 ctrl.buttons |= XB_LEFT_THUMB;
                 CyberpunkVR_LeftStickClicks.fetch_add(1, Ordering::SeqCst);
             }
         } else {
             let _ = gadget_claimed_left;
-        }
-        // seated, the click held on is the game's own L3 (the autodrive's hold)
-        let driving = f.gameplay_active && f.sync_ok && focused && !menu && !captured && core::ptr::read_volatile(&raw const g_isInVehicle);
-        let held_l3 = owners.deferred.hold(driving, tick);
-        if held_l3 {
-            ctrl.buttons |= XB_LEFT_THUMB;
-        }
-        // said as the hold starts, its first few times a session
-        static HELD_L3: AtomicBool = AtomicBool::new(false);
-        static HELD_L3_SAID: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
-        if held_l3 && !HELD_L3.swap(true, Ordering::Relaxed) && HELD_L3_SAID.fetch_add(1, Ordering::Relaxed) < 4 {
-            log!("[input] in the driver's seat the left stick's click held on: the game's own L3 held (its autodrive hold)
-");
-        } else if !held_l3 {
-            HELD_L3.store(false, Ordering::Relaxed);
         }
         let scanner_presses = owners.scanner.presses();
 
@@ -820,6 +860,9 @@ pub unsafe extern "C" fn cvr_xr_sample_controllers(
                 }
             } else if menu_button {
                 ctrl.buttons |= XB_START; // the other headsets unchanged
+            }
+            if both.map {
+                ctrl.buttons |= XB_START;
             }
         }
         // The pulls sampled under the input lock, from the published state (with the gameplay actions or without).

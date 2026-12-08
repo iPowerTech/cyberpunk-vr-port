@@ -83,7 +83,7 @@ pub extern "C" fn cvr_cyberware_chord_dispatch() {
         // port never produces (its L3 is a one-frame press on release); the driving mechanic queues the autopilot
         // request instead, so the game's availability checks (own car, a lane, no race) still decide.
         if cvr_cpp_is_driving() {
-            AUTOPILOT_UNTIL.store(now_ms() + 500, Ordering::Release);
+            ask_autopilot();
             return;
         }
         if !cvr_cpp_foreground_in_process() {
@@ -114,6 +114,11 @@ pub extern "C" fn cvr_cyberware_chord_dispatch() {
 pub extern "C" fn cvr_cyberware_chord_take() -> bool {
     let until = SCRIPT_UNTIL.swap(0, Ordering::AcqRel);
     until != 0 && now_ms() < until && allowed()
+}
+/// The autopilot switched by the driving mechanic, were the player in the driver seat: the chord's, and the right stick's
+/// click there (xinput.rs).
+pub(super) fn ask_autopilot() {
+    AUTOPILOT_UNTIL.store(now_ms() + 500, Ordering::Release);
 }
 /// True once for a chord that fired in the driver seat, where it switches the autopilot (VRAutopilotChordTake).
 #[no_mangle]

@@ -2,7 +2,8 @@
 //! endpoint captured in loopback mode, its low band and its transients turned into a small per-hand amplitude envelope
 //! that the haptics' tick plays under everything else while driving (xr_openxr_vehicle_haptic_gain; 0, the default,
 //! leaves it off -- the loopback hears all the output, the car radio included). One thread, started at the end of
-//! OpenXR's init and stopped at its shutdown; on foot or muted it only drains the stream.
+//! OpenXR's init and stopped at its shutdown. The endpoint is open only while the gain is not 0 (the fork: upstream drained
+//! it all the time); on foot the stream is only drained.
 use core::sync::atomic::{AtomicBool, Ordering::*};
 use std::sync::Mutex;
 use std::thread::JoinHandle;
@@ -126,7 +127,7 @@ fn capture(client: &IAudioClient, capture: &IAudioCaptureClient, f: Format) -> w
     let mut d = Dsp::default();
     let mut was_driving = false;
     let mut envelope_confirmed = false;
-    while RUNNING.load(Acquire) {
+    while RUNNING.load(Acquire) && haptic_route::vehicle_gain() > 0.0 {
         // SAFETY (whole loop): the live capture client; each buffer released after it is read.
         let mut packet = unsafe { capture.GetNextPacketSize()? };
         if packet == 0 {
@@ -219,6 +220,19 @@ fn capture(client: &IAudioClient, capture: &IAudioCaptureClient, f: Format) -> w
 }
 
 fn capture_thread() {
+    let mut failed = false;
+    while RUNNING.load(Acquire) {
+        if haptic_route::vehicle_gain() <= 0.0 {
+            failed = false; // switched off and on again: another try
+        } else if !failed {
+            failed = !capture_while_on();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
+/// The endpoint opened and captured until the rumble goes off; false when that failed.
+fn capture_while_on() -> bool {
     // SAFETY: COM on this thread, uninitialised at its end; the endpoint's objects released by their wrappers.
     let com = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
     let opened = (|| -> windows::core::Result<(IAudioClient, IAudioCaptureClient, Format, *mut WAVEFORMATEX)> {
@@ -258,11 +272,14 @@ fn capture_thread() {
             Ok((client, capture, f, format))
         }
     })();
-    match opened {
-        Err(e) => log(&format!(
-            "OpenXRManager[VehicleHaptics]: default-output loopback unavailable result=0x{:08X}.\n",
-            e.code().0 as u32
-        )),
+    let ok = match opened {
+        Err(e) => {
+            log(&format!(
+                "OpenXRManager[VehicleHaptics]: default-output loopback unavailable result=0x{:08X}.\n",
+                e.code().0 as u32
+            ));
+            false
+        }
         Ok((client, capturer, f, format)) => {
             log(&format!(
                 "OpenXRManager[VehicleHaptics]: audio-derived engine/gear capture active endpoint={}Hz channels={}.\n",
@@ -274,7 +291,7 @@ fn capture_thread() {
                 let _ = client.Stop();
                 CoTaskMemFree(Some(format as *const core::ffi::c_void));
             }
-            if let Err(e) = result {
+            if let Err(e) = &result {
                 if RUNNING.load(Relaxed) {
                     log(&format!(
                         "OpenXRManager[VehicleHaptics]: loopback capture stopped result=0x{:08X}.\n",
@@ -282,13 +299,15 @@ fn capture_thread() {
                     ));
                 }
             }
+            result.is_ok()
         }
-    }
+    };
     haptic_route::set_vehicle_haptics(0.0, 0.0);
     if com.is_ok() {
         // SAFETY: paired with the CoInitializeEx above.
         unsafe { CoUninitialize() };
     }
+    ok
 }
 
 /// StartVehicleAudioCapture: the capture's thread (once).

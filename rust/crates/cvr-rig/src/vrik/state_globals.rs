@@ -225,7 +225,7 @@ pub static mut CyberpunkVR_HapticScale: f32 = 1.0;
 #[no_mangle]
 pub static mut CyberpunkVR_HapticSupportMul: f32 = 1.0;
 #[no_mangle]
-pub static mut CyberpunkVR_HapticProfiles: [[f32; 6]; 17] = [
+pub static mut CyberpunkVR_HapticProfiles: [[f32; 6]; 24] = [
     [0.85, 28.0, 0.25, 30.0, 0.00, 0.0],
     [0.60, 22.0, 0.00, 0.0, 0.00, 0.0],
     [1.00, 55.0, 0.55, 70.0, 0.20, 60.0],
@@ -244,6 +244,15 @@ pub static mut CyberpunkVR_HapticProfiles: [[f32; 6]; 17] = [
     [0.50, 45.0, 0.00, 0.0, 0.00, 0.0],
     // a lodged blade sliding: a short contact
     [0.24, 24.0, 0.00, 0.0, 0.00, 0.0],
+    // the fork's: a hand takes what it touches, its press goes out, the horn, the held stick's threshold
+    [0.35, 15.0, 0.00, 0.0, 0.00, 0.0],
+    [0.75, 45.0, 0.00, 0.0, 0.00, 0.0],
+    [0.55, 30.0, 0.00, 0.0, 0.00, 0.0],
+    [0.70, 40.0, 0.00, 0.0, 0.00, 0.0],
+    // a magazine seated, a round chambered (the slide or the pump home), a hand stopped by what it struck
+    [0.80, 18.0, 0.25, 22.0, 0.00, 0.0],
+    [0.90, 16.0, 0.30, 24.0, 0.00, 0.0],
+    [0.50, 18.0, 0.00, 0.0, 0.00, 0.0],
 ];
 #[no_mangle]
 pub static mut CyberpunkVR_HapticStats: [i32; 8] = [0; 8];

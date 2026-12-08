@@ -1422,7 +1422,7 @@ fn one_hand_rack(f: &mut Flight, t: f64, side: usize) {
         // Slide stays latched back on its stop: actively write `lockLocal` (plus any small sub-unlatch pull)
         // every frame so REDengine never snaps the slide forward across slot handoffs or Reload anim states.
         if travel > 0.0 {
-            super::reload::one_hand_rack(&fw, x / travel);
+            super::reload::one_hand_rack(&fw, x / travel, side);
             f.rack_open = true;
         }
     } else {
@@ -1435,7 +1435,7 @@ fn one_hand_rack(f: &mut Flight, t: f64, side: usize) {
         };
         f.rack_open = open_next;
         if let Some(frac) = report {
-            super::reload::one_hand_rack(&fw, frac);
+            super::reload::one_hand_rack(&fw, frac, side);
             if rearm {
                 f.rack_rest = t + RACK_REARM;
                 log!("[GunFlight] {}: racked by the slide (the frame's inertia, {:.0} mm)\n", f.family, 1000.0 * peak_x);
@@ -1621,7 +1621,7 @@ fn one_hand_pump(f: &mut Flight, t: f64, side: usize, grip: bool) {
 
     f.pump = (x, v);
     if x > 0.0 || was > 0.0 {
-        if super::reload::one_hand_pump(&fw, x / travel).is_none() {
+        if super::reload::one_hand_pump(&fw, x / travel, side).is_none() {
             f.pump_none = true;
             f.pump_flick_t0 = None;
             set_local(&f.root, local.0, local.1);
@@ -1819,15 +1819,15 @@ fn catch_with(s: &mut State, pl: &Handle, side: usize, force_slide_by_trigger: b
         return true;
     }
     if prev_rack > 0.0 && super::reload::slide_lock_offset(&fw) <= 0.0 {
-        super::reload::one_hand_rack(&fw, 0.0);
+        super::reload::one_hand_rack(&fw, 0.0, side);
     }
     if f.pump_flick_t0.is_some() || f.pump.0 > 0.002 {
         // Finish closing an in-flight one-hand pump flick cleanly when the gun is caught back in the main hand.
         if f.pump_flick_t0.is_some() {
-            super::reload::one_hand_pump(&fw, 1.0);
-            super::reload::one_hand_pump(&fw, 0.0);
+            super::reload::one_hand_pump(&fw, 1.0, side);
+            super::reload::one_hand_pump(&fw, 0.0, side);
         } else {
-            super::reload::one_hand_pump(&fw, 0.0);
+            super::reload::one_hand_pump(&fw, 0.0, side);
         }
     }
     f.slide_lock_off = 0.0;
@@ -1861,7 +1861,7 @@ fn start_home(s: &mut State, pl: &Handle, why: &str) {
     if let Phase::Slide { side } = f.phase {
         unpin(f, side);
         if (f.rack.0 > 0.0 || f.rack_open) && !fw.is_null() && super::reload::slide_lock_offset(&fw) <= 0.0 {
-            super::reload::one_hand_rack(&fw, 0.0);
+            super::reload::one_hand_rack(&fw, 0.0, side);
             f.rack = (0.0, 0.0);
             f.rack_open = false;
         }
@@ -2458,7 +2458,7 @@ fn update(s: &mut State, dt: f64) -> R<()> {
                     if let Some(f) = s.flight.as_mut().filter(|f| f.rack.0 > 0.0 || f.rack_open) {
                         let fw = f.weapon.lock();
                         if !fw.is_null() && super::reload::slide_lock_offset(&fw) <= 0.0 {
-                            super::reload::one_hand_rack(&fw, 0.0);
+                            super::reload::one_hand_rack(&fw, 0.0, side);
                         }
                         f.rack = (0.0, 0.0);
                         f.rack_open = false;

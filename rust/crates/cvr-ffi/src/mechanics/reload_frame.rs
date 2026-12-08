@@ -48,6 +48,8 @@ pub(super) struct SlideS {
     pub own_spend_at: Option<f64>,
     pub rack: f64,
     pub racked: bool,
+    /// The hands that feel the slide come home: both after a stroke by hand, the gun's after its release (0 none).
+    pub home_tap: i32,
     pub releasing: bool,
     /// Stick-click slide release waiting for the holding-hand thumb to reach and depress the slide-stop lever (~80 ms)
     /// before physically unlocking and slamming the slide forward.
@@ -1206,7 +1208,7 @@ pub(super) fn one_hand_unlock_slide(s: &mut State, weapon: &Handle) {
 /// fired case via `ejectFx`, `eject` sound and landing sound), the release sound home with the next round chambered and
 /// the slide off its stop; at home the bone goes back to the animation (or stays held at `restLocal` when `user_closed`
 /// on an empty gun so REDengine never snaps a closed empty slide back open). Its travel in metres; None without a slide.
-pub(super) fn one_hand_rack(s: &mut State, weapon: &Handle, slot_comp: &Handle, cfg: &'static J, frac: f64) -> Option<f64> {
+pub(super) fn one_hand_rack(s: &mut State, weapon: &Handle, slot_comp: &Handle, cfg: &'static J, frac: f64, side: usize) -> Option<f64> {
     let sc = cfg.g("slide");
     let (Some(rl), Some(la)) = (sc.v3("restLocal"), sc.v3("localAxis")) else { return None };
     let travel = sc.f("travel", 0.0);
@@ -1292,6 +1294,7 @@ pub(super) fn one_hand_rack(s: &mut State, weapon: &Handle, slot_comp: &Handle, 
         let sl = &mut s.frame.slide;
         sl.racked = false;
         play_snd(weapon, snd.s("slideRelease"));
+        tap_chambered(hand_mask(side));
         (sl.locked, sl.lock_base, sl.shot_empty) = (false, None, false);
         // home as the hand's own rack leaves it: closed, a locked slide's charge given
         if let Some(p) = s.frame.mag.pending.filter(|p| *p > 0) {
@@ -1420,7 +1423,7 @@ pub(super) fn slide_hand_over(s: &mut State, weapon: &Handle, cfg: &J, side: usi
     let cur_back = if travel > 0.0 { (lock_dist + sl.rack).clamp(0.0, max_dist) } else { 0.0 };
     let pulled = sl.racked || sl.catch_off;
     (sl.grabbed, sl.releasing, sl.release_pending, sl.trip, sl.hand, sl.grab_with, sl.lt_near, sl.catch_off, sl.drain) = (false, false, false, false, None, None, false, false, 0.0);
-    (sl.rack, sl.racked, sl.moved, sl.snd_rider, sl.lock_base) = (0.0, false, false, false, None);
+    (sl.rack, sl.racked, sl.moved, sl.snd_rider, sl.lock_base, sl.home_tap) = (0.0, false, false, false, None, 0);
     let which = sc.f("which", 0.0) as i32;
     let bone = sc.f("bone", 0.0) as i32;
     if pulled && cur_back > 0.002 && rl.is_some() {
@@ -1800,7 +1803,7 @@ fn new_weapon(s: &mut State, cfg: &J, wkey: Option<u64>) {
     (sl.shot_empty, sl.chamber_plus_one, sl.plus_one_cap, sl.plus_one_at) = (false, false, 0, 0.0);
     (sl.eject_t, sl.chase_v) = (None, None);
     (sl.fired, sl.ammo_last, sl.fired_at, sl.cycle_held, sl.racked, sl.cycle_hid) = (false, None, None, false, false, None);
-    (sl.locked, sl.lock_base, sl.user_closed, sl.catch_off) = (false, None, false, false);
+    (sl.locked, sl.lock_base, sl.user_closed, sl.catch_off, sl.home_tap) = (false, None, false, false, 0);
     sl.tagged = false;
     // a locked slide's charge is the reserve's already (seat_mag gave it); another weapon does not take it
     s.frame.mag.pending = None;
@@ -1869,6 +1872,7 @@ fn execute_slide_release(s: &mut State, c: &Ctx) {
         s.frame.slide.rack = lock_dist.max(0.005);
         s.frame.slide.releasing = true;
         s.frame.slide.racked = s.frame.mag.pending.is_some_and(|p| p > 0);
+        s.frame.slide.home_tap = hand_mask(c.holder);
         play_snd(&c.weapon, snd_of(c, "slideRelease"));
         drive_slide(s, c, s.frame.slide.rack);
     }
@@ -2194,6 +2198,7 @@ fn slide_grabbed(s: &mut State, c: &Ctx) {
             sl.rack += len3([rl[0] - lk[0], rl[1] - lk[1], rl[2] - lk[2]]);
             sl.lock_base = None;
             sl.racked = true;
+            sl.home_tap = BOTH_HANDS;
         }
         sl.catch_off = false;
         play_snd(&c.weapon, snd_of(c, "slideRelease"));
@@ -2236,6 +2241,7 @@ fn slide_grabbed(s: &mut State, c: &Ctx) {
     }
     if s.frame.slide.catch_off || rack >= sc.f("chamberAt", 0.6) * travel {
         s.frame.slide.racked = true;
+        s.frame.slide.home_tap = BOTH_HANDS;
     }
     if s.frame.slide.catch_off && stop > 0.0 && rack <= -stop + 0.002 {
         let sl = &mut s.frame.slide;
@@ -2243,6 +2249,7 @@ fn slide_grabbed(s: &mut State, c: &Ctx) {
         (sl.rack, sl.user_closed) = (0.0, true);
         drive_slide(s, c, 0.0);
         play_snd(&c.weapon, snd_of(c, "slideRelease"));
+        tap_chambered(std::mem::take(&mut s.frame.slide.home_tap)); // ridden home: felt now, not again on letting go
         if let Some(p) = s.frame.mag.pending.filter(|p| *p > 0) {
             set_mag_ammo(s, &c.weapon, p);
             s.frame.mag.pending = None;
@@ -2671,6 +2678,10 @@ fn slide_free(s: &mut State, c: &Ctx) {
         s.frame.slide.rack -= sc.f("releaseSpeed", 1.5) * c.dt;
         if s.frame.slide.rack <= 0.0 {
             (s.frame.slide.rack, s.frame.slide.releasing) = (0.0, false);
+            let hands = std::mem::take(&mut s.frame.slide.home_tap);
+            if hands != 0 {
+                tap_chambered(hands);
+            }
             let dr = sc.g("riders").arr().iter().map(|rd| rd.fo("delayHome").or(rd.fo("delay")).unwrap_or(0.0)).fold(0.0, f64::max);
             s.frame.slide.drain = if dr > 0.0 { dr + 0.05 } else { 0.0 };
             if sc.g("lockLocal").present() {

@@ -583,15 +583,15 @@ pub(in crate::mechanics) fn pump_info(weapon: &Handle) -> Option<(f64, bool)> {
 }
 /// THE ONE-HAND PUMP (gun_flight.rs): the stroke of the pump gun `weapon` set to `frac` (0 shut .. 1 open) with its
 /// sounds, eject and chambering; its travel in metres, None for a gun that is not a pump.
-pub(in crate::mechanics) fn one_hand_pump(weapon: &Handle, frac: f64) -> Option<f64> {
+pub(in crate::mechanics) fn one_hand_pump(weapon: &Handle, frac: f64, side: usize) -> Option<f64> {
     let mut guard = RELOAD.lock().unwrap_or_else(|p| p.into_inner());
     let r = guard.get_or_insert_with(new_reload);
     let cfg = super::reload_core::cfg_for(&mut r.s, weapon)?;
-    super::reload_shotgun::one_hand_stroke(&mut r.s, weapon, cfg, frac)
+    super::reload_shotgun::one_hand_stroke(&mut r.s, weapon, cfg, frac, side)
 }
 /// THE ONE-HAND RACK (gun_flight.rs): the slide of the pistol `weapon` set to `frac` (0 home .. 1 back) with its sounds,
 /// ejection and chambering; its travel in metres, None for a gun without a slide.
-pub(in crate::mechanics) fn one_hand_rack(weapon: &Handle, frac: f64) -> Option<f64> {
+pub(in crate::mechanics) fn one_hand_rack(weapon: &Handle, frac: f64, side: usize) -> Option<f64> {
     let mut guard = RELOAD.lock().unwrap_or_else(|p| p.into_inner());
     let r = guard.get_or_insert_with(new_reload);
     let cfg = super::reload_core::cfg_for(&mut r.s, weapon)?;
@@ -613,7 +613,7 @@ pub(in crate::mechanics) fn one_hand_rack(weapon: &Handle, frac: f64) -> Option<
     if last.is_null() || super::belt::entity_hash(&last) != key {
         r.last_w = WeakHandle::from_handle(weapon);
     }
-    super::reload_frame::one_hand_rack(&mut r.s, weapon, &sc, cfg, frac)
+    super::reload_frame::one_hand_rack(&mut r.s, weapon, &sc, cfg, frac, side)
 }
 /// PlayerPuppet.OnDetach: drop all cached entity/component handles before the old world tears down.
 pub(in crate::mechanics) fn detach() {

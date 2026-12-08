@@ -29,8 +29,13 @@ pub struct ForkControls {
     /// A motorcycle's right grip rolled back opens the throttle, full at this many degrees.
     pub bike_twist_throttle: i32,
     pub bike_throttle_full_deg: f32,
+    /// The engine's revs in a hand on the wheel or the bars: its strength, 0 off.
+    pub engine_haptics: f32,
+    /// The controller taps when a hand's body is stopped by this much or more (m/s): 0 never.
+    pub contact_haptic_speed: f32,
 }
 
+pub const CONTACT_SPEED_MIN: f32 = 0.05;
 pub const JUMP_HEIGHT_MIN: f32 = -0.45;
 pub const JUMP_HEIGHT_MAX: f32 = -0.05;
 pub const JUMP_SPEED_MIN: f32 = 0.5;
@@ -53,6 +58,8 @@ impl ForkControls {
         jump_gesture_speed: 1.5,
         bike_twist_throttle: 1,
         bike_throttle_full_deg: BIKE_THROTTLE_FULL_DEFAULT,
+        engine_haptics: 0.0,
+        contact_haptic_speed: CONTACT_SPEED_MIN,
     };
     /// One line of vrport.ini: true when it was one of these keys.
     ///
@@ -68,6 +75,8 @@ impl ForkControls {
             || read(c"xr_jump_gesture_speed = %f", ptr(&mut self.jump_gesture_speed))
             || read(c"xr_bike_twist_throttle = %d", ptr(&mut self.bike_twist_throttle))
             || read(c"xr_bike_throttle_full_deg = %f", ptr(&mut self.bike_throttle_full_deg))
+            || read(c"xr_vehicle_engine_haptics = %f", ptr(&mut self.engine_haptics))
+            || read(c"xr_contact_haptic_speed = %f", ptr(&mut self.contact_haptic_speed))
     }
     pub fn clamped(self) -> ForkControls {
         let d = Self::DEFAULT;
@@ -79,6 +88,12 @@ impl ForkControls {
             jump_gesture_speed: within(self.jump_gesture_speed, JUMP_SPEED_MIN, JUMP_SPEED_MAX, d.jump_gesture_speed),
             bike_twist_throttle: i32::from(self.bike_twist_throttle != 0),
             bike_throttle_full_deg: bike_throttle_full_degrees(self.bike_throttle_full_deg),
+            engine_haptics: within(self.engine_haptics, 0.0, 2.0, d.engine_haptics),
+            contact_haptic_speed: if self.contact_haptic_speed <= 0.0 {
+                0.0
+            } else {
+                within(self.contact_haptic_speed, CONTACT_SPEED_MIN, 1.0, d.contact_haptic_speed)
+            },
         }
     }
     /// Its lines of vrport.ini.
@@ -86,7 +101,8 @@ impl ForkControls {
         let v = self.clamped();
         let text = format!(
             "xr_swap_x_a={}\nxr_scanner_button={}\nxr_jump_gesture={}\nxr_jump_gesture_height={:.2}\nxr_jump_gesture_speed={:.2}\n\
-             xr_bike_twist_throttle={}\nxr_bike_throttle_full_deg={:.1}\n",
+             xr_bike_twist_throttle={}\nxr_bike_throttle_full_deg={:.1}\nxr_vehicle_engine_haptics={:.3}\n\
+             xr_contact_haptic_speed={:.3}\n",
             v.swap_x_a,
             v.scanner_button,
             v.jump_gesture,
@@ -94,6 +110,8 @@ impl ForkControls {
             v.jump_gesture_speed,
             v.bike_twist_throttle,
             v.bike_throttle_full_deg,
+            v.engine_haptics,
+            v.contact_haptic_speed,
         );
         CString::new(text).unwrap_or_default()
     }
@@ -131,9 +149,11 @@ mod tests {
             jump_gesture_speed: 2.5,
             bike_twist_throttle: 0,
             bike_throttle_full_deg: 45.0,
+            engine_haptics: 1.25,
+            contact_haptic_speed: 0.2,
         };
         let mut back = ForkControls::DEFAULT;
-        assert_eq!(parse(&mut back, v.ini_text().to_str().unwrap()), 7);
+        assert_eq!(parse(&mut back, v.ini_text().to_str().unwrap()), 9);
         assert_eq!(back, v);
         assert_eq!(ForkControls::DEFAULT.clamped(), ForkControls::DEFAULT);
     }
@@ -145,5 +165,7 @@ mod tests {
         let v = v.clamped();
         assert_eq!((v.jump_gesture_height, v.jump_gesture_speed, v.swap_x_a), (JUMP_HEIGHT_MIN, JUMP_SPEED_MAX, SWAP_XA_TO_TAKE));
         assert_eq!(ForkControls { jump_gesture_speed: f32::NAN, ..v }.clamped().jump_gesture_speed, 1.5);
+        let contact = |speed| ForkControls { contact_haptic_speed: speed, ..v }.clamped().contact_haptic_speed;
+        assert_eq!([0.0, -1.0, 0.01, 3.0, f32::NAN].map(contact), [0.0, 0.0, 0.05, 1.0, 0.05]);
     }
 }

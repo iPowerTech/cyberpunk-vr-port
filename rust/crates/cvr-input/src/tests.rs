@@ -804,3 +804,51 @@ mod jump {
         assert!(jumped(climb(&mut g, 2.5, -0.5, 0.35, 200.0, 1.0, 0.05)));
     }
 }
+
+#[test]
+fn the_engines_load_is_the_share_of_the_rev_limit() {
+    use crate::engine_beats::load;
+    assert_eq!(load(3550.0, 0.0), 0.5, "no usable limit: the overheat effect's");
+    assert_eq!(load(4000.0, 8000.0), 0.5);
+    assert_eq!(load(9000.0, 8000.0), 1.0);
+    assert_eq!((load(f32::NAN, 8000.0), load(-10.0, 8000.0)), (0.0, 0.0));
+}
+
+#[test]
+fn the_engines_beats_get_denser_and_stronger_with_the_revs() {
+    use crate::engine_beats::EngineBeats;
+    let a_second_at_90hz = |load: f32| {
+        let mut e = EngineBeats::NEW;
+        (1..=90).filter_map(|f| e.step(true, load, f64::from(f) / 90.0)).fold((0, 0.0), |(n, _), b| (n + 1, b.amplitude))
+    };
+    let (idle, full) = (a_second_at_90hz(0.0), a_second_at_90hz(1.0));
+    assert!((7..=9).contains(&idle.0) && (28..=38).contains(&full.0), "{idle:?} {full:?}");
+    assert!(idle.1 < 0.1 && full.1 > 0.5);
+}
+
+#[test]
+fn the_engines_beats_follow_a_gear_change_and_start_again_with_the_hand() {
+    use crate::engine_beats::EngineBeats;
+    let strength = |e: &mut EngineBeats, load, from: f64| (0..60).find_map(|f| e.step(true, load, from + f64::from(f) / 90.0)).unwrap().amplitude;
+    let mut e = EngineBeats::NEW;
+    let full = strength(&mut e, 1.0, 10.0);
+    let shifting = strength(&mut e, 0.2, 10.01);
+    assert!(shifting < full && shifting > 0.16, "on its way down, not there at once: {shifting}");
+    assert_eq!(e.step(false, 0.2, 10.5), None);
+    assert!(e.step(true, 0.2, 10.51).is_some(), "a hand back on the wheel feels it at once");
+}
+
+#[test]
+fn a_strike_taps_once() {
+    use crate::strike::Strike;
+    let mut s = Strike::NONE;
+    assert!(!s.step(0.06, 1000, 0.2), "a slow first step");
+    assert!(s.step(0.4, 1011, 0.2), "and the stop");
+    assert!((1..50).all(|k| !s.step(0.5, 1011 + 11 * k, 0.2)), "nothing more while it stays on");
+    let off = 1011 + 11 * 49;
+    assert!(!s.step(0.5, off + 90, 0.2), "a flicker is the same touch");
+    assert!(s.step(0.5, off + 90 + 101, 0.2), "a tenth of a second off, a new one");
+    let mut slow = Strike::NONE;
+    assert!(!slow.step(0.1, 1000, 0.2) && !slow.step(0.1, 1060, 0.2) && !slow.step(0.5, 1090, 0.2), "pressed harder later is no strike");
+    assert!(!Strike::NONE.clone().step(2.0, 1000, 0.0), "off");
+}

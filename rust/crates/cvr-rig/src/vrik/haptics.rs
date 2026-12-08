@@ -6,30 +6,35 @@
 //! segments (amplitude, milliseconds) from a live-tunable profile.
 //!
 //! ONE ENVELOPE PER HAND. A new event replaces what is playing unless that has a higher priority and is still running:
-//! a belt tick never cuts a block's tail. A round is no profile any more: the earlier fork's strength/length model
-//! (legacy_shot, from the weapon's kick) as a per-hand pulse, merged when two arrive together; vehicle audio rumble
-//! (cvr-render vehicle_audio.rs) is the lowest of all and cannot interrupt a pulse or an envelope.
+//! a belt tick never cuts a block's tail. A round is the profile of its weapon's class (the fork: the pistol snaps, the
+//! shotgun thumps and rolls off). Driving, the vehicle audio rumble (cvr-render vehicle_audio.rs) and the engine's beats
+//! (engine_haptics.rs) are the lowest of all and cannot interrupt a pulse or an envelope.
 //!
 //! The output goes where cvr_settings::haptic_route says: the PlayStation VR2 Toolkit bridge's channel when it was
 //! chosen and found at the session's start, else OpenXR (cvr_cpp_haptics_play).
+use super::engine_haptics;
 use super::reload_handoff::clock_qpc;
 use super::weapon_arm::cvr_anim_weapon_in_left_hand;
 use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use cvr_body::cmath::clamp;
-use cvr_settings::haptic_route::{self, dual_toolkit_shot, legacy_shot, safe_gain, vehicle_fresh, PulseRequest, HAPTIC_ROUTE, PULSE0};
+use cvr_input::engine_beats::EngineBeats;
+use cvr_settings::haptic_route::{self, dual_toolkit_shot, safe_gain, vehicle_fresh, PulseRequest, HAPTIC_ROUTE, PULSE0};
 use std::sync::Mutex;
 
 pub const LEFT: i32 = 1;
 pub const RIGHT: i32 = 2;
 const SEGS: usize = 3;
-const PROFILE_COUNT: i32 = 17;
+const PROFILE_COUNT: i32 = 24;
 /// The row of a lodged blade sliding along the struck model.
 const BLADE_SLIDE_ROW: i32 = 16;
+/// The row of a hand's body stopped by what it struck.
+const HAND_CONTACT_ROW: i32 = 23;
 
 extern "C" {
     static mut CyberpunkVR_Haptics: i32;
     static mut CyberpunkVR_HapticScale: f32;
-    static mut CyberpunkVR_HapticProfiles: [[f32; 6]; 17];
+    static mut CyberpunkVR_HapticSupportMul: f32;
+    static mut CyberpunkVR_HapticProfiles: [[f32; 6]; 24];
     static mut CyberpunkVR_HapticStats: [i32; 8];
     static mut CyberpunkVR_TwoHandActive: i32;
     static mut CyberpunkVR_WeaponKickDeg: f32;
@@ -62,15 +67,19 @@ struct Envelope {
     row: i32,
     /// When the last segment ends.
     done: i64,
+    /// Timed from the tick that first plays it, not from when it was asked for.
+    lazy: bool,
 }
-const ENVELOPE0: Envelope = Envelope { amp: [0.0; SEGS], start: [0; SEGS], end: [0; SEGS], next: SEGS, priority: 0, row: -1, done: 0 };
+const ENVELOPE0: Envelope =
+    Envelope { amp: [0.0; SEGS], start: [0; SEGS], end: [0; SEGS], next: SEGS, priority: 0, row: -1, done: 0, lazy: false };
 
 struct State {
     hand: [Envelope; 2],
     pulse: [PulseRequest; 2],
+    engine: EngineBeats,
 }
 /// 0 left, 1 right.
-static STATE: Mutex<State> = Mutex::new(State { hand: [ENVELOPE0; 2], pulse: [PULSE0; 2] });
+static STATE: Mutex<State> = Mutex::new(State { hand: [ENVELOPE0; 2], pulse: [PULSE0; 2], engine: EngineBeats::NEW });
 static mut QPC_FREQ: i64 = 0;
 fn state() -> std::sync::MutexGuard<'static, State> {
     STATE.lock().unwrap_or_else(|e| e.into_inner())
@@ -93,9 +102,9 @@ unsafe fn ms_to_qpc(ms: f32) -> i64 {
 
 fn priority_of(row: i32) -> i32 {
     match row {
-        4 | 11 | 12 | 13 | 15 | 16 => 1, // belt, menu, a swing, a blade's slide
-        0..=3 => 2,                      // shots
-        _ => 3,                          // block / parry / deflect / pin / hit
+        4 | 11 | 12 | 13 | 15..=20 | 23 => 1, // belt, menu, a swing, a blade's slide, hand, horn, stick, a hand's contact
+        0..=3 => 2,                           // shots
+        _ => 3,                               // block / parry / deflect / pin / hit / magazine / chamber
     }
 }
 
@@ -140,6 +149,9 @@ unsafe fn queue(row: i32, hand_mask: i32, mul: f32) {
         n.priority = pri;
         n.row = row;
         n.done = t;
+        // A hand's contact is asked for by the physics at any moment between two frames, and the tick plays only what is
+        // left of a segment (none under 3 ms): timed from the tick that plays it, its 18 ms are always whole.
+        n.lazy = row == HAND_CONTACT_ROW;
         *e = n;
     }
     drop(s);
@@ -164,47 +176,19 @@ pub unsafe extern "C" fn cvr_haptics_clear() {
     let mut s = state();
     s.hand = [ENVELOPE0; 2];
     s.pulse = [PULSE0; 2];
+    s.engine = EngineBeats::NEW;
     drop(s);
     haptic_route::clear_vehicle_haptics();
+    engine_haptics::clear();
 }
 
-unsafe fn shot_for_hand(hand: i32, kick: f32, support_hand_on_gun: bool) {
-    if HAPTIC_ROUTE.toolkit() || !(0..=1).contains(&hand) || CyberpunkVR_Haptics == 0 {
-        return;
-    }
+/// The profile of the weapon's class in the hand that fired, and in the other one too while it is on the gun.
+unsafe fn shot_for_hand(weapon_class: i32, hand: i32, support_hand_on_gun: bool) {
     CyberpunkVR_HapticStats[6] += 1;
-    let shot = legacy_shot(kick);
-    let sc = scale();
-    if sc <= 0.0 {
-        return;
-    }
-    // VR crisp 2-segment shot crack (14..18 ms sharp peak + 10..14 ms fast mechanical tail = 24..32 ms total)
-    // so rapid 60 ms double-taps feel razor-sharp and distinct instead of smearing into a flat buzz.
-    let k = if !kick.is_finite() || kick <= 0.0 || kick > 16.0 { 1.0 } else { kick };
-    let r = k.sqrt();
-    let amp0 = clamp((shot.amplitude * 1.08) * sc, 0.0, 1.0);
-    let amp1 = clamp(amp0 * 0.26, 0.0, 1.0);
-    let ms0 = clamp(13.5 + 1.5 * r, 14.0, 18.0);
-    let ms1 = clamp(9.5 + 1.4 * r, 10.0, 14.0);
-    let queue_crack = |h_idx: usize, a0: f32, a1: f32| {
-        let now = clock_qpc();
-        let mut s = state();
-        let mut n = ENVELOPE0;
-        n.amp[0] = a0;
-        n.start[0] = now;
-        n.end[0] = now + ms_to_qpc(ms0);
-        n.amp[1] = a1;
-        n.start[1] = n.end[0];
-        n.end[1] = n.start[1] + ms_to_qpc(ms1);
-        n.next = 0;
-        n.priority = 2;
-        n.row = 0;
-        n.done = n.end[1];
-        s.hand[h_idx] = n;
-    };
-    queue_crack(hand as usize, amp0, amp1);
+    let (trigger, support) = if hand == 0 { (LEFT, RIGHT) } else { (RIGHT, LEFT) };
+    queue(weapon_class - 1, trigger, 1.0);
     if support_hand_on_gun {
-        queue_crack((1 - hand) as usize, clamp(amp0 * 0.52, 0.0, 1.0), clamp(amp1 * 0.45, 0.0, 1.0));
+        queue(weapon_class - 1, support, clamp(CyberpunkVR_HapticSupportMul, 0.0, 1.0));
     }
 }
 
@@ -249,8 +233,8 @@ pub unsafe extern "C" fn cvr_haptics_shot(weaponClass: i32, supportHandOnGun: bo
     if !(1..=4).contains(&weaponClass) || !(0..=1).contains(&hand) {
         return; // melee and "unknown" fire no rounds of their own
     }
-    let kick = if kick > 0.0 { kick } else { CyberpunkVR_WeaponKickDeg };
     if HAPTIC_ROUTE.toolkit() {
+        let kick = if kick > 0.0 { kick } else { CyberpunkVR_WeaponKickDeg };
         if dual && CyberpunkVR_Haptics != 0 && super::xr_calls::session_running() {
             let p = dual_toolkit_shot(kick);
             let amp = (p.amplitude * scale()).min(1.0);
@@ -260,7 +244,7 @@ pub unsafe extern "C" fn cvr_haptics_shot(weaponClass: i32, supportHandOnGun: bo
         }
         return;
     }
-    shot_for_hand(hand, kick, !dual && supportHandOnGun);
+    shot_for_hand(weaponClass, hand, !dual && supportHandOnGun);
 }
 
 /// A scripted event (VRHapticEvent) on the hands in handMask.
@@ -280,6 +264,13 @@ pub unsafe extern "C" fn cvr_haptics_play(event: i32, handMask: i32) {
         14 => 14, // melee hit
         15 => 15, // melee swing
         16 => 16, // a blade's slide
+        23 => 17, // the fork's: a hand took the object it touches
+        24 => 18, // ...and its press went out
+        25 => 19, // the horn
+        26 => 20, // the held stick click passed a threshold: its release sends something else now
+        27 => 21, // a magazine seated
+        28 => 22, // a round chambered: the slide, the bolt or the pump home
+        29 => HAND_CONTACT_ROW,
         _ => return,
     };
     // A BLOCK IS TAKEN BY BOTH HANDS when both are on the weapon.
@@ -307,6 +298,11 @@ pub unsafe extern "C" fn cvr_haptics_tick() {
         let now_ms = GetTickCount64();
         let gain = haptic_route::legacy_gain() * scale();
         let (vehicle, vehicle_ms) = haptic_route::vehicle_haptics();
+        // the engine, only in a hand on the wheel or the bars
+        let on_wheel = [0, 1].map(|h| super::wheel_grab::cvr_anim_wheel_blend(h) > 0.01);
+        let engine_gain = cvr_settings::fork_controls::current().engine_haptics;
+        let engine_on = engine_gain > 0.0 && engine_haptics::fresh(g_isDriving.load(Relaxed), now_ms) && (on_wheel[0] || on_wheel[1]);
+        let beat = s.engine.step(engine_on, engine_haptics::load(), now as f64 / qpc_freq() as f64);
         for h in 0..2usize {
             let pulse = s.pulse[h];
             s.pulse[h] = PULSE0;
@@ -327,6 +323,15 @@ pub unsafe extern "C" fn cvr_haptics_tick() {
                 e.done = e.end[0];
                 CyberpunkVR_HapticStats[0] += 1;
             }
+            if e.lazy && e.next == 0 {
+                let late = (now - e.start[0]).max(0);
+                for seg in 0..SEGS {
+                    e.start[seg] += late;
+                    e.end[seg] += late;
+                }
+                e.done += late;
+                e.lazy = false;
+            }
             let mut started: i32 = -1;
             while e.next < SEGS && e.start[e.next] <= now {
                 started = e.next as i32;
@@ -339,7 +344,7 @@ pub unsafe extern "C" fn cvr_haptics_tick() {
                 }
             }
             if now >= e.done && haptic_route::vehicle_gain() > 0.0 && vehicle_fresh(g_isDriving.load(Relaxed), now_ms, vehicle_ms) {
-                let held = super::wheel_grab::cvr_anim_wheel_blend(h as i32) > 0.01;
+                let held = on_wheel[h];
                 let audio = match haptic_route::vehicle_audio_channels() {
                     1 => vehicle[0].max(vehicle[1]),
                     2 => vehicle[0],
@@ -351,6 +356,12 @@ pub unsafe extern "C" fn cvr_haptics_tick() {
                 // alternate silent gaps.
                 if amplitude > 0.01 {
                     due[h] = (amplitude, if toolkit { 0.090 } else { 0.045 }, false);
+                }
+            }
+            if let Some(b) = beat.filter(|_| on_wheel[h] && now >= e.done) {
+                let amplitude = (b.amplitude * engine_gain * scale()).min(1.0);
+                if amplitude > 0.01 && amplitude > due[h].0 {
+                    due[h] = (amplitude, b.pulse_s, false);
                 }
             }
         }

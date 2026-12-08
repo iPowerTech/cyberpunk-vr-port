@@ -736,12 +736,11 @@ pub unsafe extern "C" fn cvr_xr_sample_controllers(
             owners.menu_press.step(move_click, other_owner, allowed, menu, tick)
         };
         if long_press.pulse {
-            cvr_haptics_play(1, if lh_sticks { 2 } else { 1 }); // the belt touch's pulse, on the stick's controller
+            cvr_haptics_play(26, if lh_sticks { 2 } else { 1 }); // the threshold's pulse, on the stick's controller
         }
         ctrl.buttons |= long_press.button;
         if long_press.button != 0 && cvr_host::log::verbose() && !LONG_PRESS.swap(true, Ordering::Relaxed) {
-            log!("[input] the movement stick's long press: {}
-", if menu { "Start (in a menu)" } else { "Back (the pause menu)" });
+            log!("[input] the movement stick's long press: {}\n", if menu { "Start (in a menu)" } else { "Back (the pause menu)" });
         } else if long_press.button == 0 {
             LONG_PRESS.store(false, Ordering::Relaxed);
         }

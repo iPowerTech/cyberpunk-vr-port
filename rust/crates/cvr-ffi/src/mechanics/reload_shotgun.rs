@@ -1860,6 +1860,7 @@ fn p_frame(s: &mut State, g: &mut Shotgun, sc: &'static J, snd: &'static J, weap
                 g.p.chambered = true;
             }
             play_snd(weapon, snd.s("pumpClose"));
+            super::reload_core::tap_chambered(super::reload_core::BOTH_HANDS);
         }
         if !g.p.via_hold {
             let t = grip_at(sv);
@@ -1977,7 +1978,7 @@ pub(super) fn pump_info(s: &mut State, weapon: &Handle, cfg: &'static J) -> Opti
 /// pull of that hand -- gun_flight drives the stroke `frac` (0 shut .. 1 open) and moves the receiver; here the fore-end
 /// is written at that stroke with the same sounds, the same eject at the back (a spent case, or a live round from the
 /// chamber) and the same chambering home as the hand's own stroke. None for a gun that is not a pump.
-pub(super) fn one_hand_stroke(s: &mut State, weapon: &Handle, cfg: &'static J, frac: f64) -> Option<f64> {
+pub(super) fn one_hand_stroke(s: &mut State, weapon: &Handle, cfg: &'static J, frac: f64, side: usize) -> Option<f64> {
     with(s, |s, g| {
         let sc = cfg.g("shotgun");
         if !sc.present() || sc.s("kind") == Some("break") {
@@ -2036,6 +2037,7 @@ pub(super) fn one_hand_stroke(s: &mut State, weapon: &Handle, cfg: &'static J, f
                 g.p.chambered = true;
             }
             play_snd(weapon, snd.s("pumpClose"));
+            super::reload_core::tap_chambered(super::reload_core::hand_mask(side));
         }
         p_write(g, sc);
         Some(travel)

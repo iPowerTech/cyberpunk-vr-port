@@ -1466,6 +1466,97 @@ pub mod menu_press {
     }
 }
 
+/// THE ENGINE AS BEATS: the revolutions the game's own rev counter reads as a train of short beats in the hand on the wheel.
+/// They rise with the throttle, drop at a gear change and sit at idle when the car stands, so the hand follows the engine and
+/// not the loudness of the sound. The "frequency" is a beat rate, because the controllers render an OpenXR frequency badly:
+/// few and faint at idle, denser and stronger on the throttle, the fastest well under the display's rate.
+pub mod engine_beats {
+    const AMP_IDLE: f32 = 0.06;
+    const AMP_FULL: f32 = 0.55;
+    const RATE_IDLE: f32 = 8.0;
+    const RATE_FULL: f32 = 38.0;
+    /// A beat under ~12 ms can fall between two frames.
+    const PULSE_MIN_S: f32 = 0.014;
+    /// The rev limit when the vehicle gives none: what the game's overheat effect counts to.
+    const RPM_MAX: f32 = 7100.0;
+    /// How quickly the beats follow the revs: a stepped rev counter must not jump the rhythm.
+    const FOLLOW_S: f64 = 0.08;
+
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct Beat {
+        pub amplitude: f32,
+        pub period_s: f32,
+        pub pulse_s: f32,
+    }
+    /// The revs as a fraction of the limit.
+    pub fn load(rpm: f32, rpm_max: f32) -> f32 {
+        if !rpm.is_finite() || rpm <= 0.0 {
+            return 0.0;
+        }
+        let limit = if rpm_max.is_finite() && rpm_max >= 100.0 { rpm_max } else { RPM_MAX };
+        (rpm / limit).min(1.0)
+    }
+    fn beat(load: f32) -> Beat {
+        let period_s = 1.0 / (RATE_IDLE + (RATE_FULL - RATE_IDLE) * load);
+        Beat { amplitude: AMP_IDLE + (AMP_FULL - AMP_IDLE) * load, period_s, pulse_s: (0.45 * period_s).max(PULSE_MIN_S) }
+    }
+    /// The schedule, one for both hands.
+    #[derive(Clone, Copy, Debug)]
+    pub struct EngineBeats {
+        load: f32,
+        last: f64,
+        next: f64,
+    }
+    impl EngineBeats {
+        pub const NEW: EngineBeats = EngineBeats { load: 0.0, last: 0.0, next: 0.0 };
+        /// Each frame: whether the engine is felt, its load, the time in seconds. The beat that is due now.
+        pub fn step(&mut self, on: bool, load: f32, now: f64) -> Option<Beat> {
+            if !on {
+                *self = Self::NEW;
+                return None;
+            }
+            let dt = (now - self.last).max(0.0);
+            let follow = if self.last > 0.0 { dt / (dt + FOLLOW_S) } else { 1.0 };
+            self.last = now;
+            self.load += follow as f32 * (load - self.load);
+            if now < self.next {
+                return None;
+            }
+            let beat = beat(self.load);
+            self.next = now + f64::from(beat.period_s);
+            Some(beat)
+        }
+    }
+}
+
+/// THE STRIKE IS FELT: a hand seen to stop with nothing felt read as something not working. A touch after a tenth of a second
+/// with none starts a strike; stopped within its first 80 ms by the setting's speed or more, the controller taps once. Not
+/// again while it stays on, slides or flickers on and off the thing. The first step can be a slow one, so it is the strike's
+/// most that counts.
+pub mod strike {
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct Strike {
+        touched: u64,
+        began: u64,
+        most: f32,
+        felt: bool,
+    }
+    impl Strike {
+        pub const NONE: Strike = Strike { touched: 0, began: 0, most: 0.0, felt: true };
+        /// A step in which the hand's body was stopped by `speed` (m/s); `feel` is the setting, 0 never. True for the tap.
+        pub fn step(&mut self, speed: f32, now: u64, feel: f32) -> bool {
+            if now.saturating_sub(self.touched) > 100 {
+                *self = Strike { touched: now, began: now, most: 0.0, felt: false };
+            }
+            self.touched = now;
+            self.most = self.most.max(speed);
+            let tap = !self.felt && now - self.began <= 80 && feel > 0.0 && self.most >= feel;
+            self.felt |= tap;
+            tap
+        }
+    }
+}
+
 /// A JUMP WITHOUT A THUMB: both hands flicked up together, the way a person mimes a hop. One unbroken climb of both, from
 /// below the shoulders to the setting's height, far enough, quick enough and side by side. The numbers are measured (the
 /// fork's CyberpunkVRPort_Jump, 2026-10): seated the hands rise 0.22-0.30 m in 132-152 ms, standing 0.36-0.39 m in 212-280.

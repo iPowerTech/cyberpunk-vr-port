@@ -668,6 +668,18 @@ pub(super) fn play_snd(weapon: &Handle, name: Option<&str>) {
     let audio = super::game_system("GetAudioSystem");
     let _ = m::<()>(&audio, "Play", &[Value::U64(CName::hashed(name).0), Value::U64(id), Value::U64(0)]);
 }
+/// The hands' masks of a tap: a hand (0 left, 1 right), and both.
+pub(super) fn hand_mask(side: usize) -> i32 {
+    if side == 0 { 1 } else { 2 }
+}
+pub(super) const BOTH_HANDS: i32 = 3;
+/// A magazine clicked home (27) and a round chambered, the slide or the pump home (28): short taps (cvr-rig haptics.rs).
+pub(super) fn tap_seated() {
+    super::belt::native::<()>("VRHapticEvent", &[Value::Int32(27), Value::Int32(BOTH_HANDS)]);
+}
+pub(super) fn tap_chambered(hands: i32) {
+    super::belt::native::<()>("VRHapticEvent", &[Value::Int32(28), Value::Int32(hands)]);
+}
 pub(super) fn play_fx(weapon: &Handle, name: Option<&str>) {
     let (Some(name), false) = (name, weapon.is_null()) else { return };
     let _ = st::<()>("GameObjectEffectHelper", "StartEffectEvent", &[Value::Handle(weapon), Value::U64(CName::hashed(name).0)]);

@@ -386,6 +386,14 @@ pub extern "C" fn cvr_draw_vr_hands_controls() {
             persist(&st);
         }
         ui::tooltip(c"The game's collision is simpler and often smaller than what is drawn. More distance keeps\nhands and fingers out of the mesh, and makes them stop a little before they touch.");
+        let mut tap = st.fork.contact_haptic_speed;
+        let format = if tap <= 0.0 { c"off" } else { c"%.2f" };
+        if ui::slider_float(c"Tap when a hand strikes, from (m/s)", &mut tap, 0.0, 1.0, format) {
+            // under the smallest strike there is only "never"
+            st.fork.contact_haptic_speed = if tap < 0.025 { 0.0 } else { tap.max(cvr_settings::fork_controls::CONTACT_SPEED_MIN) };
+            persist(&st);
+        }
+        ui::tooltip(c"The controller taps once when a hand is stopped by something it struck, at this speed or more.\n0.05 every touch the physics sees; higher only harder strikes; 0 never.");
         let mut roomscale = st.xrRoomscaleMovement != 0;
         if ui::checkbox(c"Roomscale movement", &mut roomscale) {
             st.xrRoomscaleMovement = roomscale as i32;
@@ -3090,10 +3098,10 @@ game camera -- marks exactly where the bullet will fly.",
     }
     changed |= checkbox_int(c"Controller vibration", &mut st.xrHaptics);
     ui::tooltip(
-        c"Haptics: weapon-strength recoil and physical melee swings,
-melee block and parry, bullet block and deflect, reaching a belt element,
-pulling a grenade pin, and audio-derived driving rumble.
-Two-handed gun grip: weaker support-hand pulse, as in our earlier fork.",
+        c"Haptics: every round by weapon class (handgun, rifle, shotgun, sniper) and physical melee swings,
+melee block and parry, bullet block and deflect, reaching a belt element, pulling a grenade pin,
+a magazine seated, a round chambered, the horn, a hand striking something, and driving.
+Two-handed gun grip: both hands feel the round.",
     );
     ui::begin_disabled(st.xrHaptics == 0);
     changed |= ui::slider_float(
@@ -3104,7 +3112,16 @@ Two-handed gun grip: weaker support-hand pulse, as in our earlier fork.",
         c"%.2fx",
     );
     if !route.toolkit() {
-        changed |= ui::slider_float(c"OpenXR gun/swing/road gain", &mut st.xrOpenXrHapticGain, 0.0, 2.0, c"%.2fx");
+        changed |= ui::slider_float(c"OpenXR swing/road gain", &mut st.xrOpenXrHapticGain, 0.0, 2.0, c"%.2fx");
+    }
+    let mut engine = st.fork.engine_haptics > 0.0;
+    if ui::checkbox(c"Engine revs in the hands", &mut engine) {
+        st.fork.engine_haptics = if engine { 1.0 } else { 0.0 };
+        changed = true;
+    }
+    ui::tooltip(c"The engine in the hand that is on the wheel or the handlebar, following the revs:\nfew faint beats at idle, denser and stronger on the throttle. Off by default.\nIt needs the wheel grab and does not listen to the sound.");
+    if engine {
+        changed |= ui::slider_float(c"Engine revs strength", &mut st.fork.engine_haptics, 0.0, 2.0, c"%.2fx");
     }
     let mut vehicle_audio = st.xrOpenXrVehicleHapticGain > 0.0;
     if ui::checkbox(c"Driving road/engine haptics", &mut vehicle_audio) {

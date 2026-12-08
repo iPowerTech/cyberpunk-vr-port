@@ -52,6 +52,7 @@ pub mod grasp;
 pub mod hair_dangle;
 pub mod hand_body;
 pub mod hand_shape;
+pub mod engine_haptics;
 pub mod haptics;
 pub mod input_prompts;
 pub mod nightcoop;

@@ -1666,6 +1666,7 @@ fn seat_mag(s: &mut State, c: &Ctx, x: &MagCtx, hh: Option<usize>) {
     }
     s.frame.mag.carried = None;
     play_snd(w, c.snd.s("magIn"));
+    super::reload_core::tap_seated(); // the hand that pushed it and the one on the gun
     if let Some(h) = keep_palm {
         let palm = std::mem::take(&mut s.frame.mag.palm);
         let now = super::belt::now();

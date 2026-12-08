@@ -70,6 +70,8 @@ pub static mut track_clear: [bool; 2] = [false; 2];
 pub static mut gave_valid: [bool; 2] = [false; 2];
 /// touching something until then (ms)
 pub static mut touch_until: [u64; 2] = [0; 2];
+/// What each hand's body is striking, for the controller's tap.
+static mut strike: [cvr_input::strike::Strike; 2] = [cvr_input::strike::Strike::NONE; 2];
 /// the way the solver last pushed each body: out of what it touches
 pub static mut pushed_out: [[f32; 3]; 2] = [[0.0; 3]; 2];
 /// as each body was made or last set
@@ -738,6 +740,13 @@ pub unsafe fn steer(side: usize, to: &PxTransform, dt: f32, s: &Settings, put: b
         for k in 0..3 {
             dl += (v[k] - gave_com[side][k]) * (v[k] - gave_com[side][k]);
             da += (w[k] - gave[side][3 + k]) * (w[k] - gave[side][3 + k]);
+        }
+        if dl > 0.05 * 0.05 {
+            let feel = cvr_settings::fork_controls::current().contact_haptic_speed;
+            if strike[side].step(dl.sqrt(), tick, feel) {
+                super::super::haptics::cvr_haptics_play(29, if side == 0 { 1 } else { 2 });
+                cvr_host::vlog!("[physhands] {} hand struck: stopped by {:.2} m/s, tapped\n", if side == 0 { "left" } else { "right" }, dl.sqrt());
+            }
         }
         // a short window: past it the hand is quick again (at 250 ms a hand drawn off a table fell behind and caught up
         // in a jump)

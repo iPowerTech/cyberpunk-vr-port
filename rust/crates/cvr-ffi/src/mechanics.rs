@@ -2174,6 +2174,8 @@ mod driving {
         chord_error: bool,
         horn_on: bool,
         horn_said: bool,
+        engine_time: u32,
+        engine_error: bool,
     }
     // SAFETY: the game thread's alone (the mechanics' frame and the popup's script hooks).
     unsafe impl Send for State {}
@@ -2188,6 +2190,8 @@ mod driving {
             chord_error: false,
             horn_on: false,
             horn_said: false,
+            engine_time: 0,
+            engine_error: false,
         })
     }
 
@@ -2304,6 +2308,37 @@ mod driving {
         cvr_rig::vrik::wheel_grab::set_cabin_slot(p.map(|v| v as f32), q.map(|v| v as f32));
     }
 
+    /// THE ENGINE FOR THE HAND ON THE WHEEL (cvr-rig engine_haptics.rs): the revs the game's rev counter reads, off the
+    /// mounted vehicle's blackboard. A failure reports once.
+    fn engine(s: &mut State) {
+        let revs = || -> Result<Option<(f32, f32)>, String> {
+            let player = super::belt::player();
+            let Some(vehicle) = (!player.is_null()).then(|| mounted_vehicle(&player)).flatten() else { return Ok(None) };
+            let board = h(&vehicle, "GetBlackboard", &[]);
+            if board.is_null() {
+                return Ok(None);
+            }
+            let read = |field| super::boards::get::<f32>(&board, "GetFloat", super::boards::cached_field("Vehicle", field)?);
+            Ok(Some((read("RPMValue")?, read("RPMMax")?)))
+        };
+        match revs() {
+            Ok(Some((rpm, limit))) => {
+                cvr_rig::vrik::engine_haptics::publish(rpm, limit);
+                s.engine_time += 1;
+                if s.engine_time % 90 == 0 {
+                    cvr_host::vlog!("[engine-haptics] {rpm:.0} of {limit:.0} rpm\n");
+                }
+            }
+            Ok(None) => {}
+            Err(e) => {
+                if !s.engine_error {
+                    log!("[driving] the engine's revs: {e}\n");
+                }
+                s.engine_error = true;
+            }
+        }
+    }
+
     fn update(s: &mut State, dt: f32) -> Result<(), String> {
         // SAFETY: the wheel's state.
         let state = unsafe { cvr_anim_wheel_control_state() };
@@ -2318,6 +2353,9 @@ mod driving {
         if state == 0 {
             s.profile_time = 0.5;
             return Ok(());
+        }
+        if cvr_settings::fork_controls::current().engine_haptics > 0.0 {
+            engine(s);
         }
         s.profile_time += dt.max(0.0);
         if s.profile_time >= 0.5 {
@@ -2357,6 +2395,10 @@ mod driving {
         // SAFETY: the mounted vehicle, held.
         let ok = unsafe { method::<()>(vehicle.instance, "ToggleHorn", &[Value::Bool(want), Value::Bool(false)]) }.is_some();
         s.horn_on = want;
+        if want {
+            // the hand that pressed it feels it once (the mask: 1 right, 2 left)
+            super::belt::native::<()>("VRHapticEvent", &[Value::Int32(25), Value::Int32(if mask & 1 != 0 { 2 } else { 1 })]);
+        }
         if !s.horn_said {
             s.horn_said = true;
             log!("[driving] the horn by the hub: {} ({})\n", if want { "on" } else { "off" }, if ok { "ToggleHorn" } else { "ToggleHorn failed" });

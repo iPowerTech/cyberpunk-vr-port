@@ -145,6 +145,57 @@ fn fsr3_dilate_main_and_rust_alike() {
     }
 }
 
+/// Motion smaller than the depth (the engine's TAA velocity with DLSS off): every output as with the same motion widened
+/// to the render size first, each pixel the texel it falls in.
+#[test]
+fn fsr3_dilate_reads_smaller_motion() {
+    let mut b = Bench::warp();
+    let root = root(&b.device, 2, 5, true);
+    let fxc = [c"Clear", c"ReconstructAndDilate", c"Resolve"].map(|e| bench::fxc(super::DILATE, e, c"cs_5_0", 0));
+    // (render, motion): half, half of an odd size rounded down and up
+    let cases = [((64u32, 40u32), (32u32, 20u32)), ((37, 23), (18, 11)), ((37, 23), (19, 12))];
+    for (n, &((w, h), (mw, mh))) in cases.iter().enumerate() {
+        let seed = 151 + n as u32 * 11;
+        let depth = b.texture(DXGI_FORMAT_R32_FLOAT, w, h, false);
+        b.upload(&depth, &bytes(&floats(seed, (w * h) as usize, 0.0, 1.0)));
+        let small = floats(seed + 1, (mw * mh * 2) as usize, -4.0 / w as f32, 4.0 / w as f32);
+        let mut wide = Vec::with_capacity((w * h * 2) as usize);
+        for y in 0..h {
+            for x in 0..w {
+                let sx = ((x as f64 + 0.5) * mw as f64 / w as f64) as usize;
+                let sy = ((y as f64 + 0.5) * mh as f64 / h as f64) as usize;
+                let at = (sy * mw as usize + sx) * 2;
+                wide.extend_from_slice(&small[at..at + 2]);
+            }
+        }
+        let motions = [b.texture(DXGI_FORMAT_R32G32_FLOAT, mw, mh, false), b.texture(DXGI_FORMAT_R32G32_FLOAT, w, h, false)];
+        b.upload(&motions[0], &bytes(&small));
+        b.upload(&motions[1], &bytes(&wide));
+        let outputs = [DXGI_FORMAT_R32_FLOAT, DXGI_FORMAT_R16G16_FLOAT, DXGI_FORMAT_R32_UINT, DXGI_FORMAT_R32_FLOAT].map(|f| b.texture(f, w, h, true));
+        let k = [w, h, 1.0f32.to_bits(), 1.0f32.to_bits(), 1, 0];
+        let mut results: Vec<Vec<Vec<u8>>> = Vec::new();
+        for motion in &motions {
+            b.srv(0, Some(&depth), DXGI_FORMAT_UNKNOWN);
+            b.srv(1, Some(motion), DXGI_FORMAT_UNKNOWN);
+            for (i, t) in outputs.iter().enumerate() {
+                b.uav(2 + i as u32, Some(t), DXGI_FORMAT_UNKNOWN);
+                b.upload(t, &vec![0u8; (t.width * t.height * t.texel) as usize]);
+            }
+            b.uav(6, Some(&outputs[2]), DXGI_FORMAT_UNKNOWN);
+            for pass in &fxc {
+                let pso = b.pipeline(&root, bench::bytecode(pass));
+                b.dispatch(&root, &pso, &[(1, 0)], Some((0, &k)), [w.div_ceil(8), h.div_ceil(8), 1]);
+            }
+            results.push(outputs.iter().map(|t| b.read(t)).collect());
+        }
+        for (i, (from_small, from_wide)) in results[0].iter().zip(&results[1]).enumerate() {
+            let (count, first) = differ(from_small, from_wide);
+            assert_eq!(count, 0, "case {n}: output {i}: {count} of {} bytes differ (first at {first:?})", from_small.len());
+            assert!(from_small.iter().any(|&x| x != 0), "case {n}: output {i} left empty");
+        }
+    }
+}
+
 #[test]
 fn fsr3_warp_main_and_rust_alike() {
     let mut b = Bench::warp();

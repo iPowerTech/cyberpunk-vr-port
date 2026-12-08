@@ -49,6 +49,13 @@ pub fn is_backend(backend: i32) -> bool {
     backend == INTERPOLATION || backend == EXTRAPOLATION
 }
 
+/// Whether the dilate pass reads motion of this size: the render size, or smaller with the HLSL pass, which takes the texel
+/// a render pixel falls in (with DLSS off the engine's TAA has its velocity at half the render size; the DXIL made from
+/// Rust, CVR_SHADER_RUST=1, reads the render size only).
+fn motion_readable(motion: [u32; 2], render: [u32; 2], hlsl: bool) -> bool {
+    motion == render || (hlsl && motion[0] <= render[0] && motion[1] <= render[1])
+}
+
 const POOL_SLOTS: usize = 3;
 const LISTS: usize = 3;
 /// Start, then per eye after its dilate and after its interpolation (the last one is the end).
@@ -944,7 +951,7 @@ impl State {
                 self.text(c"Waiting for depth and motion vectors in both eyes");
                 return;
             }
-            if i.motion_width != i.width || i.motion_height != i.height {
+            if !motion_readable([i.motion_width, i.motion_height], [i.width, i.height], cvr_gpu::dxil::hlsl_for(cvr_gpu::dxil::FSR3_DILATE_CS)) {
                 self.last_serial = 0;
                 self.status.skipped += 1;
                 self.text(c"Motion vectors are not at the render resolution: not supported");
@@ -1118,7 +1125,7 @@ impl State {
                 self.text(c"Waiting for depth and motion vectors in both eyes");
                 return false;
             }
-            if i.motion_width != i.width || i.motion_height != i.height {
+            if !motion_readable([i.motion_width, i.motion_height], [i.width, i.height], cvr_gpu::dxil::hlsl_for(cvr_gpu::dxil::FSR3_DILATE_CS)) {
                 self.status.skipped += 1;
                 self.text(c"Motion vectors are not at the render resolution: not supported");
                 return false;

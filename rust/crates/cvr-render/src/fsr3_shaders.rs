@@ -3,7 +3,6 @@
 //! reference of the WARP bench below for the DXIL made from Rust (rust/shaders/passes/src/fsr3.rs, neural_render.rs),
 //! built with the tests only.
 
-/// Fsr3Dilate.cpp's kDilateHLSL: Clear, ReconstructAndDilate, Resolve.
 /// `source`'s entry compiled as the C++ build did (D3DCompile at first use, cs_5_0, flags 0).
 pub(crate) fn compile_cs(source: &str, entry: &str, what: &str) -> Option<windows::Win32::Graphics::Direct3D::ID3DBlob> {
     use windows::Win32::Graphics::Direct3D::Fxc::D3DCompile;
@@ -39,6 +38,8 @@ pub(crate) fn compile_cs(source: &str, entry: &str, what: &str) -> Option<window
     }
     code
 }
+/// Fsr3Dilate.cpp's kDilateHLSL: Clear, ReconstructAndDilate, Resolve; and the fork's motion smaller than the depth
+/// (MotionAt), which the DXIL made from Rust does not read.
 pub(crate) const DILATE: &str = r#"
 cbuffer K : register(b0) {
     uint2 RenderSize;
@@ -53,6 +54,14 @@ RWTexture2D<float2> DilatedMvOut      : register(u1);
 RWTexture2D<uint>   PrevDepthScratch  : register(u2);
 RWTexture2D<float>  PrevDepthOut      : register(u3);
 
+// MOTION SMALLER THAN THE DEPTH: with DLSS off the engine's TAA has its velocity at half the render size. A render pixel
+// takes the motion texel it falls in -- no blend across an edge, where two surfaces move differently -- and the values
+// stay as they are: UV offsets do not change with the texture's size. The same pixel when the sizes are equal.
+int2 MotionAt(int2 p) {
+    uint2 size;
+    MotionVectors.GetDimensions(size.x, size.y);
+    return int2((uint2(p) * 2 + 1) * size / (RenderSize * 2));
+}
 bool IsOnScreen(int2 p, int2 size) { return all(p >= 0) && all(p < size); }
 bool DepthCloser(float a, float b) { return InvertedDepth != 0 ? (a > b) : (a < b); }
 
@@ -88,7 +97,7 @@ void ReconstructAndDilate(uint3 id : SV_DispatchThreadID) {
         if (DepthCloser(d, nearestDepth)) { nearestDepth = d; nearestCoord = p; }
     }
 
-    float2 mv = MotionVectors.Load(int3(nearestCoord, 0)) * MvScale;
+    float2 mv = MotionVectors.Load(int3(MotionAt(nearestCoord), 0)) * MvScale;
     DilatedDepthOut[pos] = nearestDepth;
     DilatedMvOut[pos] = mv;
 

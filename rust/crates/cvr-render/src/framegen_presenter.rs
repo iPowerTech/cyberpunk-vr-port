@@ -528,6 +528,9 @@ mod gen_diag {
             };
             format!("{} {} {}", part(0), part(1), part(2))
         });
+        static DROPPED: AtomicU64 = AtomicU64::new(0);
+        let dropped = crate::xr_capture_state::CyberpunkVR_XrCaptureDropped.load(Relaxed);
+        let dropped = dropped - DROPPED.swap(dropped, Relaxed);
         if next == 0 || !on() {
             return;
         }
@@ -540,7 +543,8 @@ mod gen_diag {
              pending={} extra={} refused={} | interval {:.2} ms period {:.2} ms gen {:.2} ms age {:.2} ms (of {ages}) game {:.2} ms threaded={} \
              | from its submission the generation began {:.2} ms later (worst {:.2}), was done {:.2} ms later (worst {:.2}), of {} \
              | the headset's copy was done after {:.2} ms (worst {:.2}) for {} real, {:.2} ms (worst {:.2}) for {} generated \
-             | of it (mean/worst ms) the queue's earlier work, the cycle's waits, the copy: real {} generated {}\n",
+             | of it (mean/worst ms) the queue's earlier work, the cycle's waits, the copy: real {} generated {} \
+             | captures never shown {dropped}\n",
             c[CYCLES], c[NO_PAIR], c[OFF], c[RETIRE], c[BRIDGE], c[NO_INPUTS], c[NO_LEASE], c[PENDING],
             c[FSR3_OFF], c[REPEAT], c[NEW], c[UNPRIMED], c[GAP], LAST_GAP.load(Relaxed), c[OTHER], c[PROJECTION],
             c[SHORT_PERIOD], c[SHORT_GEN], c[MEASURE], c[NO_SLOT], c[MADE], c[FAILED], c[MIDPOINT], c[HIDDEN], c[GENERIC], c[ACC_REAL],

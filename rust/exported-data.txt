@@ -2718,6 +2718,7 @@ CyberpunkVR_SteamVrFrameBuffer
 CyberpunkVR_XrCaptureNotDone
 CyberpunkVR_XrCapturePrevious
 CyberpunkVR_XrCaptureBuffered
+CyberpunkVR_XrCaptureDropped
 CyberpunkVR_SyntheticDepth
 CyberpunkVR_DebugDrawStereo
 CyberpunkVR_DebugDrawStereoLists

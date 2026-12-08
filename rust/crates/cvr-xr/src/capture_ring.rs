@@ -74,6 +74,13 @@ pub extern "C" fn cvr_xr_capture_release_ring() {
     unsafe { &mut *RING.0.get() }.release(|| crate::submit_state::SUBMIT.close_events());
 }
 
+/// Which of the captures waiting (`fences`: the values they are done at, oldest first) a cycle takes: in order the oldest,
+/// else the newest the GPU has finished; None while it has finished none.
+pub fn pick(fences: &[u64], completed: u64, in_order: bool) -> Option<usize> {
+    let done = fences.iter().take_while(|f| **f <= completed).count();
+    (done != 0).then(|| if in_order { 0 } else { done - 1 })
+}
+
 #[cfg(test)]
 mod tests {
     //! The release's order: the fence's event is closed before the submission's events, the fence after them.
@@ -99,5 +106,14 @@ mod tests {
         assert_eq!(between, 1);
         assert!(ring.fence_event.is_null() && ring.fence.is_null() && ring.lists.iter().all(|l| l.is_null()));
         assert_eq!((ring.fence_value, ring.allocator_index), (9, 2));
+    }
+
+    #[test]
+    fn the_oldest_in_order_else_the_newest_finished() {
+        assert_eq!(pick(&[], 9, true), None);
+        assert_eq!(pick(&[7, 8, 9], 6, true), None);
+        assert_eq!(pick(&[7, 8, 9], 8, true), Some(0));
+        assert_eq!(pick(&[7, 8, 9], 8, false), Some(1));
+        assert_eq!(pick(&[7, 8, 9], 9, false), Some(2));
     }
 }

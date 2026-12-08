@@ -11,8 +11,8 @@
 //! camera from the view itself; TAA and FSR 2 are captured at the node's next draw or dispatch, the libraries when
 //! they are called.
 //!
-//! A record per eye and rendered frame, from two pools of six (three generation slots, the displayed endpoint, the
-//! newest capture and one producer); the copies are recorded on the engine's list outside the lock and the record
+//! A record per eye and rendered frame, from two pools of eight (three generation slots, the displayed endpoint, the
+//! newest capture, the two that wait before it and one producer); the copies are recorded on the engine's list outside the lock and the record
 //! completes when every list that wrote it has been submitted (`Submitted`, which also signals the record's fence).
 //! Engine stereo renders both eyes into MAIN: its inputs are recorded as two, each half with its eye's camera.
 #![allow(unsafe_op_in_unsafe_fn)]
@@ -198,9 +198,9 @@ struct State {
     cameras: [[Constants; 8]; 2],
     // The native consumers' camera (TAA and the upscaler nodes), read from the view itself.
     view_cameras: [[Constants; 8]; 2],
-    // Three GPU generation slots, the displayed endpoint, the newest capture and one producer slot. Allocation is
-    // lazy; completed generation leases retire every display cycle, including when no new matched input has arrived.
-    pools: [[Option<Arc<Record>>; 6]; 2],
+    // Three GPU generation slots, the displayed endpoint, the newest capture, the two that wait for the headset before it
+    // (xr_capture_state.rs) and one producer slot. Allocation is lazy; completed generation leases retire every display cycle, including when no new matched input has arrived.
+    pools: [[Option<Arc<Record>>; 8]; 2],
     pending: FastMap<usize, Vec<Link>>,
     next_generation: u64,
 }

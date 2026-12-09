@@ -24,6 +24,7 @@ pub mod body;
 pub mod body_heading;
 pub mod body_yaw_census;
 pub mod body_yaw_follow;
+pub mod braindance_view;
 pub mod cache;
 pub mod creation_target;
 pub mod cyberware;

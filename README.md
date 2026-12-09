@@ -74,7 +74,8 @@ the modifier; Steam Frame has its own D-pad and bumpers.
 | Right | Call your vehicle; in a vehicle, the camera | Choose the vehicle |
 
 The HUD shows every prompt with the controller's own buttons and chords. In **menus** and **braindances** the pad
-is vanilla; the grips stand in for LB / RB in menus and braindances.
+is vanilla; the grips stand in for LB / RB in menus and braindances. A braindance does not turn or carry you: your head
+and the right stick turn the view, and it changes place only when the recording has gone 5 m from it (F10, CONTROLS).
 
 Keyboard:
 

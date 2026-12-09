@@ -217,6 +217,14 @@ fn normalize_quat(q: &mut [f32; 4]) {
     }
 }
 /// World yaw of a Cyberpunk quaternion (X right, Y forward, Z up), exact for arbitrary pitch and roll.
+/// The scene camera's aim as LocateCamera composes the head onto it: a braindance's held one, else the comfort filter's.
+unsafe fn scene_camera_base() -> [f32; 4] {
+    super::braindance_view::base(&g_bdSceneQuat).unwrap_or_else(|| {
+        let mut q = [0.0f32; 4];
+        cvr_cpp_scene_comfort_apply(g_bdSceneQuat.as_ptr(), q.as_mut_ptr());
+        q
+    })
+}
 fn forward_yaw_of_quat(q: &[f32; 4]) -> Option<f32> {
     if !plausible_q(q) {
         return None;
@@ -980,8 +988,7 @@ unsafe fn patch(camera_state: *mut f32, owner: usize) {
                         // stays level) and published to `RESUME_VIEW` so exiting never snaps yaw.
                         if CyberpunkVR_BdSceneBaseInPatch != 0 && g_bdActive.load(Ordering::Relaxed) != 0 && g_bdScenePoseValid.load(Ordering::Acquire) != 0 {
                             let taken = c.taken_camera_offset(current_player, p.origin_serial);
-                            let mut scene_base = [0.0f32; 4];
-                            cvr_cpp_scene_comfort_apply(g_bdSceneQuat.as_ptr(), scene_base.as_mut_ptr());
+                            let scene_base = scene_camera_base();
                             head = if taken.abs() > 1e-4 {
                                 mul_quat([0.0, 0.0, sin(-taken * 0.5), cos(-taken * 0.5)], scene_base)
                             } else {
@@ -1070,8 +1077,7 @@ unsafe fn patch(camera_state: *mut f32, owner: usize) {
                 got_bd = cvr_xr_get_head_pose(&mut bp) && bp.valid;
             }
             if got_bd {
-                let mut scene_base = [0.0f32; 4];
-                cvr_cpp_scene_comfort_apply(g_bdSceneQuat.as_ptr(), scene_base.as_mut_ptr());
+                let scene_base = scene_camera_base();
                 let taken = resume_offset(current_player, bp.origin_serial).unwrap_or(0.0);
                 let base = if taken.abs() > 1e-4 {
                     mul_quat([0.0, 0.0, sin(-taken * 0.5), cos(-taken * 0.5)], scene_base)

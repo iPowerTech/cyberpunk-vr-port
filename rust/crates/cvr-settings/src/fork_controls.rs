@@ -35,8 +35,11 @@ pub struct ForkControls {
     pub contact_haptic_speed: f32,
     /// What a free hand points at is what the game offers, and a hand laid on a device presses it.
     pub hand_interact: i32,
+    /// A braindance's viewpoint stays put until the recording is this far from it (metres): 0 follows the recording.
+    pub bd_hold_radius: f32,
 }
 
+pub const BD_HOLD_MAX: f32 = 20.0;
 pub const CONTACT_SPEED_MIN: f32 = 0.05;
 pub const JUMP_HEIGHT_MIN: f32 = -0.45;
 pub const JUMP_HEIGHT_MAX: f32 = -0.05;
@@ -63,6 +66,7 @@ impl ForkControls {
         engine_haptics: 0.0,
         contact_haptic_speed: CONTACT_SPEED_MIN,
         hand_interact: 1,
+        bd_hold_radius: 5.0,
     };
     /// One line of vrport.ini: true when it was one of these keys.
     ///
@@ -81,6 +85,7 @@ impl ForkControls {
             || read(c"xr_vehicle_engine_haptics = %f", ptr(&mut self.engine_haptics))
             || read(c"xr_contact_haptic_speed = %f", ptr(&mut self.contact_haptic_speed))
             || read(c"xr_hand_interact = %d", ptr(&mut self.hand_interact))
+            || read(c"xr_bd_hold_radius = %f", ptr(&mut self.bd_hold_radius))
     }
     pub fn clamped(self) -> ForkControls {
         let d = Self::DEFAULT;
@@ -99,6 +104,7 @@ impl ForkControls {
                 within(self.contact_haptic_speed, CONTACT_SPEED_MIN, 1.0, d.contact_haptic_speed)
             },
             hand_interact: i32::from(self.hand_interact != 0),
+            bd_hold_radius: within(self.bd_hold_radius, 0.0, BD_HOLD_MAX, d.bd_hold_radius),
         }
     }
     /// Its lines of vrport.ini.
@@ -107,7 +113,7 @@ impl ForkControls {
         let text = format!(
             "xr_swap_x_a={}\nxr_scanner_button={}\nxr_jump_gesture={}\nxr_jump_gesture_height={:.2}\nxr_jump_gesture_speed={:.2}\n\
              xr_bike_twist_throttle={}\nxr_bike_throttle_full_deg={:.1}\nxr_vehicle_engine_haptics={:.3}\n\
-             xr_contact_haptic_speed={:.3}\nxr_hand_interact={}\n",
+             xr_contact_haptic_speed={:.3}\nxr_hand_interact={}\nxr_bd_hold_radius={:.2}\n",
             v.swap_x_a,
             v.scanner_button,
             v.jump_gesture,
@@ -118,6 +124,7 @@ impl ForkControls {
             v.engine_haptics,
             v.contact_haptic_speed,
             v.hand_interact,
+            v.bd_hold_radius,
         );
         CString::new(text).unwrap_or_default()
     }
@@ -158,9 +165,10 @@ mod tests {
             engine_haptics: 1.25,
             contact_haptic_speed: 0.2,
             hand_interact: 0,
+            bd_hold_radius: 7.5,
         };
         let mut back = ForkControls::DEFAULT;
-        assert_eq!(parse(&mut back, v.ini_text().to_str().unwrap()), 10);
+        assert_eq!(parse(&mut back, v.ini_text().to_str().unwrap()), 11);
         assert_eq!(back, v);
         assert_eq!(ForkControls::DEFAULT.clamped(), ForkControls::DEFAULT);
     }

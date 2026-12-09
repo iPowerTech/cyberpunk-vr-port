@@ -597,6 +597,7 @@ unsafe fn locate(rbx: *mut f32, xmm0: f32) {
             }
             return;
         }
+        super::braindance_view::release_when_over();
         sync_ads_weapon_zoom_to_world();
         cvr_cpp_refresh_player_camera_state();
 
@@ -829,8 +830,14 @@ unsafe fn locate(rbx: *mut f32, xmm0: f32) {
                         diag!(CyberpunkVR_DebugBdBaseFromScript += 1);
                     }
                 }
-                // THE SCENE CAMERA'S OWN TURNING, HELD BACK (xr_scene_cam_comfort_deg).
-                scene_comfort_filter(&mut head, &entry_pos);
+                if let Some(held) = super::braindance_view::base(&head) {
+                    // A BRAINDANCE'S IS HELD ALTOGETHER, and a stick's snap would sit in the filter's dead zone.
+                    head = held;
+                    scene_comfort_stop();
+                } else {
+                    // THE SCENE CAMERA'S OWN TURNING, HELD BACK (xr_scene_cam_comfort_deg).
+                    scene_comfort_filter(&mut head, &entry_pos);
+                }
                 let taken = active_taken_offset(owner, xr_pose.origin_serial);
                 if taken.abs() > 1e-4 {
                     head = mul_quat([0.0, 0.0, sin(-taken * 0.5), cos(-taken * 0.5)], head);
@@ -1143,6 +1150,12 @@ unsafe fn locate(rbx: *mut f32, xmm0: f32) {
                 *pos_fp.add(i) = g_bdScenePosFP[i].load(Ordering::Relaxed);
             }
             diag!(CyberpunkVR_DebugBdMainPos += 1);
+        }
+        // THE RECORDER'S SWAY DOES NOT MOVE THE VIEWER (xr_bd_hold_radius).
+        if let Some(offset) = super::braindance_view::position_offset() {
+            for (i, d) in offset.iter().enumerate() {
+                *pos_fp.add(i) = (*pos_fp.add(i)).wrapping_add(*d);
+            }
         }
         // Identify the takeover lens BEFORE applying any viewpoint offset, preferring exact serialized component
         // identity over the 1 m distance fallback (so fast drone flight never loses `located_is_lens`).

@@ -693,7 +693,8 @@ const DRIVING: [Binding; 10] = [
     ),
 ];
 const MENUS: [Binding; 1] = [(c"L3 + LEFT / RIGHT GRIP", c"Previous / next tab.")];
-const BRAINDANCE: [Binding; 6] = [
+const BRAINDANCE: [Binding; 7] = [
+    (c"RIGHT STICK  Left / right", c"Turn. Uses your snap-turn setting."),
     (c"X  Left controller", c"Play / pause."),
     (c"LEFT / RIGHT TRIGGER", c"Rewind / forward."),
     (c"Hold Y  Left controller", c"Start over."),

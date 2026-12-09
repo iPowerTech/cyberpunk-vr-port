@@ -126,7 +126,7 @@ pub fn angle_deg(a: &Quat, b: &Quat) -> f32 {
     let w = a[3] * b[3] + a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
     2.0 * atan2(sqrt(x * x + y * y + z * z), w.abs()) * 57.295_779_51
 }
-fn normalize(q: &Quat) -> Option<Quat> {
+pub(crate) fn normalize(q: &Quat) -> Option<Quat> {
     let n = q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3];
     if !n.is_finite() || n < 0.25 || n > 4.0 {
         return None;

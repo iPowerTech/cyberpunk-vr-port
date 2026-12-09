@@ -3324,7 +3324,7 @@ instead of smooth rotation. Helps with motion sickness.",
 
 /// The fork's own controls: X and A swapped, the scanner's button at the ear, the jump by hand.
 fn draw_fork_controls(fork: &mut cvr_settings::fork_controls::ForkControls) -> bool {
-    use cvr_settings::fork_controls::{JUMP_HEIGHT_MAX, JUMP_HEIGHT_MIN, JUMP_SPEED_MAX, JUMP_SPEED_MIN};
+    use cvr_settings::fork_controls::{BD_HOLD_MAX, JUMP_HEIGHT_MAX, JUMP_HEIGHT_MIN, JUMP_SPEED_MAX, JUMP_SPEED_MIN};
     ui::separator();
     let mut changed = ui::combo(c"Swap X and A", &mut fork.swap_x_a, &[c"Off", c"Always", c"With something to take (default)"]);
     ui::tooltip(
@@ -3351,6 +3351,12 @@ Not with the free hand's grip held, nor in a vehicle.",
         c"The game offers what a free hand points its fingers at, wherever you look.
 Lay a hand on a door or a switch and it presses itself; squeeze the grip on someone else's car or on a bike to get in.
 Screens are worked with the fingertip. Off: the head chooses.",
+    );
+    changed |= ui::slider_float(c"Braindance viewpoint hold", &mut fork.bd_hold_radius, 0.0, BD_HOLD_MAX, c"%.1f m");
+    ui::tooltip(
+        c"In a braindance the view stays as it started: your head and the right stick turn it, not the recording.
+Its place changes, in one step, only when the recording has gone this far from it.
+0 = its place follows the recording.",
     );
     changed
 }

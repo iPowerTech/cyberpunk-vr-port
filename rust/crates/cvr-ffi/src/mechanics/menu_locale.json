@@ -1514,7 +1514,9 @@
       "GRIP  On someone else's car, or a bike": "القبض  على سيارة شخص آخر أو دراجة نارية",
       "Get in, or on.": "اركبها.",
       "Select what the hand points at": "اختيار ما تشير إليه اليد",
-      "The game offers what a free hand points its fingers at, wherever you look.\nLay a hand on a door or a switch and it presses itself; squeeze the grip on someone else's car or on a bike to get in.\nScreens are worked with the fingertip. Off: the head chooses.": "تعرض اللعبة ما تشير إليه أصابع اليد الحرة أينما نظرت.\nضع يدك على باب أو مفتاح فيُضغط من تلقاء نفسه؛ واضغط القبضة على سيارة شخص آخر أو دراجة نارية لتركبها.\nتُستخدم الشاشات بطرف الإصبع. إيقاف: الرأس هو الذي يختار."
+      "The game offers what a free hand points its fingers at, wherever you look.\nLay a hand on a door or a switch and it presses itself; squeeze the grip on someone else's car or on a bike to get in.\nScreens are worked with the fingertip. Off: the head chooses.": "تعرض اللعبة ما تشير إليه أصابع اليد الحرة أينما نظرت.\nضع يدك على باب أو مفتاح فيُضغط من تلقاء نفسه؛ واضغط القبضة على سيارة شخص آخر أو دراجة نارية لتركبها.\nتُستخدم الشاشات بطرف الإصبع. إيقاف: الرأس هو الذي يختار.",
+      "Braindance viewpoint hold": "البرين دانس: تثبيت نقطة الرؤية",
+      "In a braindance the view stays as it started: your head and the right stick turn it, not the recording.\nIts place changes, in one step, only when the recording has gone this far from it.\n0 = its place follows the recording.": "في البرين دانس تبقى الرؤية كما بدأت: يديرها رأسك والعصا اليمنى، لا التسجيل.\nلا يتغير مكانها، دفعة واحدة، إلا عندما يبتعد التسجيل عنها بهذه المسافة.\n0 = يتبع مكانها التسجيل."
     }
   },
   "cz-cz": {
@@ -3023,7 +3025,9 @@
       "GRIP  On someone else's car, or a bike": "GRIP  Na cizím autě nebo motorce",
       "Get in, or on.": "Nasednout.",
       "Select what the hand points at": "Vybírat to, na co ukazuje ruka",
-      "The game offers what a free hand points its fingers at, wherever you look.\nLay a hand on a door or a switch and it presses itself; squeeze the grip on someone else's car or on a bike to get in.\nScreens are worked with the fingertip. Off: the head chooses.": "Hra nabízí to, na co volná ruka ukazuje prsty, ať se díváš kamkoli.\nPolož ruku na dveře nebo vypínač a stiskne se sám; stiskni úchop na cizím autě nebo motorce a nasedneš.\nObrazovky se ovládají špičkou prstu. Vypnuto: vybírá hlava."
+      "The game offers what a free hand points its fingers at, wherever you look.\nLay a hand on a door or a switch and it presses itself; squeeze the grip on someone else's car or on a bike to get in.\nScreens are worked with the fingertip. Off: the head chooses.": "Hra nabízí to, na co volná ruka ukazuje prsty, ať se díváš kamkoli.\nPolož ruku na dveře nebo vypínač a stiskne se sám; stiskni úchop na cizím autě nebo motorce a nasedneš.\nObrazovky se ovládají špičkou prstu. Vypnuto: vybírá hlava.",
+      "Braindance viewpoint hold": "Braindance: držení místa pohledu",
+      "In a braindance the view stays as it started: your head and the right stick turn it, not the recording.\nIts place changes, in one step, only when the recording has gone this far from it.\n0 = its place follows the recording.": "V braindance zůstává pohled tak, jak začal: otáčí jím hlava a pravá páčka, ne záznam.\nJeho místo se změní, jedním krokem, jen když se záznam vzdálí o tuto vzdálenost.\n0 = místo pohledu sleduje záznam."
     }
   },
   "de-de": {
@@ -4529,7 +4533,9 @@
       "GRIP  On someone else's car, or a bike": "GRIFF  An einem fremden Auto oder einem Motorrad",
       "Get in, or on.": "Einsteigen oder aufsteigen.",
       "Select what the hand points at": "Auswählen, worauf die Hand zeigt",
-      "The game offers what a free hand points its fingers at, wherever you look.\nLay a hand on a door or a switch and it presses itself; squeeze the grip on someone else's car or on a bike to get in.\nScreens are worked with the fingertip. Off: the head chooses.": "Das Spiel bietet an, worauf eine freie Hand mit den Fingern zeigt, egal wohin du schaust.\nLeg die Hand auf eine Tür oder einen Schalter, und er wird von selbst gedrückt; drück den Griff an einem fremden Auto oder einem Motorrad, um einzusteigen.\nBildschirme bedienst du mit der Fingerspitze. Aus: der Kopf wählt."
+      "The game offers what a free hand points its fingers at, wherever you look.\nLay a hand on a door or a switch and it presses itself; squeeze the grip on someone else's car or on a bike to get in.\nScreens are worked with the fingertip. Off: the head chooses.": "Das Spiel bietet an, worauf eine freie Hand mit den Fingern zeigt, egal wohin du schaust.\nLeg die Hand auf eine Tür oder einen Schalter, und er wird von selbst gedrückt; drück den Griff an einem fremden Auto oder einem Motorrad, um einzusteigen.\nBildschirme bedienst du mit der Fingerspitze. Aus: der Kopf wählt.",
+      "Braindance viewpoint hold": "Braindance: Standpunkt halten",
+      "In a braindance the view stays as it started: your head and the right stick turn it, not the recording.\nIts place changes, in one step, only when the recording has gone this far from it.\n0 = its place follows the recording.": "In einer Braindance bleibt die Ansicht, wie sie begann: Kopf und rechter Stick drehen sie, nicht die Aufnahme.\nIhr Standpunkt wechselt, in einem Schritt, erst wenn sich die Aufnahme so weit von ihm entfernt hat.\n0 = der Standpunkt folgt der Aufnahme."
     }
   },
   "es-es": {
@@ -6035,7 +6041,9 @@
       "GRIP  On someone else's car, or a bike": "GATILLO LATERAL  En el coche de otro o en una moto",
       "Get in, or on.": "Subir.",
       "Select what the hand points at": "Seleccionar lo que señala la mano",
-      "The game offers what a free hand points its fingers at, wherever you look.\nLay a hand on a door or a switch and it presses itself; squeeze the grip on someone else's car or on a bike to get in.\nScreens are worked with the fingertip. Off: the head chooses.": "El juego ofrece lo que una mano libre señala con los dedos, mires donde mires.\nApoya la mano en una puerta o un interruptor y se pulsa solo; aprieta el agarre en el coche de otro o en una moto para subir.\nLas pantallas se usan con la yema del dedo. Desactivado: elige la cabeza."
+      "The game offers what a free hand points its fingers at, wherever you look.\nLay a hand on a door or a switch and it presses itself; squeeze the grip on someone else's car or on a bike to get in.\nScreens are worked with the fingertip. Off: the head chooses.": "El juego ofrece lo que una mano libre señala con los dedos, mires donde mires.\nApoya la mano en una puerta o un interruptor y se pulsa solo; aprieta el agarre en el coche de otro o en una moto para subir.\nLas pantallas se usan con la yema del dedo. Desactivado: elige la cabeza.",
+      "Braindance viewpoint hold": "Braindance: punto de vista fijo",
+      "In a braindance the view stays as it started: your head and the right stick turn it, not the recording.\nIts place changes, in one step, only when the recording has gone this far from it.\n0 = its place follows the recording.": "En una braindance la vista se queda como empezó: la giran la cabeza y el stick derecho, no la grabación.\nSu lugar cambia, de un solo paso, solo cuando la grabación se ha alejado esta distancia.\n0 = su lugar sigue a la grabación."
     }
   },
   "es-mx": {
@@ -7541,7 +7549,9 @@
       "GRIP  On someone else's car, or a bike": "GATILLO LATERAL  En el auto de otro o en una moto",
       "Get in, or on.": "Subir.",
       "Select what the hand points at": "Seleccionar lo que señala la mano",
-      "The game offers what a free hand points its fingers at, wherever you look.\nLay a hand on a door or a switch and it presses itself; squeeze the grip on someone else's car or on a bike to get in.\nScreens are worked with the fingertip. Off: the head chooses.": "El juego ofrece lo que una mano libre señala con los dedos, mires donde mires.\nApoya la mano en una puerta o un interruptor y se presiona solo; aprieta el agarre en el auto de otro o en una moto para subir.\nLas pantallas se usan con la yema del dedo. Desactivado: elige la cabeza."
+      "The game offers what a free hand points its fingers at, wherever you look.\nLay a hand on a door or a switch and it presses itself; squeeze the grip on someone else's car or on a bike to get in.\nScreens are worked with the fingertip. Off: the head chooses.": "El juego ofrece lo que una mano libre señala con los dedos, mires donde mires.\nApoya la mano en una puerta o un interruptor y se presiona solo; aprieta el agarre en el auto de otro o en una moto para subir.\nLas pantallas se usan con la yema del dedo. Desactivado: elige la cabeza.",
+      "Braindance viewpoint hold": "Braindance: punto de vista fijo",
+      "In a braindance the view stays as it started: your head and the right stick turn it, not the recording.\nIts place changes, in one step, only when the recording has gone this far from it.\n0 = its place follows the recording.": "En una braindance la vista se queda como empezó: la giran la cabeza y el stick derecho, no la grabación.\nSu lugar cambia, de un solo paso, solo cuando la grabación se alejó esta distancia.\n0 = su lugar sigue a la grabación."
     }
   },
   "fr-fr": {
@@ -9047,7 +9057,9 @@
       "GRIP  On someone else's car, or a bike": "GÂCHETTE LATÉRALE  Sur la voiture d'un autre ou une moto",
       "Get in, or on.": "Monter à bord.",
       "Select what the hand points at": "Sélectionner ce que la main désigne",
-      "The game offers what a free hand points its fingers at, wherever you look.\nLay a hand on a door or a switch and it presses itself; squeeze the grip on someone else's car or on a bike to get in.\nScreens are worked with the fingertip. Off: the head chooses.": "Le jeu propose ce qu'une main libre désigne du doigt, où que vous regardiez.\nPosez la main sur une porte ou un interrupteur et il s'actionne tout seul ; serrez la prise sur la voiture d'un autre ou une moto pour monter.\nLes écrans s'utilisent du bout du doigt. Désactivé : la tête choisit."
+      "The game offers what a free hand points its fingers at, wherever you look.\nLay a hand on a door or a switch and it presses itself; squeeze the grip on someone else's car or on a bike to get in.\nScreens are worked with the fingertip. Off: the head chooses.": "Le jeu propose ce qu'une main libre désigne du doigt, où que vous regardiez.\nPosez la main sur une porte ou un interrupteur et il s'actionne tout seul ; serrez la prise sur la voiture d'un autre ou une moto pour monter.\nLes écrans s'utilisent du bout du doigt. Désactivé : la tête choisit.",
+      "Braindance viewpoint hold": "Braindance : point de vue fixe",
+      "In a braindance the view stays as it started: your head and the right stick turn it, not the recording.\nIts place changes, in one step, only when the recording has gone this far from it.\n0 = its place follows the recording.": "Dans une braindance, la vue reste telle qu'au début : la tête et le stick droit la tournent, pas l'enregistrement.\nSa position ne change, d'un seul pas, que lorsque l'enregistrement s'en est éloigné d'autant.\n0 = sa position suit l'enregistrement."
     }
   },
   "hu-hu": {
@@ -10550,7 +10562,9 @@
       "GRIP  On someone else's car, or a bike": "MARKOLATGOMB  Másvalaki autóján vagy motoron",
       "Get in, or on.": "Beszállás, felszállás.",
       "Select what the hand points at": "Annak kijelölése, amire a kéz mutat",
-      "The game offers what a free hand points its fingers at, wherever you look.\nLay a hand on a door or a switch and it presses itself; squeeze the grip on someone else's car or on a bike to get in.\nScreens are worked with the fingertip. Off: the head chooses.": "A játék azt kínálja fel, amire a szabad kéz ujjai mutatnak, bárhová nézel.\nTedd a kezed egy ajtóra vagy kapcsolóra, és magától megnyomódik; szorítsd meg a markolatot másvalaki autóján vagy egy motoron a beszálláshoz.\nA képernyőket az ujjheggyel kezeled. Kikapcsolva: a fej választ."
+      "The game offers what a free hand points its fingers at, wherever you look.\nLay a hand on a door or a switch and it presses itself; squeeze the grip on someone else's car or on a bike to get in.\nScreens are worked with the fingertip. Off: the head chooses.": "A játék azt kínálja fel, amire a szabad kéz ujjai mutatnak, bárhová nézel.\nTedd a kezed egy ajtóra vagy kapcsolóra, és magától megnyomódik; szorítsd meg a markolatot másvalaki autóján vagy egy motoron a beszálláshoz.\nA képernyőket az ujjheggyel kezeled. Kikapcsolva: a fej választ.",
+      "Braindance viewpoint hold": "Braindance: nézőpont rögzítése",
+      "In a braindance the view stays as it started: your head and the right stick turn it, not the recording.\nIts place changes, in one step, only when the recording has gone this far from it.\n0 = its place follows the recording.": "A braindance-ben a nézet úgy marad, ahogy kezdődött: a fejed és a jobb kar forgatja, nem a felvétel.\nA helye egy lépésben, csak akkor változik, ha a felvétel ennyire eltávolodott tőle.\n0 = a helye követi a felvételt."
     }
   },
   "it-it": {
@@ -12075,7 +12089,9 @@
       "GRIP  On someone else's car, or a bike": "GRILLETTO LATERALE  Su un'auto altrui o una moto",
       "Get in, or on.": "Salire a bordo.",
       "Select what the hand points at": "Seleziona ciò che la mano indica",
-      "The game offers what a free hand points its fingers at, wherever you look.\nLay a hand on a door or a switch and it presses itself; squeeze the grip on someone else's car or on a bike to get in.\nScreens are worked with the fingertip. Off: the head chooses.": "Il gioco propone ciò che una mano libera indica con le dita, ovunque tu guardi.\nAppoggia la mano su una porta o un interruttore e si preme da solo; stringi la presa su un'auto altrui o una moto per salire.\nGli schermi si usano con la punta del dito. Spento: sceglie la testa."
+      "The game offers what a free hand points its fingers at, wherever you look.\nLay a hand on a door or a switch and it presses itself; squeeze the grip on someone else's car or on a bike to get in.\nScreens are worked with the fingertip. Off: the head chooses.": "Il gioco propone ciò che una mano libera indica con le dita, ovunque tu guardi.\nAppoggia la mano su una porta o un interruttore e si preme da solo; stringi la presa su un'auto altrui o una moto per salire.\nGli schermi si usano con la punta del dito. Spento: sceglie la testa.",
+      "Braindance viewpoint hold": "Braindance: blocco del punto di vista",
+      "In a braindance the view stays as it started: your head and the right stick turn it, not the recording.\nIts place changes, in one step, only when the recording has gone this far from it.\n0 = its place follows the recording.": "In una braindance la visuale resta com'era all'inizio: la girano la testa e la levetta destra, non la registrazione.\nIl punto di vista si sposta, in un solo passo, solo quando la registrazione se ne è allontanata di questa distanza.\n0 = il punto di vista segue la registrazione."
     }
   },
   "jp-jp": {
@@ -13578,7 +13594,9 @@
       "GRIP  On someone else's car, or a bike": "グリップ  他人の車やバイクで",
       "Get in, or on.": "乗り込む。",
       "Select what the hand points at": "手が指すものを選ぶ",
-      "The game offers what a free hand points its fingers at, wherever you look.\nLay a hand on a door or a switch and it presses itself; squeeze the grip on someone else's car or on a bike to get in.\nScreens are worked with the fingertip. Off: the head chooses.": "どこを見ていても、空いている手の指が指すものをゲームが選びます。\nドアやスイッチに手を当てると自動的に押されます。他人の車やバイクでグリップを握ると乗り込みます。\n画面は指先で操作します。オフ：頭の向きで選びます。"
+      "The game offers what a free hand points its fingers at, wherever you look.\nLay a hand on a door or a switch and it presses itself; squeeze the grip on someone else's car or on a bike to get in.\nScreens are worked with the fingertip. Off: the head chooses.": "どこを見ていても、空いている手の指が指すものをゲームが選びます。\nドアやスイッチに手を当てると自動的に押されます。他人の車やバイクでグリップを握ると乗り込みます。\n画面は指先で操作します。オフ：頭の向きで選びます。",
+      "Braindance viewpoint hold": "ブレインダンス: 視点の固定",
+      "In a braindance the view stays as it started: your head and the right stick turn it, not the recording.\nIts place changes, in one step, only when the recording has gone this far from it.\n0 = its place follows the recording.": "ブレインダンス中、視界は始まったときのまま。向きを変えるのは頭と右スティックで、記録映像ではありません。\n記録映像がこの距離より離れたときだけ、視点の位置が一度に移ります。\n0 = 視点の位置は記録映像に追従します。"
     }
   },
   "kr-kr": {
@@ -15081,7 +15099,9 @@
       "GRIP  On someone else's car, or a bike": "그립  다른 사람의 차나 오토바이에서",
       "Get in, or on.": "탑승하기.",
       "Select what the hand points at": "손이 가리키는 것을 선택",
-      "The game offers what a free hand points its fingers at, wherever you look.\nLay a hand on a door or a switch and it presses itself; squeeze the grip on someone else's car or on a bike to get in.\nScreens are worked with the fingertip. Off: the head chooses.": "어디를 보든 빈손의 손가락이 가리키는 것을 게임이 제시합니다.\n문이나 스위치에 손을 대면 저절로 눌립니다. 다른 사람의 차나 오토바이에서 그립을 쥐면 탑승합니다.\n화면은 손끝으로 조작합니다. 끄면 머리 방향으로 선택합니다."
+      "The game offers what a free hand points its fingers at, wherever you look.\nLay a hand on a door or a switch and it presses itself; squeeze the grip on someone else's car or on a bike to get in.\nScreens are worked with the fingertip. Off: the head chooses.": "어디를 보든 빈손의 손가락이 가리키는 것을 게임이 제시합니다.\n문이나 스위치에 손을 대면 저절로 눌립니다. 다른 사람의 차나 오토바이에서 그립을 쥐면 탑승합니다.\n화면은 손끝으로 조작합니다. 끄면 머리 방향으로 선택합니다.",
+      "Braindance viewpoint hold": "브레인댄스: 시점 고정",
+      "In a braindance the view stays as it started: your head and the right stick turn it, not the recording.\nIts place changes, in one step, only when the recording has gone this far from it.\n0 = its place follows the recording.": "브레인댄스에서 시야는 시작할 때 그대로 유지됩니다. 기록이 아니라 머리와 오른쪽 스틱으로 돌립니다.\n기록이 이 거리보다 멀어졌을 때만 시점의 위치가 한 번에 옮겨집니다.\n0 = 시점의 위치가 기록을 따라갑니다."
     }
   },
   "pl-pl": {
@@ -16590,7 +16610,9 @@
       "GRIP  On someone else's car, or a bike": "GRIP  Na cudzym aucie lub motocyklu",
       "Get in, or on.": "Wsiądź.",
       "Select what the hand points at": "Wybieraj to, co wskazuje dłoń",
-      "The game offers what a free hand points its fingers at, wherever you look.\nLay a hand on a door or a switch and it presses itself; squeeze the grip on someone else's car or on a bike to get in.\nScreens are worked with the fingertip. Off: the head chooses.": "Gra proponuje to, co wolna dłoń wskazuje palcami, gdziekolwiek patrzysz.\nPołóż dłoń na drzwiach lub przełączniku, a wciśnie się sam; ściśnij chwyt na cudzym aucie lub motocyklu, aby wsiąść.\nEkrany obsługuje się opuszkiem palca. Wyłączone: wybiera głowa."
+      "The game offers what a free hand points its fingers at, wherever you look.\nLay a hand on a door or a switch and it presses itself; squeeze the grip on someone else's car or on a bike to get in.\nScreens are worked with the fingertip. Off: the head chooses.": "Gra proponuje to, co wolna dłoń wskazuje palcami, gdziekolwiek patrzysz.\nPołóż dłoń na drzwiach lub przełączniku, a wciśnie się sam; ściśnij chwyt na cudzym aucie lub motocyklu, aby wsiąść.\nEkrany obsługuje się opuszkiem palca. Wyłączone: wybiera głowa.",
+      "Braindance viewpoint hold": "Braindance: stały punkt widzenia",
+      "In a braindance the view stays as it started: your head and the right stick turn it, not the recording.\nIts place changes, in one step, only when the recording has gone this far from it.\n0 = its place follows the recording.": "W braindansie widok pozostaje taki, jak na początku: obracają go głowa i prawa gałka, nie nagranie.\nJego miejsce zmienia się, jednym krokiem, dopiero gdy nagranie oddali się o tę odległość.\n0 = jego miejsce podąża za nagraniem."
     }
   },
   "pt-br": {
@@ -18096,7 +18118,9 @@
       "GRIP  On someone else's car, or a bike": "PEGADA  No carro de outra pessoa ou em uma moto",
       "Get in, or on.": "Entrar ou montar.",
       "Select what the hand points at": "Selecionar o que a mão aponta",
-      "The game offers what a free hand points its fingers at, wherever you look.\nLay a hand on a door or a switch and it presses itself; squeeze the grip on someone else's car or on a bike to get in.\nScreens are worked with the fingertip. Off: the head chooses.": "O jogo oferece o que uma mão livre aponta com os dedos, para onde quer que você olhe.\nApoie a mão em uma porta ou interruptor e ele é acionado sozinho; aperte a pegada no carro de outra pessoa ou em uma moto para entrar.\nAs telas são usadas com a ponta do dedo. Desligado: a cabeça escolhe."
+      "The game offers what a free hand points its fingers at, wherever you look.\nLay a hand on a door or a switch and it presses itself; squeeze the grip on someone else's car or on a bike to get in.\nScreens are worked with the fingertip. Off: the head chooses.": "O jogo oferece o que uma mão livre aponta com os dedos, para onde quer que você olhe.\nApoie a mão em uma porta ou interruptor e ele é acionado sozinho; aperte a pegada no carro de outra pessoa ou em uma moto para entrar.\nAs telas são usadas com a ponta do dedo. Desligado: a cabeça escolhe.",
+      "Braindance viewpoint hold": "Braindance: ponto de vista fixo",
+      "In a braindance the view stays as it started: your head and the right stick turn it, not the recording.\nIts place changes, in one step, only when the recording has gone this far from it.\n0 = its place follows the recording.": "Em uma braindance a visão fica como começou: a cabeça e o analógico direito a giram, não a gravação.\nO lugar dela muda, de uma só vez, apenas quando a gravação se afasta esta distância.\n0 = o lugar dela segue a gravação."
     }
   },
   "ru-ru": {
@@ -19080,7 +19104,9 @@
       "GRIP  On someone else's car, or a bike": "ГРИП  На чужой машине или мотоцикле",
       "Get in, or on.": "Сесть.",
       "Select what the hand points at": "Выбирать то, на что указывает рука",
-      "The game offers what a free hand points its fingers at, wherever you look.\nLay a hand on a door or a switch and it presses itself; squeeze the grip on someone else's car or on a bike to get in.\nScreens are worked with the fingertip. Off: the head chooses.": "Игра предлагает то, на что свободная рука указывает пальцами, куда бы вы ни смотрели.\nПоложите руку на дверь или выключатель, и он нажмётся сам; сожмите грип на чужой машине или мотоцикле, чтобы сесть.\nС экранами работают кончиком пальца. Выключено: выбирает голова."
+      "The game offers what a free hand points its fingers at, wherever you look.\nLay a hand on a door or a switch and it presses itself; squeeze the grip on someone else's car or on a bike to get in.\nScreens are worked with the fingertip. Off: the head chooses.": "Игра предлагает то, на что свободная рука указывает пальцами, куда бы вы ни смотрели.\nПоложите руку на дверь или выключатель, и он нажмётся сам; сожмите грип на чужой машине или мотоцикле, чтобы сесть.\nС экранами работают кончиком пальца. Выключено: выбирает голова.",
+      "Braindance viewpoint hold": "Брейнданс: удержание точки обзора",
+      "In a braindance the view stays as it started: your head and the right stick turn it, not the recording.\nIts place changes, in one step, only when the recording has gone this far from it.\n0 = its place follows the recording.": "В брейндансе вид остаётся таким, каким начался: его поворачивают голова и правый стик, а не запись.\nЕго место меняется, одним шагом, только когда запись ушла от него на это расстояние.\n0 = его место следует за записью."
     }
   },
   "th-th": {
@@ -20583,7 +20609,9 @@
       "GRIP  On someone else's car, or a bike": "กริป  ที่รถของคนอื่นหรือมอเตอร์ไซค์",
       "Get in, or on.": "ขึ้นรถ",
       "Select what the hand points at": "เลือกสิ่งที่มือชี้",
-      "The game offers what a free hand points its fingers at, wherever you look.\nLay a hand on a door or a switch and it presses itself; squeeze the grip on someone else's car or on a bike to get in.\nScreens are worked with the fingertip. Off: the head chooses.": "เกมเสนอสิ่งที่นิ้วของมือที่ว่างชี้อยู่ ไม่ว่าคุณจะมองไปทางไหน\nวางมือบนประตูหรือสวิตช์แล้วจะกดเอง บีบกริปที่รถของคนอื่นหรือมอเตอร์ไซค์เพื่อขึ้นรถ\nใช้ปลายนิ้วกับหน้าจอ ปิด: เลือกด้วยศีรษะ"
+      "The game offers what a free hand points its fingers at, wherever you look.\nLay a hand on a door or a switch and it presses itself; squeeze the grip on someone else's car or on a bike to get in.\nScreens are worked with the fingertip. Off: the head chooses.": "เกมเสนอสิ่งที่นิ้วของมือที่ว่างชี้อยู่ ไม่ว่าคุณจะมองไปทางไหน\nวางมือบนประตูหรือสวิตช์แล้วจะกดเอง บีบกริปที่รถของคนอื่นหรือมอเตอร์ไซค์เพื่อขึ้นรถ\nใช้ปลายนิ้วกับหน้าจอ ปิด: เลือกด้วยศีรษะ",
+      "Braindance viewpoint hold": "เบรนแดนซ์: ตรึงจุดมอง",
+      "In a braindance the view stays as it started: your head and the right stick turn it, not the recording.\nIts place changes, in one step, only when the recording has gone this far from it.\n0 = its place follows the recording.": "ในเบรนแดนซ์ มุมมองจะคงไว้อย่างตอนเริ่ม หมุนด้วยศีรษะและสติ๊กขวา ไม่ใช่ด้วยบันทึก\nตำแหน่งจะเปลี่ยนในครั้งเดียว เฉพาะเมื่อบันทึกออกห่างไปเกินระยะนี้\n0 = ตำแหน่งตามบันทึก"
     }
   },
   "tr-tr": {
@@ -22086,7 +22114,9 @@
       "GRIP  On someone else's car, or a bike": "KAVRAMA  Başkasının arabasında veya motosiklette",
       "Get in, or on.": "Bin.",
       "Select what the hand points at": "Elin gösterdiğini seç",
-      "The game offers what a free hand points its fingers at, wherever you look.\nLay a hand on a door or a switch and it presses itself; squeeze the grip on someone else's car or on a bike to get in.\nScreens are worked with the fingertip. Off: the head chooses.": "Oyun, nereye bakarsan bak, boştaki elin parmaklarıyla gösterdiğini sunar.\nElini bir kapıya veya anahtara koy, kendiliğinden basılır; binmek için başkasının arabasında veya motosiklette kavramayı sık.\nEkranlar parmak ucuyla kullanılır. Kapalı: baş seçer."
+      "The game offers what a free hand points its fingers at, wherever you look.\nLay a hand on a door or a switch and it presses itself; squeeze the grip on someone else's car or on a bike to get in.\nScreens are worked with the fingertip. Off: the head chooses.": "Oyun, nereye bakarsan bak, boştaki elin parmaklarıyla gösterdiğini sunar.\nElini bir kapıya veya anahtara koy, kendiliğinden basılır; binmek için başkasının arabasında veya motosiklette kavramayı sık.\nEkranlar parmak ucuyla kullanılır. Kapalı: baş seçer.",
+      "Braindance viewpoint hold": "Braindance: bakış noktasını sabitle",
+      "In a braindance the view stays as it started: your head and the right stick turn it, not the recording.\nIts place changes, in one step, only when the recording has gone this far from it.\n0 = its place follows the recording.": "Braindance'te görüş başladığı gibi kalır: onu kayıt değil, başın ve sağ çubuk çevirir.\nYeri, tek adımda, yalnızca kayıt ondan bu kadar uzaklaştığında değişir.\n0 = yeri kaydı izler."
     }
   },
   "ua-ua": {
@@ -23595,7 +23625,9 @@
       "GRIP  On someone else's car, or a bike": "ГРИП  На чужому авто чи мотоциклі",
       "Get in, or on.": "Сісти.",
       "Select what the hand points at": "Вибирати те, на що вказує рука",
-      "The game offers what a free hand points its fingers at, wherever you look.\nLay a hand on a door or a switch and it presses itself; squeeze the grip on someone else's car or on a bike to get in.\nScreens are worked with the fingertip. Off: the head chooses.": "Гра пропонує те, на що вільна рука вказує пальцями, куди б ви не дивилися.\nПокладіть руку на двері або вимикач, і він натиснеться сам; стисніть грип на чужому авто чи мотоциклі, щоб сісти.\nЕкранами керують кінчиком пальця. Вимкнено: вибирає голова."
+      "The game offers what a free hand points its fingers at, wherever you look.\nLay a hand on a door or a switch and it presses itself; squeeze the grip on someone else's car or on a bike to get in.\nScreens are worked with the fingertip. Off: the head chooses.": "Гра пропонує те, на що вільна рука вказує пальцями, куди б ви не дивилися.\nПокладіть руку на двері або вимикач, і він натиснеться сам; стисніть грип на чужому авто чи мотоциклі, щоб сісти.\nЕкранами керують кінчиком пальця. Вимкнено: вибирає голова.",
+      "Braindance viewpoint hold": "Брейнденс: утримання точки огляду",
+      "In a braindance the view stays as it started: your head and the right stick turn it, not the recording.\nIts place changes, in one step, only when the recording has gone this far from it.\n0 = its place follows the recording.": "У брейнденсі вигляд лишається таким, яким почався: його повертають голова і правий стік, а не запис.\nЙого місце змінюється, одним кроком, лише коли запис відійшов від нього на цю відстань.\n0 = його місце слідує за записом."
     }
   },
   "zh-cn": {
@@ -25098,7 +25130,9 @@
       "GRIP  On someone else's car, or a bike": "握持  在他人的车或摩托车上",
       "Get in, or on.": "上车。",
       "Select what the hand points at": "选择手所指的目标",
-      "The game offers what a free hand points its fingers at, wherever you look.\nLay a hand on a door or a switch and it presses itself; squeeze the grip on someone else's car or on a bike to get in.\nScreens are worked with the fingertip. Off: the head chooses.": "无论看向哪里，游戏都会提供空着的手用手指所指的目标。\n把手放在门或开关上即会自动按下；在他人的车或摩托车上握紧握持键即可上车。\n屏幕用指尖操作。关闭：由头部方向选择。"
+      "The game offers what a free hand points its fingers at, wherever you look.\nLay a hand on a door or a switch and it presses itself; squeeze the grip on someone else's car or on a bike to get in.\nScreens are worked with the fingertip. Off: the head chooses.": "无论看向哪里，游戏都会提供空着的手用手指所指的目标。\n把手放在门或开关上即会自动按下；在他人的车或摩托车上握紧握持键即可上车。\n屏幕用指尖操作。关闭：由头部方向选择。",
+      "Braindance viewpoint hold": "超梦：固定视点",
+      "In a braindance the view stays as it started: your head and the right stick turn it, not the recording.\nIts place changes, in one step, only when the recording has gone this far from it.\n0 = its place follows the recording.": "在超梦中，视野保持开始时的样子：由你的头部和右摇杆转动，而不是录像。\n只有当录像离开超过这个距离时，视点的位置才会一次性移动。\n0 = 视点的位置跟随录像。"
     }
   },
   "zh-tw": {
@@ -26601,7 +26635,9 @@
       "GRIP  On someone else's car, or a bike": "握持  在他人的車或機車上",
       "Get in, or on.": "上車。",
       "Select what the hand points at": "選擇手所指的目標",
-      "The game offers what a free hand points its fingers at, wherever you look.\nLay a hand on a door or a switch and it presses itself; squeeze the grip on someone else's car or on a bike to get in.\nScreens are worked with the fingertip. Off: the head chooses.": "無論看向哪裡，遊戲都會提供空著的手用手指所指的目標。\n把手放在門或開關上即會自動按下；在他人的車或機車上握緊握持鍵即可上車。\n螢幕用指尖操作。關閉：由頭部方向選擇。"
+      "The game offers what a free hand points its fingers at, wherever you look.\nLay a hand on a door or a switch and it presses itself; squeeze the grip on someone else's car or on a bike to get in.\nScreens are worked with the fingertip. Off: the head chooses.": "無論看向哪裡，遊戲都會提供空著的手用手指所指的目標。\n把手放在門或開關上即會自動按下；在他人的車或機車上握緊握持鍵即可上車。\n螢幕用指尖操作。關閉：由頭部方向選擇。",
+      "Braindance viewpoint hold": "超夢：固定視點",
+      "In a braindance the view stays as it started: your head and the right stick turn it, not the recording.\nIts place changes, in one step, only when the recording has gone this far from it.\n0 = its place follows the recording.": "在超夢中，視野保持開始時的樣子：由你的頭部和右搖桿轉動，而不是錄影。\n只有當錄影離開超過這個距離時，視點的位置才會一次移動。\n0 = 視點的位置跟隨錄影。"
     }
   }
 }

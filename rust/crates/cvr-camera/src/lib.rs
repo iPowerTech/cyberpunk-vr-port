@@ -2,6 +2,7 @@
 //! (`anchor`), the ledgers and histories that tie a rendered frame to the pose it was rendered with (`eye_centre`,
 //! `history`), the frames hands and scenes are read in (`frames`) and the vehicle camera's heading (`vehicle`).
 pub mod anchor;
+pub mod braindance;
 pub mod eye_centre;
 pub mod external_view;
 pub mod frames;

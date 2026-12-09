@@ -2732,9 +2732,10 @@ pub unsafe extern "C" fn cvr_draw_live_controls_hud(state: *mut LiveControlsUiSt
         changed |= checkbox_int(c"Dialogue choices on the left wrist", &mut st.fork.dialog_wrist);
         ui::tooltip(
             c"The game's own list of answers on a panel over the left wrist, in place of the one in front.
-The stick and A work as before.
+Point at an answer with the right hand to highlight it, push the fingertip into the
+highlighted one to take it. The stick and A work as before.
 In a car's front seats it stands on the dashboard's centre; on a bike the list stays in front.
-With left-handed controls: on the right wrist.
+With left-handed controls: on the right wrist, picked with the left hand.
 Off: the game's list in front, as before.",
         );
     }

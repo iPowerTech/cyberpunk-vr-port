@@ -133,6 +133,11 @@ screens, keypads and lift panels. A grenade is taken from the belt with a grip: 
 switch presses it, with no button; a grip on someone else's car, or on a bike, gets in. Your own car's doors are opened by
 hand, and **A** gets in. F10 &rarr; CONTROLS &rarr; *Select what the hand points at* gives the choice back to the head.
 
+**Dialogue:** the answers stand on a panel by the left wrist (in a car's front seats, on the dashboard). Point at one
+with the right hand to highlight it, and push the fingertip into the highlighted one to take it; the stick and **A**
+work as before. With left-handed controls the panel is on the right wrist and the left hand picks. F10 &rarr;
+HUD, INTERACTIONS / DIALOGS &rarr; *Dialogue choices on the left wrist* off puts the list back in front.
+
 **Two pistols:** **B** drops the right magazine, a tap of **Y** the left one; swing the hand down to load it.
 
 ### Driving

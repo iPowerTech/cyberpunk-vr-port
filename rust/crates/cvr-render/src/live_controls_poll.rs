@@ -779,6 +779,19 @@ extern "C" fn subsystems_drop(_: *mut c_void) {
     crate::foveated_fsr::clear_pending();
 }
 
+/// The fork hides upstream's foveated DLSS / FSR, its eye-tracked region and its VRS: in the headset they lowered the
+/// periphery without raising the frame rate. Their switches in the ini are taken and ignored, so they stay at their
+/// defaults (off); their other keys are still read.
+fn fork_foveation_switch(line: *const c_char) -> bool {
+    // SAFETY: the caller's NUL-terminated line.
+    let text = unsafe { core::ffi::CStr::from_ptr(line) }.to_bytes().trim_ascii_start();
+    let key = text.split(|&b| b == b'=' || b.is_ascii_whitespace()).next().unwrap_or(&[]);
+    matches!(
+        key,
+        b"xr_foveated_dlss" | b"xr_foveated_fsr" | b"xr_eye_tracked_foveation" | b"xr_foveated_eye_tracked" | b"xr_vrs"
+    )
+}
+
 /// One settings line parsed into one subsystem's settings (indices as subsystems_apply's); false when it is not that
 /// subsystem's (formerly src/Core/LiveControlsParse.cpp's; tools/vrik_tests keep that one).
 ///
@@ -795,8 +808,8 @@ pub unsafe extern "C" fn cvr_cpp_settings_parse_subsystem(which: i32, line: *con
         match which {
             0 => cvr_settings::hud_layout::cvr_hud_layout_parse(line, s.hud_elements.as_mut_ptr()),
             1 => cvr_gpu::framegen_core::cvr_framegen_parse_setting(line, &mut s.framegen),
-            2 => crate::foveated::cvr_foveated_parse_setting(line, &mut s.foveated) || crate::eye_gaze::parse_setting(line) || crate::foveated_fsr::parse_setting(line),
-            3 => crate::vrs::cvr_vrs_parse_setting(line, &mut s.vrs),
+            2 => fork_foveation_switch(line) || crate::foveated::cvr_foveated_parse_setting(line, &mut s.foveated) || crate::eye_gaze::parse_setting(line) || crate::foveated_fsr::parse_setting(line),
+            3 => fork_foveation_switch(line) || crate::vrs::cvr_vrs_parse_setting(line, &mut s.vrs),
             4 => crate::hidden_area::cvr_hidden_area_parse_setting(line, &mut s.hidden_area),
             5 => cvr_body::vr_overlay::cvr_vrui_parse_setting(line, &mut s.overlay),
             _ => false,

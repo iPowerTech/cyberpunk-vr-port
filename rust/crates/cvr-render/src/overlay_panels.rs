@@ -1936,6 +1936,10 @@ const DEFAULT_OPEN: i32 = 1 << 5;
 /// ImGuiHoveredFlags_AllowWhenDisabled.
 const ALLOW_WHEN_DISABLED: i32 = 1 << 10;
 
+/// The fork hides upstream's foveated rendering and VRS sections (their switches are read as off: live_controls_poll's
+/// fork_foveation_switch); its own foveated rendering will have a tab of its own.
+const UPSTREAM_FOVEATION_UI: bool = false;
+
 fn eye_gaze_status_text(state: crate::eye_gaze::TrackingState) -> &'static core::ffi::CStr {
     match state {
         crate::eye_gaze::TrackingState::Active => c"Eye gaze: Active (OpenXR)",
@@ -1975,7 +1979,7 @@ pub unsafe extern "C" fn cvr_draw_live_controls_general(
         ui::set_tooltip(c"Contrast-adaptive sharpening for both eyes. 0 = off, 1 = full strength. Disabled automatically with game DLAA.", &[]);
     }
     ui::end_disabled();
-    if ui::collapsing_header(c"FOVEATED RENDERING", DEFAULT_OPEN) {
+    if UPSTREAM_FOVEATION_UI && ui::collapsing_header(c"FOVEATED RENDERING", DEFAULT_OPEN) {
         // SAFETY: the snapshot's foveated member is a cvr::foveated::Settings (28 bytes, 4-aligned).
         let foveated =
             unsafe { &mut *(st.foveated.as_mut_ptr() as *mut crate::foveated::Settings) };
@@ -2088,7 +2092,7 @@ pub unsafe extern "C" fn cvr_draw_live_controls_general(
     ui::tooltip(c"Render sun cascades once for both eyes. Shadow quality and distance remain controlled by the game.");
     changed |= slider_int_clamped(c"Scope lens stabilization", &mut st.scopeStabilize, 0, 100);
     ui::tooltip(c"Magnifying scope lenses while the view moves: share of the stabilised image (percent). Higher: no blinking of lights and grates, softer. 0 = off. Standing still the lens is untouched.");
-    if ui::collapsing_header(c"VARIABLE RATE SHADING", DEFAULT_OPEN) {
+    if UPSTREAM_FOVEATION_UI && ui::collapsing_header(c"VARIABLE RATE SHADING", DEFAULT_OPEN) {
         ui::push_id(c"fixedVrs");
         // SAFETY: the snapshot's vrs member is a cvr::vrs::Settings (20 bytes, 4-aligned).
         let v = unsafe { &mut *(st.vrs.as_mut_ptr() as *mut crate::vrs::Settings) };

@@ -130,7 +130,8 @@ fn same_ptr<T: Interface>(a: &Option<T>, raw: *mut c_void) -> bool {
 unsafe fn wrapper_of(entry: usize) -> usize {
     (*((entry + ENTRY_WRAPPER) as *const WeakHandle)).alive_instance() as usize
 }
-/// The port's own world widget of a native world entry, or null: the VR menu's screens and the lobby's terminal.
+/// The port's own world widget of a native world entry, or null: the VR menu's screens, the lobby's terminal and the
+/// fork's dialogue screen on the player's wrist (vrp_wrist_ui, mechanics/dialog_wrist.rs).
 unsafe fn component_of(entry: usize) -> Handle {
     if entry == 0 || at::<usize>(entry) != image_base() + WORLD_ENTRY_VTABLE {
         return Handle::null();
@@ -148,7 +149,8 @@ unsafe fn component_of(entry: usize) -> Handle {
     if (name != CName::hashed("vrp_menu_ui")
         && name != CName::hashed("vrp_lobby_ui")
         && name != CName::hashed("vrp_map_ui")
-        && name != CName::hashed("vrp_settings_ui"))
+        && name != CName::hashed("vrp_settings_ui")
+        && name != CName::hashed("vrp_wrist_ui"))
         || !object_class(component.instance).is_some_and(|c| c.is_a(CName::hashed("WorldWidgetComponent")))
     {
         return Handle::null();

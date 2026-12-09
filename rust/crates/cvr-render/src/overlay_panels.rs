@@ -2729,6 +2729,14 @@ pub unsafe extern "C" fn cvr_draw_live_controls_hud(state: *mut LiveControlsUiSt
             c"Interaction prompts and dialog choices share this panel. It follows only beyond the cone; no delayed catch-up at rest.",
             &[],
         );
+        changed |= checkbox_int(c"Dialogue choices on the left wrist", &mut st.fork.dialog_wrist);
+        ui::tooltip(
+            c"The game's own list of answers on a panel over the left wrist, in place of the one in front.
+The stick and A work as before.
+In a car's front seats it stands on the dashboard's centre; on a bike the list stays in front.
+With left-handed controls: on the right wrist.
+Off: the game's list in front, as before.",
+        );
     }
     ui::separator();
     let labels: Vec<&core::ffi::CStr> = hud_element_labels().iter().map(|s| s.as_c_str()).collect();

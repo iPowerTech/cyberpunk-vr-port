@@ -37,6 +37,8 @@ pub struct ForkControls {
     pub hand_interact: i32,
     /// A braindance's viewpoint stays put until the recording is this far from it (metres): 0 follows the recording.
     pub bd_hold_radius: f32,
+    /// A dialogue's answers on the left wrist (mechanics/dialog_wrist.rs); 0 the game's list in front.
+    pub dialog_wrist: i32,
 }
 
 pub const BD_HOLD_MAX: f32 = 20.0;
@@ -67,6 +69,7 @@ impl ForkControls {
         contact_haptic_speed: CONTACT_SPEED_MIN,
         hand_interact: 1,
         bd_hold_radius: 5.0,
+        dialog_wrist: 1,
     };
     /// One line of vrport.ini: true when it was one of these keys.
     ///
@@ -86,6 +89,7 @@ impl ForkControls {
             || read(c"xr_contact_haptic_speed = %f", ptr(&mut self.contact_haptic_speed))
             || read(c"xr_hand_interact = %d", ptr(&mut self.hand_interact))
             || read(c"xr_bd_hold_radius = %f", ptr(&mut self.bd_hold_radius))
+            || read(c"xr_dialog_wrist = %d", ptr(&mut self.dialog_wrist))
     }
     pub fn clamped(self) -> ForkControls {
         let d = Self::DEFAULT;
@@ -105,6 +109,7 @@ impl ForkControls {
             },
             hand_interact: i32::from(self.hand_interact != 0),
             bd_hold_radius: within(self.bd_hold_radius, 0.0, BD_HOLD_MAX, d.bd_hold_radius),
+            dialog_wrist: i32::from(self.dialog_wrist != 0),
         }
     }
     /// Its lines of vrport.ini.
@@ -113,7 +118,7 @@ impl ForkControls {
         let text = format!(
             "xr_swap_x_a={}\nxr_scanner_button={}\nxr_jump_gesture={}\nxr_jump_gesture_height={:.2}\nxr_jump_gesture_speed={:.2}\n\
              xr_bike_twist_throttle={}\nxr_bike_throttle_full_deg={:.1}\nxr_vehicle_engine_haptics={:.3}\n\
-             xr_contact_haptic_speed={:.3}\nxr_hand_interact={}\nxr_bd_hold_radius={:.2}\n",
+             xr_contact_haptic_speed={:.3}\nxr_hand_interact={}\nxr_bd_hold_radius={:.2}\nxr_dialog_wrist={}\n",
             v.swap_x_a,
             v.scanner_button,
             v.jump_gesture,
@@ -125,6 +130,7 @@ impl ForkControls {
             v.contact_haptic_speed,
             v.hand_interact,
             v.bd_hold_radius,
+            v.dialog_wrist,
         );
         CString::new(text).unwrap_or_default()
     }
@@ -166,9 +172,10 @@ mod tests {
             contact_haptic_speed: 0.2,
             hand_interact: 0,
             bd_hold_radius: 7.5,
+            dialog_wrist: 0,
         };
         let mut back = ForkControls::DEFAULT;
-        assert_eq!(parse(&mut back, v.ini_text().to_str().unwrap()), 11);
+        assert_eq!(parse(&mut back, v.ini_text().to_str().unwrap()), 12);
         assert_eq!(back, v);
         assert_eq!(ForkControls::DEFAULT.clamped(), ForkControls::DEFAULT);
     }

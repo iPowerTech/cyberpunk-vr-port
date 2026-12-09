@@ -2078,6 +2078,7 @@ pub(in crate::mechanics) fn tick_frame(dt: f32) {
     trace(if open { "menu end (open)" } else { "menu end" });
     super::menu_wheel::update(f64::from(dt), open);
     trace(if open { "wheel end (open)" } else { "wheel end" });
+    super::dialog_wrist::update(f64::from(dt), open);
 }
 /// Release every VR menu and submodule game handle before world teardown (`Session/BeforeEnd`, `PlayerPuppet::OnDetach`,
 /// and right before `LoadSavedGame`) so no `gameItemData` / `UIInventoryItem` / `InventoryDataManagerV2` handle is dropped
@@ -2131,6 +2132,7 @@ pub(super) fn exiting() -> bool {
 pub(in crate::mechanics) fn shutdown() {
     EXITING.store(true, std::sync::atomic::Ordering::Relaxed);
     super::menu_wheel::release_all();
+    super::dialog_wrist::release_all();
     with(release);
 }
 

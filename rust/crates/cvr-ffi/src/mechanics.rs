@@ -181,6 +181,7 @@ mod menu_ink;
 mod menu_main;
 #[allow(dead_code)]
 mod menu_wheel;
+mod dialog_wrist;
 #[allow(dead_code)]
 mod menu_crash_probe;
 #[allow(dead_code)]
@@ -644,6 +645,7 @@ pub(in crate::mechanics) fn detach_session_handles() {
     force_fpp::detach();
     aim_threat::detach();
     menu_wheel::detach();
+    dialog_wrist::detach();
     menu_main::detach();
     ladder::clear_captured();
     driving::modal_list(None);

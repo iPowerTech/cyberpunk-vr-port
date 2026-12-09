@@ -129,6 +129,22 @@ pub mod vehicle_hands {
     }
 }
 
+/// The fork's dialogue on the wrist (cvr-ffi mechanics/dialog_wrist.rs): while its answers are up the two hands do not
+/// meet, the picking finger pushed the other hand and the panel away (user, 2026-11-22). Asked again every frame the
+/// answers show, so it ends a moment after they go.
+pub mod kept_apart {
+    use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+    static UNTIL: AtomicU64 = AtomicU64::new(0);
+    /// As the physics last applied it (its verbose line).
+    pub static SHOWN: AtomicBool = AtomicBool::new(false);
+    pub fn keep(ms: u64) {
+        UNTIL.store(super::tick_ms() + ms, Relaxed);
+    }
+    pub fn kept() -> bool {
+        super::tick_ms() < UNTIL.load(Relaxed)
+    }
+}
+
 pub use cvr_physhands::hand_skin::{skin_for, HandSkin};
 
 /// GetTickCount64.

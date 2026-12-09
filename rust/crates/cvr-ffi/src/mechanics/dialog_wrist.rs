@@ -6,6 +6,13 @@
 //! bike, and while the VR menu is open, the game's list stays in front.
 //! LEFT-HANDED CONTROLS (VRLeftHanded) put it on the right wrist.
 //!
+//! THE RIGHT HAND PICKS (pick), as in the VR menu: its pointer's beam, or its fingertip within HOVER of the panel, over
+//! an answer of the active hub moves the game's highlight there a step at a time (ChoiceScrollUp / ChoiceScrollDown,
+//! as the stick does); the fingertip pushed into the HIGHLIGHTED answer takes it (ChoiceApply, as A does). The stick
+//! and A keep working. With left-handed controls the left hand picks on the right wrist; on the dashboard the right
+//! hand either way (the car's centre is on that side). While the answers show the two hands do not meet: the finger
+//! pushed the other hand and the panel away (user, 2026-11-22).
+//!
 //! THE SCREEN is the menu's (vr_menu.ent, 3200 x 1600 px on 1.00 x 0.50 m, alpha blended: what is not drawn is not
 //! there), as two components of the player (vrp_wrist_display, vrp_wrist_ui: tools/ent/add_wrist_screen.py), so it is
 //! drawn where the player is in the same frame: a spawned vr_menu.ent reached the screen a frame behind a walking player
@@ -24,7 +31,7 @@
 //! Verbose log (F10 > GENERAL > Diagnostics "Verbose log (spammy diag)"): "[dialog-wrist]" lines, and every 2 s while
 //! the game shows answers the state of the screen, the game's list on it and the list in front.
 use super::lobby_ink as ink;
-use super::lobby_rtti::{self as rt, A};
+use super::lobby_rtti::{self as rt, Val, A};
 use super::lobby_spawn::{self as sp, add, cross, mul, norm, sub, Q, V3};
 use super::menu_ink as k;
 use super::menu_rt::*;
@@ -54,6 +61,9 @@ const ROWS_SETTLE: f64 = 0.05;
 const ROWS_MOST: f64 = 1.0;
 /// The panel's bottom edge over the wrist, world up, m; seconds between reads of the board.
 const LIFT: f64 = 0.05;
+/// The panel this far toward the body's middle from the wrist, m: the picking hand reaches it with the finger before its
+/// palm comes onto the other hand (user, 2026-12-09: pointing at the panel the right hand pushed the left one).
+const INWARD: f64 = 0.10;
 const POLL: f64 = 1.0 / 15.0;
 /// Out of sight while the display warms up: HEAD_BACK m behind the eyes, for WARM_UP s after the display goes on,
 /// MOVE_WAIT s there before it does. Made 5 m under the floor the engine never gave the screen its canvas (2026-11-22).
@@ -62,14 +72,50 @@ const WARM_UP: f64 = 1.5;
 const MOVE_WAIT: f64 = 0.15;
 /// The eyes more than this behind the steering wheel's hub, m: a seat behind (the wrist, as on foot).
 const FRONT_ROW: f64 = 0.9;
+/// Picking, m from the panel (+ in front): the fingertip points within HOVER, arms from ARM, takes past PRESS, and
+/// further than THROUGH behind it is no longer on it.
+const HOVER: f64 = 0.10;
+const ARM: f64 = 0.025;
+const PRESS: f64 = 0.010;
+const THROUGH: f64 = -0.05;
+/// s between highlight steps; a step the game has not answered by STEP_LOST is lost.
+const STEP_WAIT: f64 = 0.10;
+const STEP_LOST: f64 = 0.40;
+/// s: no take within DEAD of the answers appearing or changing, nor twice within COOLDOWN.
+const DEAD: f64 = 0.5;
+const COOLDOWN: f64 = 0.6;
+const HAPTIC_CLICK: i32 = 20;
+/// ms the hands are kept apart, asked again every frame the answers show.
+const APART_MS: u64 = 300;
 /// s a new screen has to come ready; screens made in a row before giving up.
 const READY_WAIT: f64 = 3.0;
 const TRIES: u32 = 3;
 
-/// What the board says: the hubs with answers, the active hub and its highlighted answer.
+/// What the board says: the hubs with answers (their ids, answer counts, the answers shown unavailable) and the active
+/// hub.
 struct Hubs {
     rows: Vec<usize>,
+    ids: Vec<i64>,
+    inactive: Vec<Vec<bool>>,
+    active: i64,
     sig: String,
+}
+/// The hand on the panel: the answer it points at, the step sent and not yet answered (from, at), the last step, the
+/// fingertip armed, the last take.
+#[derive(Default)]
+struct Pick {
+    target: Option<i64>,
+    pending: Option<(i64, f64)>,
+    step_at: Option<f64>,
+    armed: bool,
+    applied_at: Option<f64>,
+}
+/// An answer on the wrist: its hub (as Hubs, 0-based), its index, its box in canvas px.
+#[derive(Clone, Copy)]
+struct Row {
+    hub: usize,
+    index: usize,
+    b: [f64; 4],
 }
 
 #[derive(Default)]
@@ -93,6 +139,7 @@ struct Screen {
     warm: Handle,
     holder: Handle,
     game: Handle,
+    cursor: Handle,
     /// Some while its controller has spawned no hub yet: the time waited.
     waited: Option<f64>,
     /// The game's list could not be had on this screen: the list in front stays.
@@ -127,11 +174,17 @@ struct Wrist {
     spot_told: &'static str,
     sig: Option<String>,
     showing: bool,
+    /// When the answers last appeared or changed.
+    shown_at: f64,
+    pick: Pick,
+    on_dash: bool,
     panel_h: f64,
     original: Original,
     status: String,
     status_told: String,
     diag_at: Option<f64>,
+    /// The hands' physics while the answers show, as last told: meeting, the right one and the left one meet the body.
+    hands_told: Option<[bool; 3]>,
 }
 // SAFETY: made, read and dropped on the game's main thread, where the mechanics tick.
 unsafe impl Send for Wrist {}
@@ -174,7 +227,7 @@ fn read_hubs() -> Option<Hubs> {
     let f = super::boards::cached_field("UIInteractions", "DialogChoiceHubs").ok()?;
     let v = rt::call(&bb, "GetVariant", &[A::P(f.cast_const())])?;
     let lists = variant_inner(&v)?;
-    let mut out = Hubs { rows: Vec::new(), sig: String::new() };
+    let mut out = Hubs { rows: Vec::new(), ids: Vec::new(), inactive: Vec::new(), active: board_int("ActiveChoiceHubID")?, sig: String::new() };
     if let Some(hubs) = lists.f("choiceHubs") {
         for hub in items(&hubs) {
             let choices = hub.f("choices").map(|c| items(&c)).unwrap_or_default();
@@ -186,9 +239,22 @@ fn read_hubs() -> Option<Hubs> {
                 out.sig += &format!("{}|{}\n", ftext(c, "localizedName"), c.f("type").map_or(0.0, |t| fnum(&t, "properties")));
             }
             out.rows.push(choices.len());
+            out.ids.push(fnum(&hub, "id") as i64);
+            // gameinteractionsChoiceType bit 2: Inactive
+            out.inactive.push(choices.iter().map(|c| (c.f("type").map_or(0.0, |t| fnum(&t, "properties")) as i64) & 4 != 0).collect());
         }
     }
     Some(out)
+}
+/// An Int of the UIInteractions board (ActiveChoiceHubID, SelectedIndex).
+fn board_int(name: &'static str) -> Option<i64> {
+    let dd = super::boards::cached_definition("UIInteractions").ok()?;
+    let bb = super::boards::system_board(&dd).ok()?;
+    if bb.is_null() {
+        return None;
+    }
+    let id = super::boards::cached_field("UIInteractions", name).ok()?;
+    rt::call(&bb, "GetInt", &[A::P(id.cast_const())]).and_then(|o| Val::of(&o).num()).map(|v| v as i64)
 }
 /// The HUD's interactions hub: its library declares dialog.inkwidget.
 fn hub_controller() -> Handle {
@@ -406,10 +472,13 @@ fn facing(base: V3, eyes: V3, panel_h: f64) -> Option<(V3, V3, V3)> {
     let (r, u) = upright(norm(sub(eyes, base)))?;
     Some((add(base, mul(u, panel_h / 2.0 / PX)), r, u))
 }
-/// The panel standing on the wrist, its bottom edge LIFT over it.
+/// The panel standing over the wrist, its bottom edge LIFT over it, INWARD toward the body's middle (the viewer's right
+/// from the left wrist).
 fn frame(left: bool, pose: Option<(V3, Q)>, panel_h: f64) -> Option<(V3, V3, V3)> {
     let (wrist, eyes) = wrist_and_eyes(left, pose)?;
-    facing(add(wrist, [0.0, 0.0, LIFT]), eyes, panel_h)
+    let base = add(wrist, [0.0, 0.0, LIFT]);
+    let (r, _) = upright(norm(sub(eyes, base)))?;
+    facing(add(base, mul(r, if left { -INWARD } else { INWARD })), eyes, panel_h)
 }
 fn eyes(pose: Option<(V3, Q)>) -> Option<V3> {
     if let Some((o, q)) = pose {
@@ -457,6 +526,7 @@ fn anchor(s: &mut Wrist, left: bool, pose: Option<(V3, Q)>) -> Option<(V3, V3, V
     } else {
         (frame(left, pose, s.panel_h), "the wrist")
     };
+    s.on_dash = name == "the car's dashboard";
     if s.spot_told != name {
         s.spot_told = name;
         note(&format!("the panel's place: {name}"));
@@ -516,6 +586,139 @@ fn hide_original(o: &mut Original, hide: bool, time: f64) {
     }
 }
 
+// ---------------------------------------------------------------- picking an answer by hand
+/// The hand that picks: 2 right, 1 left. The left one with left-handed controls, but not on the dashboard.
+fn pick_hand(left: bool, on_dash: bool) -> usize {
+    if left && !on_dash {
+        1
+    } else {
+        2
+    }
+}
+fn action(name: &str) {
+    rt::global_call("VRInteractionAction", &[A::Name(cname(name))]);
+}
+fn click(hand: usize) {
+    sp::native::<()>("VRHapticEvent", &[Value::Int32(HAPTIC_CLICK), Value::Int32(hand as i32)]);
+    let f = sp::Str::new("CyberpunkVRPort_Menu/sounds/click.wav");
+    sp::native::<bool>("VRMenuPlayWav", &[f.v(), Value::Float(super::menu_data::effects_volume() as f32)]);
+}
+/// A widget's scale times every scale above it.
+fn scale_chain(w: &Handle) -> [f64; 2] {
+    let (mut s, mut a) = ([1.0, 1.0], w.clone());
+    for _ in 0..32 {
+        let Some(sc) = (!a.is_null()).then(|| ink::get::<[f32; 2]>(&a, "GetScale", &[])).flatten() else { break };
+        s = [s[0] * f64::from(sc[0]), s[1] * f64::from(sc[1])];
+        a = ink::child(&a, "GetParentWidget", &[]);
+    }
+    s
+}
+/// A row's box on the canvas: its place and the size its parent gives it, times the scales above it.
+fn row_box(w: &Handle, parent: &Handle, above: [f64; 2]) -> Option<[f64; 4]> {
+    let size = ink::get::<[f32; 2]>(parent, "GetChildSize", &[Value::Handle(w)])?;
+    let own = ink::get::<[f32; 2]>(w, "GetScale", &[])?;
+    let f = crate::script_call::static_function("WidgetUtils", "LocalToGlobal")?;
+    // SAFETY: the scripted static with the widget held.
+    let p = unsafe { crate::script_call::invoke::<[f32; 2]>(core::ptr::null_mut(), f, &[Value::Handle(w)]) }?;
+    let (sx, sy) = (above[0] * f64::from(own[0]), above[1] * f64::from(own[1]));
+    (size[0] > 0.0 && size[1] > 0.0).then(|| [f64::from(p[0]), f64::from(p[1]), f64::from(size[0]) * sx, f64::from(size[1]) * sy])
+}
+/// The game's answers on the wrist.
+fn answer_rows(list: &Handle) -> Vec<Row> {
+    let main = CName::hashed(MAIN_VERT).0;
+    let mut out = Vec::new();
+    let mut hub = 0;
+    for i in 0..children(list) {
+        let vert = rt::obj(&child_at(list, i), "GetWidgetByPathName", &[A::Name(main)]);
+        // a failed lookup returns the root
+        if vert.is_null() || name_of(&vert) != main {
+            continue;
+        }
+        let above = scale_chain(&vert);
+        for index in 0..children(&vert) {
+            if let Some(b) = row_box(&child_at(&vert, index), &vert, above) {
+                out.push(Row { hub, index, b });
+            }
+        }
+        hub += 1;
+    }
+    out
+}
+fn cursor(h: &mut Screen, at: Option<(f64, f64)>) {
+    if h.cursor.is_null() {
+        if at.is_none() {
+            return;
+        }
+        h.cursor = k::rect(&h.holder, 0.0, 0.0, 16.0, 16.0, k::CYAN, 0.0);
+    }
+    if let Some((x, y)) = at {
+        ink::move_to(&h.cursor, x - 8.0, y - 8.0);
+    }
+    ink::opacity(&h.cursor, if at.is_some() { 0.9 } else { 0.0 });
+}
+/// One frame of the picking hand on the panel at (centre, right, up). Never within DEAD of the answers appearing or
+/// changing, never twice within COOLDOWN, never on an unavailable answer, never with a weapon in the picking hand.
+fn pick(s: &mut Wrist, pl: &Handle, left: bool, (c, r, u): (V3, V3, V3)) {
+    let hand = pick_hand(left, s.on_dash);
+    let (Some(h), Some(data)) = (s.screen.as_mut(), s.data.as_ref()) else { return };
+    let t = &mut s.pick;
+    let slot = if hand == 2 { "AttachmentSlots.WeaponRight" } else { "AttachmentSlots.WeaponLeft" };
+    if !super::belt::in_slot(pl, slot).is_null() {
+        cursor(h, None);
+        (t.target, t.armed) = (None, false);
+        return;
+    }
+    sp::native::<()>("SetVRDiagCapture", &[Value::Int32(1)]);
+    let v = |a: V3, w: f32| [a[0] as f32, a[1] as f32, a[2] as f32, w];
+    let vs = [v(c, 1.0), v(r, 0.0), v(u, 0.0), [(CW / PX) as f32, (CH / PX) as f32, 0.0, 0.0]];
+    let out = sp::native_v4s("VRMenuPointer", &vs.each_ref().map(|x| Value::Ptr(x.as_ptr().cast())));
+    if out.len() < 8 {
+        cursor(h, None);
+        return;
+    }
+    // its fingertip within HOVER (uv, distance in front, valid), else its beam
+    let (tip, ray) = (out[(hand - 1) * 4], out[(hand - 1) * 4 + 1]);
+    let (tip_on, tz) = (tip[3] > 0.5, f64::from(tip[2]));
+    let at = if tip_on && tz < HOVER && tz > THROUGH {
+        Some((f64::from(tip[0]) * CW, f64::from(tip[1]) * CH))
+    } else if ray[3] > 0.5 {
+        Some((f64::from(ray[0]) * CW, f64::from(ray[1]) * CH))
+    } else {
+        None
+    };
+    let rows = if at.is_some() { answer_rows(&h.game) } else { Vec::new() };
+    let row = at.and_then(|(x, y)| rows.iter().find(|w| x >= w.b[0] && x < w.b[0] + w.b[2] && y >= w.b[1] && y < w.b[1] + w.b[3]).copied());
+    cursor(h, at.filter(|_| row.is_some()));
+    // only the active hub's answers, and not one the game shows unavailable
+    let row = row.filter(|w| data.ids.get(w.hub) == Some(&data.active) && data.inactive.get(w.hub).and_then(|v| v.get(w.index)) == Some(&false));
+    let Some(selected) = board_int("SelectedIndex") else { return };
+    // the highlight onto the pointed answer, a step at a time
+    t.target = row.map(|w| w.index as i64);
+    match t.target {
+        Some(target) if target != selected => {
+            let unanswered = t.pending.is_some_and(|(from, at)| from == selected && s.time - at < STEP_LOST);
+            if !unanswered && t.step_at.is_none_or(|at| s.time - at >= STEP_WAIT) {
+                action(if selected > target { "ChoiceScrollUp" } else { "ChoiceScrollDown" });
+                (t.pending, t.step_at) = (Some((selected, s.time)), Some(s.time));
+            }
+        }
+        _ => t.pending = None,
+    }
+    // the fingertip pushed into the highlighted answer takes it; pushed into another one it only moves the highlight
+    // there, and has to come back out past ARM before a push takes anything
+    if !tip_on || tz >= ARM || tz <= THROUGH {
+        t.armed = tip_on && tz >= ARM;
+    } else if tz < PRESS {
+        if t.armed && t.target == Some(selected) && s.time - s.shown_at >= DEAD && t.applied_at.is_none_or(|at| s.time - at >= COOLDOWN) {
+            t.applied_at = Some(s.time);
+            action("ChoiceApply");
+            click(hand);
+            note(&format!("answer {selected} taken by the fingertip"));
+        }
+        t.armed = false;
+    }
+}
+
 /// The verbose state line (see the top).
 fn diag(s: &Wrist, menu_open: bool, warmed: bool, left: bool, pose: Option<(V3, Q)>) {
     let rows = s.data.as_ref().map_or(0, |d| d.rows.iter().sum::<usize>());
@@ -548,9 +751,13 @@ fn diag(s: &Wrist, menu_open: bool, warmed: bool, left: bool, pose: Option<(V3, 
     };
     let front = if s.original.list.is_null() { "not found" } else if s.original.hidden { "found, hidden" } else { "found, shown" };
     note(&format!(
-        "state: {hubs} hub(s) {rows} row(s); menu open {menu_open}, in a vehicle {} (a car {}); screen {screen}; {wrist}; the list in front {front}",
+        "state: {hubs} hub(s) {rows} row(s); menu open {menu_open}, in a vehicle {} (a car {}); screen {screen}; {wrist}; the list in front {front}; the hands: kept apart {}, meeting {}, the right one meets the body {}, the left one {}",
         !s.vehicle.is_null(),
-        s.car
+        s.car,
+        cvr_rig::vrik::physhands::kept_apart::kept(),
+        cvr_rig::vrik::physhands::body::HANDS_MEET_SHOWN.load(core::sync::atomic::Ordering::Relaxed),
+        cvr_rig::vrik::physhands::body::SELF_ON_SHOWN[1].load(core::sync::atomic::Ordering::Relaxed),
+        cvr_rig::vrik::physhands::body::SELF_ON_SHOWN[0].load(core::sync::atomic::Ordering::Relaxed)
     ));
 }
 
@@ -665,6 +872,7 @@ fn tick(s: &mut Wrist, dt: f64, menu_open: bool) {
         } else {
             frame(left, pose, s.panel_h)
         };
+        (s.pick.target, s.pick.pending, s.pick.armed) = (None, None, false);
         let placed = warmed && at.is_some();
         if let Some(h) = s.screen.as_mut() {
             (h.ready_at, h.unready) = (None, 0.0);
@@ -689,7 +897,7 @@ fn tick(s: &mut Wrist, dt: f64, menu_open: bool) {
     }
     let Some(data) = s.data.as_ref() else { return };
     if s.sig.as_deref() != Some(data.sig.as_str()) {
-        s.sig = Some(data.sig.clone());
+        (s.sig, s.shown_at) = (Some(data.sig.clone()), s.time);
         note(&format!("answers: {} hub(s), {} row(s)", data.rows.len(), data.rows.iter().sum::<usize>()));
     }
     if let Some(waited) = h.waited {
@@ -728,11 +936,22 @@ fn tick(s: &mut Wrist, dt: f64, menu_open: bool) {
         return;
     }
     if !s.showing {
-        s.showing = true;
+        (s.showing, s.shown_at) = (true, s.time);
         note(&format!("shown at ({:.2}, {:.2}, {:.2}), {:.2} s after the answers came", at.0[0], at.0[1], at.0[2], h.unready));
         (h.ready_at, h.unready) = (None, 0.0);
     }
     hide_original(&mut s.original, true, s.time);
+    cvr_rig::vrik::physhands::kept_apart::keep(APART_MS);
+    {
+        use core::sync::atomic::Ordering::Relaxed;
+        use cvr_rig::vrik::physhands::body::{HANDS_MEET_SHOWN, SELF_ON_SHOWN};
+        let hands = [HANDS_MEET_SHOWN.load(Relaxed), SELF_ON_SHOWN[1].load(Relaxed), SELF_ON_SHOWN[0].load(Relaxed)];
+        if s.hands_told != Some(hands) {
+            s.hands_told = Some(hands);
+            note(&format!("the hands while the answers show: meeting {}, the right one meets the body {}, the left one {}", hands[0], hands[1], hands[2]));
+        }
+    }
+    pick(s, &pl, left, at);
 }
 
 /// The frame, after the VR menu's and the wheel's, with the menu's state.

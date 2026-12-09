@@ -244,7 +244,11 @@ pub unsafe fn before_simulate(sc: P, dt: f32) {
             }
             scripted_on[side] = now;
         }
-        let want_hands = self_bits_ready && s.hands_meet != 0 && holding == 0 && !actor[0].is_null() && !actor[1].is_null() && simulating[0] && simulating[1] && !scripted_on[0] && !scripted_on[1];
+        let kept_apart = super::kept_apart::kept();
+        if kept_apart != super::kept_apart::SHOWN.swap(kept_apart, Relaxed) {
+            cvr_host::vlog!("[physhands] the dialogue on the wrist is {}\n", if kept_apart { "up: the hands do not meet" } else { "gone" });
+        }
+        let want_hands = self_bits_ready && s.hands_meet != 0 && holding == 0 && !actor[0].is_null() && !actor[1].is_null() && simulating[0] && simulating[1] && !scripted_on[0] && !scripted_on[1] && !kept_apart;
         let hands_was = hands_meet_on;
         if !want_hands {
             hands_meet_on = false;

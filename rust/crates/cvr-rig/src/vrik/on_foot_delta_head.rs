@@ -22,6 +22,8 @@ extern "C" {
     fn cvr_cpp_shot_shared() -> *mut f32;
     fn cvr_cpp_pose_vehicle_state() -> i32;
     fn cvr_cpp_ladder_active() -> bool;
+    // F10 > GENERAL > Diagnostics "Verbose log", or the launcher's
+    fn cvr_cpp_verbose_log() -> i32;
 }
 
 /// movss xmm0,[rcx+9Ch] / lea rdx,[rsp+30h]
@@ -81,15 +83,18 @@ pub unsafe extern "C" fn OnOnFootDeltaHeadCallback(delta_head: *mut f32) {
             *sh.add(148) = *sh.add(141);
             *sh.add(150) = *sh.add(99);
             *sh.add(147) += 1.0;
-            log(&format!(
-                "[snap-pub] ms={} ctr={:.0} delta={:.2}deg preHeading={:.4} ack={:.0} tick={:.0}\n",
-                GetTickCount64(),
-                *sh.add(147),
-                snap,
-                *sh.add(148),
-                *sh.add(149),
-                *sh.add(150)
-            ));
+            // one line per snap: 346 of one session's 801 lines with the verbose log off (2026-12-07)
+            if cvr_cpp_verbose_log() != 0 {
+                log(&format!(
+                    "[snap-pub] ms={} ctr={:.0} delta={:.2}deg preHeading={:.4} ack={:.0} tick={:.0}\n",
+                    GetTickCount64(),
+                    *sh.add(147),
+                    snap,
+                    *sh.add(148),
+                    *sh.add(149),
+                    *sh.add(150)
+                ));
+            }
         }
     }
     if snap != 0.0 {

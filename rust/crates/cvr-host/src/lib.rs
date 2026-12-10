@@ -4,8 +4,10 @@
 //! src/Core/ScriptCompiler.cpp), and the launcher's DEBUG gate over the diagnostic flags (`debug_gate`,
 //! src/Utils/DebugGate.cpp), and the probe's internal-command flag the D3D12 hooks honour (`probe`,
 //! include/Render/RenderProbeScope.hpp).
-/// The release this build is (the package's version; Cargo's own stays three-part semver).
-pub const RELEASE: &str = "0.2.8.5";
+/// The release this build is: the fork's GitHub tag, which the launcher's update check looks itself up by
+/// (iPowerTech/cyberpunk-vr-port; "Version-X.Y.Z", X.Y.Z = the one-click installer's MyAppVersion). Cargo's own
+/// version stays three-part semver.
+pub const RELEASE: &str = "Version-2.5.4";
 
 pub mod debug_gate;
 pub mod fast;

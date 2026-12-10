@@ -68,6 +68,10 @@ pub static CUSTOM_RES: AtomicI32 = AtomicI32::new(0);
 pub static MENU_CALL: AtomicI32 = AtomicI32::new(MENU_CALL_AUTO);
 /// The launcher's "Check for updates" switch.
 pub static CHECK_UPDATES: AtomicI32 = AtomicI32::new(1);
+/// The launcher's "Verbose log" switch (fork): the log in detail from the first frame -- the main menu, a load --
+/// without Debug mode's probes. Not saved: off at every launch, like F10's box, so the log stays quiet by default.
+/// Set before the debug switch, whose gate (cvr-render debug_gate_table.rs) applies it.
+pub static VERBOSE_LOG: AtomicI32 = AtomicI32::new(0);
 
 /// The VR menu's call: automatic (the right grip held), the thumbrest, the left stick held in, or the right grip held --
 /// each with the right hand's swipe down.

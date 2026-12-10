@@ -1,9 +1,10 @@
-//! The launcher window (formerly src/Overlay/LauncherDialog.cpp, main's since 2026-11): the headset, the runtime,
-//! one eye's render size (the ladder, a slider, - / + and typed fields), the VR features (the lobby, the interface,
-//! hand physics, the weapon plane), the monitor's eye (including windowed output), the VR menu call, the debug
-//! switch and the update check, picked before the game starts. Start in VR saves them through the C++ half's setters
-//! (src/Core/VrCore.cpp) and enables VR; Start Desktop launches flat play without overwriting VR settings. The ladders
-//! are [`crate::launcher_presets`].
+//! The launcher window (formerly src/Overlay/LauncherDialog.cpp, main's since 2026-11), in the fork's layout: one
+//! column under the game's logo -- the headset, the runtime, one eye's render size (the ladder, a slider, - / +) --
+//! then a collapsible Options section, closed at each launch: the VR features (the lobby, the interface, hand physics,
+//! the weapon plane), the monitor's eye (including windowed output), the VR menu call, the update check, the verbose
+//! log and the debug switch; the update's notice and the two start buttons under it. Start in VR saves them through
+//! the C++ half's setters (src/Core/VrCore.cpp) and enables VR; Start Desktop launches flat play without overwriting VR
+//! settings. The ladders are [`crate::launcher_presets`].
 //!
 //! A dark window in the game's colours: near-black surfaces and the yellow of its UI as the one accent (the start
 //! button, a focused field, the entry under the pointer, the debug switch on). Every control is drawn here. The game's
@@ -38,7 +39,7 @@ use windows_sys::Win32::UI::Controls::*;
 use windows_sys::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetFocus, IsWindowEnabled, ReleaseCapture, SetCapture, SetFocus, TrackMouseEvent, TME_LEAVE,
-    TRACKMOUSEEVENT, VK_DOWN, VK_END, VK_HOME, VK_LEFT, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_UP,
+    TRACKMOUSEEVENT, VK_DOWN, VK_END, VK_HOME, VK_LEFT, VK_NEXT, VK_PRIOR, VK_RIGHT, VK_UP,
 };
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
@@ -220,27 +221,37 @@ static UPDATES_ON: Ui<bool> = Ui::new(true);
 static RC_LABEL_MENU_CALL: Ui<RECT> = Ui::new(NO_RECT);
 /// The VR menu's calls in MENU_CALL's order: automatic, the thumbrest, the thumbstick, the right grip (each with the swipe).
 const MENU_CALL_OPTIONS: [&str; 4] = ["Auto (grip + gesture)", "Thumbrest + gesture", "Thumbstick + gesture", "Grip + gesture"];
-// THE RENDER SIZE, three ways: the headset's ladder (the combo box), a slider with - / + beside it, and the width,
-// height and aspect typed. The slider runs over the pixel count (log scale) at the pick's aspect, the ladder's entries
-// marked on it; - / + step the width by RES_STEP_PX at that aspect; a typed width or height sets that side alone (the
-// aspect follows), a typed aspect keeps the pixel count. A size that is not a ladder entry is the player's own: the
-// combo box shows it as its last item ("Custom"), and it is saved with custom_res=1 so the startup snap leaves it
-// alone. Engine stereo renders any size; without it the second eye is a VRCAM view of one of the ladder's sizes, so
-// every control lands on the ladder entry nearest in cost.
+// THE RENDER SIZE, two ways: the headset's ladder (the combo box) and a slider with - / + beside it. The slider runs
+// over the pixel count (log scale) at the pick's aspect, the ladder's entries marked on it; - / + step the width by
+// RES_STEP_PX at that aspect. A size that is not a ladder entry is the player's own: the combo box shows it as its last
+// item ("Custom"), and it is saved with custom_res=1 so the startup snap leaves it alone. Engine stereo renders any
+// size; without it the second eye is a VRCAM view of one of the ladder's sizes, so every control lands on the ladder
+// entry nearest in cost.
 static H_RES_DOWN: Ui<HWND> = Ui::new(null_mut());
 static H_RES_UP: Ui<HWND> = Ui::new(null_mut());
 static H_SLIDER: Ui<HWND> = Ui::new(null_mut());
-static H_EDIT_W: Ui<HWND> = Ui::new(null_mut());
-static H_EDIT_H: Ui<HWND> = Ui::new(null_mut());
-static H_EDIT_ASPECT: Ui<HWND> = Ui::new(null_mut());
 static H_LOBBY: Ui<HWND> = Ui::new(null_mut());
 static H_INTERFACE: Ui<HWND> = Ui::new(null_mut());
 static H_PHYSICS: Ui<HWND> = Ui::new(null_mut());
+static H_PLANE: Ui<HWND> = Ui::new(null_mut());
 static LOBBY_ON: Ui<bool> = Ui::new(true);
 static INTERFACE_ON: Ui<bool> = Ui::new(true);
 static PHYSICS_ON: Ui<bool> = Ui::new(true);
 static PLANE_ON: Ui<bool> = Ui::new(false);
-static RC_FEATURES: Ui<RECT> = Ui::new(NO_RECT);
+/// The "Verbose log" switch (crate::launcher::VERBOSE_LOG): not saved, off at every launch.
+static H_VERBOSE: Ui<HWND> = Ui::new(null_mut());
+static VERBOSE_ON: Ui<bool> = Ui::new(false);
+/// THE OPTIONS: a header under the slider that opens and closes the section with the switches and the two combo boxes;
+/// the update's notice and the start buttons follow it, and the window grows or shrinks with it. Closed at each launch.
+static H_OPTIONS: Ui<HWND> = Ui::new(null_mut());
+static OPTIONS_OPEN: Ui<bool> = Ui::new(false);
+/// The header's bottom edge, client coordinates.
+static OPTIONS_BOTTOM: Ui<i32> = Ui::new(0);
+/// THE HEADER PICTURE: the game's logo with a red "VR" under the C, the width of the fields (made by
+/// resources/make_launcher_logo.py). Without GDI+ the header is the title alone.
+static LOGO: Ui<*mut gp::GpBitmap> = Ui::new(null_mut());
+static RC_LOGO: Ui<RECT> = Ui::new(NO_RECT);
+const LOGO_PNG: &[u8] = include_bytes!("../../../../resources/launcher_logo.png");
 /// The pick the controls show.
 static RES_W: Ui<i32> = Ui::new(0);
 static RES_H: Ui<i32> = Ui::new(0);
@@ -255,12 +266,6 @@ static SLIDER_DRAG: Ui<bool> = Ui::new(false);
 /// The pixel counts at the slider's ends.
 static SLIDER_LO: Ui<f64> = Ui::new(1.0);
 static SLIDER_HI: Ui<f64> = Ui::new(2.0);
-static RC_CAP_W: Ui<RECT> = Ui::new(NO_RECT);
-static RC_CAP_H: Ui<RECT> = Ui::new(NO_RECT);
-static RC_CAP_ASPECT: Ui<RECT> = Ui::new(NO_RECT);
-static RC_FRAME_W: Ui<RECT> = Ui::new(NO_RECT);
-static RC_FRAME_H: Ui<RECT> = Ui::new(NO_RECT);
-static RC_FRAME_ASPECT: Ui<RECT> = Ui::new(NO_RECT);
 const SLIDER_STEPS: i32 = 1000;
 const RES_MIN_PX: i32 = 512;
 const RES_MAX_PX: i32 = 8192;
@@ -275,9 +280,6 @@ const ID_CHECK_DEBUG: i32 = 105;
 const ID_BUTTON_RES_DOWN: i32 = 106;
 const ID_BUTTON_RES_UP: i32 = 107;
 const ID_SLIDER_RES: i32 = 108;
-const ID_EDIT_WIDTH: i32 = 109;
-const ID_EDIT_HEIGHT: i32 = 110;
-const ID_EDIT_ASPECT: i32 = 111;
 const ID_CHECK_LOBBY: i32 = 112;
 const ID_CHECK_INTERFACE: i32 = 113;
 const ID_CHECK_PHYSICS: i32 = 114;
@@ -288,6 +290,8 @@ const ID_CHECK_UPDATES: i32 = 119;
 const ID_BUTTON_UPDATE: i32 = 120;
 const ID_BUTTON_LATER: i32 = 121;
 const ID_BUTTON_START_DESKTOP: i32 = 122;
+const ID_BUTTON_OPTIONS: i32 = 123;
+const ID_CHECK_VERBOSE: i32 = 124;
 
 /// The on / off switches' own check state (an owner-drawn button keeps none).
 fn switch_state(id: i32) -> Option<&'static Ui<bool>> {
@@ -298,6 +302,7 @@ fn switch_state(id: i32) -> Option<&'static Ui<bool>> {
         ID_CHECK_PHYSICS => Some(&PHYSICS_ON),
         ID_CHECK_PLANE => Some(&PLANE_ON),
         ID_CHECK_UPDATES => Some(&UPDATES_ON),
+        ID_CHECK_VERBOSE => Some(&VERBOSE_ON),
         _ => None,
     }
 }
@@ -330,6 +335,10 @@ fn wide(text: &str) -> Vec<u16> {
 }
 fn log(text: &str) {
     cvr_host::log::write(text);
+}
+/// This build's release (cvr_host::RELEASE, the fork's tag "Version-X.Y.Z") as the player reads it: X.Y.Z.
+fn version() -> &'static str {
+    cvr_host::RELEASE.trim_start_matches("Version-")
 }
 
 // ---- painting --------------------------------------------------------------------------------------------------
@@ -483,6 +492,39 @@ unsafe fn chevron(dc: HDC, cx: i32, cy: i32, up: bool, color: COLORREF) {
         gp::GdipSetPenEndCap(pen.0, gp::LineCapRound);
         gp::GdipDrawLines(g.0, pen.0, p.as_ptr(), 3);
     }
+}
+
+/// The header picture from LOGO_PNG; null when GDI+ cannot read it.
+unsafe fn load_logo() -> *mut gp::GpBitmap {
+    // SAFETY: the picture's static bytes as a stream GDI+ reads (it keeps its own reference); ours is released here.
+    unsafe {
+        let stream = windows_sys::Win32::UI::Shell::SHCreateMemStream(LOGO_PNG.as_ptr(), LOGO_PNG.len() as u32);
+        if stream.is_null() {
+            return null_mut();
+        }
+        let mut bitmap: *mut gp::GpBitmap = null_mut();
+        let read = gp::GdipCreateBitmapFromStream(stream, &mut bitmap) == gp::Ok;
+        // IStream::Release, the third entry of its table
+        let table = *(stream as *const *const unsafe extern "system" fn(*mut c_void) -> u32);
+        (*table.add(2))(stream);
+        if !read || bitmap.is_null() || logo_size(bitmap).0 == 0 {
+            if !bitmap.is_null() {
+                gp::GdipDisposeImage(bitmap.cast());
+            }
+            return null_mut();
+        }
+        bitmap
+    }
+}
+/// The picture's width and height in pixels; (0, 0) when unknown.
+unsafe fn logo_size(bitmap: *mut gp::GpBitmap) -> (i32, i32) {
+    let (mut w, mut h) = (0u32, 0u32);
+    // SAFETY: a live bitmap.
+    unsafe {
+        gp::GdipGetImageWidth(bitmap.cast(), &mut w);
+        gp::GdipGetImageHeight(bitmap.cast(), &mut h);
+    }
+    if w == 0 || h == 0 { (0, 0) } else { (w as i32, h as i32) }
 }
 
 /// `text` (NUL-terminated) in `r`, transparent, `spacing` pixels between characters.
@@ -938,25 +980,6 @@ fn slider_cost_at(pos: i32) -> f64 {
     (lo + (hi - lo) * f64::from(pos) / f64::from(SLIDER_STEPS)).exp()
 }
 
-unsafe fn set_edit_text(edit: HWND, value: &str) {
-    if !edit.is_null() {
-        let text = wide(value);
-        // SAFETY: the launcher's own edit control.
-        unsafe { SetWindowTextW(edit, text.as_ptr()) };
-    }
-}
-
-/// The fields show the pick (the aspect to four places).
-unsafe fn show_pick_in_fields() {
-    let aspect = cvr_crt::format(c"%.4f", &[cvr_crt::Arg::F(RES_ASPECT.get())]);
-    // SAFETY: the launcher's own edit controls.
-    unsafe {
-        set_edit_text(H_EDIT_W.get(), &RES_W.get().to_string());
-        set_edit_text(H_EDIT_H.get(), &RES_H.get().to_string());
-        set_edit_text(H_EDIT_ASPECT.get(), &aspect.to_string_lossy());
-    }
-}
-
 /// Drops the combo box's "Custom" item (item data -1).
 unsafe fn drop_custom_items() {
     // SAFETY: the launcher's own combo box.
@@ -1011,29 +1034,24 @@ enum PickFrom {
     Ladder,
     Slider,
     Step,
-    Side,
-    Aspect,
 }
 
 /// Makes w x h the pick. Without engine stereo it lands on the ladder entry nearest in cost.
-unsafe fn set_pick(w: i32, h: i32, from: PickFrom, aspect: f64) {
+unsafe fn set_pick(w: i32, h: i32, from: PickFrom) {
     // SAFETY: the launcher's own controls throughout.
     unsafe {
         let hmd = selected_hmd();
-        let (mut w, mut h, mut aspect) = (round_side(f64::from(w)), round_side(f64::from(h)), aspect);
+        let (mut w, mut h) = (round_side(f64::from(w)), round_side(f64::from(h)));
         if !own_sizes_allowed() && hmd.is_some() && ladder_entry_of(hmd, w, h).is_none() {
             if let Some(nearest) = hmd.and_then(|hmd| presets::nearest_cost_entry(hmd, w, h, engine_stereo())) {
                 let r = &hmd.unwrap().ladder()[nearest];
                 w = r.width;
                 h = r.height;
-                aspect = 0.0;
             }
         }
         RES_W.set(w);
         RES_H.set(h);
-        if aspect > 0.0 {
-            RES_ASPECT.set(aspect);
-        } else if from != PickFrom::Slider && from != PickFrom::Step {
+        if from == PickFrom::Ladder {
             RES_ASPECT.set(f64::from(w) / f64::from(h));
         }
         REF_W.set(w);
@@ -1057,7 +1075,6 @@ unsafe fn set_pick(w: i32, h: i32, from: PickFrom, aspect: f64) {
         if !H_SLIDER.get().is_null() {
             InvalidateRect(H_SLIDER.get(), core::ptr::null(), 0);
         }
-        show_pick_in_fields();
         repaint_resolution_text();
     }
 }
@@ -1082,12 +1099,12 @@ unsafe fn slider_moved(pos: i32) {
             }
         }
         if !own_sizes_allowed() {
-            set_pick(w, h, PickFrom::Ladder, 0.0); // the nearest entry; the knob jumps onto its mark
+            set_pick(w, h, PickFrom::Ladder); // the nearest entry; the knob jumps onto its mark
             SLIDER_POS.set(slider_pos_of(f64::from(RES_W.get()) * f64::from(RES_H.get())));
             show_pick_in_combo();
             return;
         }
-        set_pick(w, h, PickFrom::Slider, 0.0);
+        set_pick(w, h, PickFrom::Slider);
     }
 }
 
@@ -1110,113 +1127,13 @@ unsafe fn step_pick(direction: i32) {
                 }
             }
             if let Some(b) = best {
-                set_pick(b.width, b.height, PickFrom::Ladder, 0.0);
+                set_pick(b.width, b.height, PickFrom::Ladder);
             }
             show_pick_in_combo();
             return;
         }
         let w = round_side(f64::from(RES_W.get() + direction * RES_STEP_PX));
-        set_pick(w, round_side(f64::from(w) / RES_ASPECT.get()), PickFrom::Step, 0.0);
-    }
-}
-
-/// `_wtof`: the longest number at the text's start (after blanks); 0 when there is none.
-fn leading_f64(text: &str) -> f64 {
-    let t = text.trim_start();
-    let b = t.as_bytes();
-    let mut i = 0;
-    if i < b.len() && (b[i] == b'+' || b[i] == b'-') {
-        i += 1;
-    }
-    let digits = |i: &mut usize| {
-        let s = *i;
-        while *i < b.len() && b[*i].is_ascii_digit() {
-            *i += 1;
-        }
-        *i > s
-    };
-    let mut any = digits(&mut i);
-    if i < b.len() && b[i] == b'.' {
-        i += 1;
-        any |= digits(&mut i);
-    }
-    if !any {
-        return 0.0;
-    }
-    let mantissa = i;
-    if i < b.len() && (b[i] == b'e' || b[i] == b'E') {
-        let mut j = i + 1;
-        if j < b.len() && (b[j] == b'+' || b[j] == b'-') {
-            j += 1;
-        }
-        if digits(&mut j) {
-            i = j;
-        } else {
-            i = mantissa;
-        }
-    }
-    t[..i].parse().unwrap_or(0.0)
-}
-/// `_wtoi`: the integer at the text's start (after blanks); 0 when there is none.
-fn leading_i32(text: &str) -> i32 {
-    let t = text.trim_start();
-    let b = t.as_bytes();
-    let mut i = usize::from(!b.is_empty() && (b[0] == b'+' || b[0] == b'-'));
-    while i < b.len() && b[i].is_ascii_digit() {
-        i += 1;
-    }
-    t[..i].parse::<i64>().map_or(0, |v| v.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32)
-}
-
-/// "16:9", "16/9", "16x9", "0.926" or "0,926" -> width / height; 0 when it is none of them or out of range.
-fn parse_aspect(text: &str) -> f64 {
-    let text = text.replace(',', ".");
-    let value = match text.find([':', '/', 'x', 'X']) {
-        Some(split) => {
-            let (a, b) = (leading_f64(&text[..split]), leading_f64(&text[split + 1..]));
-            if b > 0.0 { a / b } else { 0.0 }
-        }
-        None => leading_f64(&text),
-    };
-    if (0.25..=4.0).contains(&value) { value } else { 0.0 }
-}
-
-unsafe fn window_text(hwnd: HWND) -> String {
-    // SAFETY: the launcher's own control; the buffer holds the length it reports and the NUL.
-    unsafe {
-        let length = GetWindowTextLengthW(hwnd).max(0);
-        let mut text = vec![0u16; length as usize + 1];
-        let got = GetWindowTextW(hwnd, text.as_mut_ptr(), length + 1).max(0);
-        String::from_utf16_lossy(&text[..got as usize])
-    }
-}
-
-/// A field's text taken (Enter or the field left): a width or a height sets that side, an aspect keeps the pixel
-/// count. Anything unreadable puts the pick back in the field.
-unsafe fn commit_field(edit: HWND) {
-    // SAFETY: the launcher's own controls.
-    unsafe {
-        let text = window_text(edit);
-        if edit == H_EDIT_ASPECT.get() {
-            let aspect = parse_aspect(&text);
-            if aspect > 0.0 && (aspect - RES_ASPECT.get()).abs() > 1e-6 {
-                let c = f64::from(RES_W.get()) * f64::from(RES_H.get());
-                let w = round_side((c * aspect).sqrt());
-                set_pick(w, round_side(f64::from(w) / aspect), PickFrom::Aspect, aspect);
-                return;
-            }
-        } else {
-            let value = leading_i32(&text);
-            if value > 0 {
-                let w = if edit == H_EDIT_W.get() { value } else { RES_W.get() };
-                let h = if edit == H_EDIT_H.get() { value } else { RES_H.get() };
-                if round_side(f64::from(w)) != RES_W.get() || round_side(f64::from(h)) != RES_H.get() {
-                    set_pick(w, h, PickFrom::Side, 0.0);
-                    return;
-                }
-            }
-        }
-        show_pick_in_fields();
+        set_pick(w, round_side(f64::from(w) / RES_ASPECT.get()), PickFrom::Step);
     }
 }
 
@@ -1271,7 +1188,6 @@ unsafe fn populate_resolution_combo(hmd_index: i32) {
         if !H_SLIDER.get().is_null() {
             InvalidateRect(H_SLIDER.get(), core::ptr::null(), 0);
         }
-        show_pick_in_fields();
         repaint_resolution_text();
     }
 }
@@ -1413,95 +1329,28 @@ unsafe extern "system" fn slider_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
     }
 }
 
-// ---- the size fields ----------------------------------------------------------------------------------------------
-
-/// Enter takes the field (not the dialog's Start), as does leaving it; focus outlines the field's frame.
-unsafe extern "system" fn edit_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM, _: usize, _: usize) -> LRESULT {
-    // SAFETY: the subclassed edit's own messages.
-    unsafe {
-        match msg {
-            WM_GETDLGCODE => {
-                if lparam != 0
-                    && (*(lparam as *const MSG)).message == WM_KEYDOWN
-                    && wparam == VK_RETURN as WPARAM
-                {
-                    return DLGC_WANTALLKEYS as LRESULT | DefSubclassProc(hwnd, msg, wparam, lparam);
-                }
-            }
-            WM_KEYDOWN => {
-                if wparam == VK_RETURN as WPARAM {
-                    commit_field(hwnd);
-                    send(hwnd, EM_SETSEL, 0, -1);
-                    return 0;
-                }
-            }
-            WM_CHAR => {
-                if wparam == '\r' as WPARAM {
-                    return 0;
-                }
-            }
-            WM_SETFOCUS => {
-                let result = DefSubclassProc(hwnd, msg, wparam, lparam);
-                PostMessageW(hwnd, EM_SETSEL, 0, -1);
-                InvalidateRect(GetParent(hwnd), core::ptr::null(), 0);
-                return result;
-            }
-            WM_KILLFOCUS => {
-                let result = DefSubclassProc(hwnd, msg, wparam, lparam);
-                commit_field(hwnd);
-                InvalidateRect(GetParent(hwnd), core::ptr::null(), 0);
-                return result;
-            }
-            WM_NCDESTROY => {
-                RemoveWindowSubclass(hwnd, Some(edit_proc), 1);
-            }
-            _ => {}
-        }
-        DefSubclassProc(hwnd, msg, wparam, lparam)
-    }
-}
-
-unsafe fn make_edit(parent: HWND, id: i32, frame: RECT) -> HWND {
-    let class = wide("EDIT");
-    let empty = [0u16];
-    let text_h = px(22);
-    let top = (frame.top + frame.bottom - text_h) / 2;
-    // SAFETY: a child of the launcher window.
-    unsafe {
-        let edit = CreateWindowExW(
-            0,
-            class.as_ptr(),
-            empty.as_ptr(),
-            WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_CENTER as u32 | ES_AUTOHSCROLL as u32,
-            frame.left + px(8),
-            top,
-            (frame.right - frame.left) - px(16),
-            text_h,
-            parent,
-            id as isize as HMENU,
-            null_mut(),
-            core::ptr::null(),
-        );
-        send(edit, WM_SETFONT, FONT_BODY.get() as WPARAM, 1);
-        send(edit, EM_SETLIMITTEXT, 12, 0);
-        SetWindowSubclass(edit, Some(edit_proc), 1, 0);
-        edit
-    }
-}
-
 unsafe fn paint_window(dc: HDC, rc: &RECT) {
     // SAFETY: the window's (buffered) DC.
     unsafe {
         FillRect(dc, rc, BRUSH_BG.get());
-        text(
-            dc,
-            &wide("cyberpunk-vr-port"),
-            RC_TITLE.get(),
-            FONT_TITLE.get(),
-            COL_TEXT,
-            DT_LEFT | DT_TOP | DT_SINGLELINE,
-            0,
-        );
+        if !LOGO.get().is_null() && GDIPLUS.get() != 0 {
+            // the picture is the title ("VR" is in it, under the C)
+            let logo = RC_LOGO.get();
+            let g = Graphics::new(dc);
+            gp::GdipSetInterpolationMode(g.0, gp::InterpolationModeHighQualityBicubic);
+            gp::GdipSetPixelOffsetMode(g.0, gp::PixelOffsetModeHighQuality);
+            gp::GdipDrawImageRectI(g.0, LOGO.get().cast(), logo.left, logo.top, logo.right - logo.left, logo.bottom - logo.top);
+        } else {
+            text(
+                dc,
+                &wide("Cyberpunk 2077 VR"),
+                RC_TITLE.get(),
+                FONT_TITLE.get(),
+                COL_TEXT,
+                DT_LEFT | DT_TOP | DT_SINGLELINE,
+                0,
+            );
+        }
         text(
             dc,
             &wide("Configure VR below and click Start in VR, or Start Desktop for flat play."),
@@ -1516,9 +1365,10 @@ unsafe fn paint_window(dc: HDC, rc: &RECT) {
         DeleteObject(rule);
 
         let label = DT_LEFT | DT_BOTTOM | DT_SINGLELINE;
-        text(dc, &wide("VR FEATURES"), RC_FEATURES.get(), FONT_LABEL.get(), COL_MUTED, label, px(1));
-        text(dc, &wide("MONITOR OUTPUT"), RC_LABEL_MONITOR.get(), FONT_LABEL.get(), COL_MUTED, label, px(1));
-        text(dc, &wide("VR MENU CALL"), RC_LABEL_MENU_CALL.get(), FONT_LABEL.get(), COL_MUTED, label, px(1));
+        if OPTIONS_OPEN.get() {
+            text(dc, &wide("MONITOR OUTPUT"), RC_LABEL_MONITOR.get(), FONT_LABEL.get(), COL_MUTED, label, px(1));
+            text(dc, &wide("VR MENU CALL"), RC_LABEL_MENU_CALL.get(), FONT_LABEL.get(), COL_MUTED, label, px(1));
+        }
         text(
             dc,
             &wide("VR HEADSET"),
@@ -1561,18 +1411,6 @@ unsafe fn paint_window(dc: HDC, rc: &RECT) {
                 0,
             );
         }
-        // the size fields: their captions and frames (the edits sit inside, borderless)
-        text(dc, &wide("WIDTH"), RC_CAP_W.get(), FONT_LABEL.get(), COL_MUTED, label, px(1));
-        text(dc, &wide("HEIGHT"), RC_CAP_H.get(), FONT_LABEL.get(), COL_MUTED, label, px(1));
-        text(dc, &wide("ASPECT  W / H"), RC_CAP_ASPECT.get(), FONT_LABEL.get(), COL_MUTED, label, px(1));
-        for (frame, edit) in [(&RC_FRAME_W, &H_EDIT_W), (&RC_FRAME_H, &H_EDIT_H), (&RC_FRAME_ASPECT, &H_EDIT_ASPECT)] {
-            let frame = frame.get();
-            if edit.get().is_null() || IsRectEmpty(&frame) != 0 {
-                continue;
-            }
-            let focus = GetFocus() == edit.get();
-            rounded(dc, &frame, px(6), COL_SURFACE, if focus { COL_ACCENT } else { COL_BORDER });
-        }
         let hmd = selected_hmd();
         let lens = hmd
             .and_then(|h| h.ladder().first())
@@ -1583,7 +1421,7 @@ unsafe fn paint_window(dc: HDC, rc: &RECT) {
             let lens = cvr_crt::format(c"%.4f", &[cvr_crt::Arg::F(lens)]);
             format!("Headset aspect {}; another renders past the lenses.", lens.to_string_lossy())
         } else {
-            "Slide, step with - / +, or type a size or an aspect (16:9).".to_string()
+            "Slide, or step with - / +.".to_string()
         };
         text(
             dc,
@@ -1611,17 +1449,19 @@ unsafe fn paint_update(dc: HDC) {
         let one = DT_LEFT | DT_TOP | DT_SINGLELINE | DT_END_ELLIPSIS;
         let title = |s: &str, col: COLORREF| text(dc, &wide(s), line(0, px(24)), FONT_BUTTON.get(), col, one, px(1));
         let note = |top: i32, s: &str| text(dc, &wide(s), line(top, px(20)), FONT_HINT.get(), COL_MUTED, one, 0);
+        // the fork's tags read "Version-X.Y.Z": the player reads vX.Y.Z
+        let name = |tag: &str| format!("v{}", tag.trim_start_matches("Version-"));
         match crate::updater::state() {
             State::Idle => {}
             State::Checking => note(0, "Checking for updates ..."),
-            State::UpToDate => note(0, &format!("Up to date  ({})", cvr_host::RELEASE)),
+            State::UpToDate => note(0, &format!("Up to date  (v{})", version())),
             State::Available { tag, size, .. } => {
-                title(&format!("UPDATE {tag} AVAILABLE"), COL_ACCENT);
+                title(&format!("UPDATE {} AVAILABLE", name(&tag)), COL_ACCENT);
                 let mb = if size > 0 { format!("  ({:.0} MB)", size as f64 / 1048576.0) } else { String::new() };
-                note(px(26), &format!("Install it now?{mb} The game closes and starts again."));
+                note(px(26), &format!("Install it now?{mb} The game closes and its installer opens."));
             }
             State::Downloading { tag, got, size } => {
-                title(&format!("DOWNLOADING {tag}"), COL_ACCENT);
+                title(&format!("DOWNLOADING {}", name(&tag)), COL_ACCENT);
                 let track = line(px(32), px(10));
                 rounded(dc, &track, px(5), COL_SURFACE, COL_BORDER);
                 let share = if size > 0 { (got as f64 / size as f64).clamp(0.0, 1.0) } else { 0.0 };
@@ -1634,8 +1474,8 @@ unsafe fn paint_update(dc: HDC) {
                 note(px(48), &format!("{:.0}%    {:.1} / {:.1} MB", share * 100.0, mb(got), mb(size)));
             }
             State::Installing { tag } => {
-                title(&format!("INSTALLING {tag}"), COL_ACCENT);
-                note(px(26), "The game closes; the update window installs and starts it again.");
+                title(&format!("INSTALLING {}", name(&tag)), COL_ACCENT);
+                note(px(26), "The game closes; its installer takes over.");
             }
             State::Failed(why) => {
                 title("UPDATE FAILED", COL_MUTED);
@@ -1679,7 +1519,9 @@ unsafe fn update_changed(hwnd: HWND) {
                 ShowWindow(b, if offer { SW_SHOW } else { SW_HIDE });
             }
         }
-        InvalidateRect(hwnd, &RC_UPDATE.get(), 0);
+        // the notice's height follows what it shows: the buttons under it move
+        layout(hwnd, IsWindowVisible(hwnd) != 0);
+        InvalidateRect(hwnd, core::ptr::null(), 0);
     }
 }
 
@@ -1728,6 +1570,23 @@ unsafe fn draw_start_desktop(d: &DRAWITEMSTRUCT) {
         }
         let ink = if hot || down || focus { COL_ACCENT } else { COL_TEXT };
         text(d.hDC, &wide("START DESKTOP"), d.rcItem, FONT_BUTTON.get(), ink, DT_CENTER | DT_VCENTER | DT_SINGLELINE, px(1));
+    }
+}
+
+/// The options header: a field-like row with its title and a chevron, pointing up while the section is open.
+unsafe fn draw_options(d: &DRAWITEMSTRUCT) {
+    // SAFETY: the button's DC for this paint.
+    unsafe {
+        FillRect(d.hDC, &d.rcItem, BRUSH_BG.get());
+        let (hot, focus) = (HOT.get() == d.hwndItem, d.itemState & ODS_FOCUS != 0);
+        let border = if focus { COL_ACCENT } else if hot { COL_BORDER_HOT } else { COL_BORDER };
+        rounded(d.hDC, &d.rcItem, px(6), if hot { COL_SURFACE_HOT } else { COL_SURFACE }, border);
+        let mut title = d.rcItem;
+        title.left += px(14);
+        title.right -= px(40);
+        text(d.hDC, &wide("Options"), title, FONT_BODY.get(), COL_TEXT, DT_LEFT | DT_VCENTER | DT_SINGLELINE, 0);
+        let cy = (d.rcItem.top + d.rcItem.bottom) / 2;
+        chevron(d.hDC, d.rcItem.right - px(20), cy, OPTIONS_OPEN.get(), if focus { COL_ACCENT } else { COL_MUTED });
     }
 }
 
@@ -1892,6 +1751,93 @@ unsafe fn draw_list_item(d: &DRAWITEMSTRUCT) {
     }
 }
 
+/// The update notice's height for what it shows: one line, or the offer with its buttons (and the download's bar, and
+/// what came of it), so the window changes size once when an update turns up.
+fn update_height() -> i32 {
+    use crate::updater::State;
+    match crate::updater::state() {
+        State::Idle => 0,
+        State::Checking | State::UpToDate => px(20),
+        _ => px(92),
+    }
+}
+
+/// Places the option controls under their header (shown only while the section is open), the update's notice under
+/// them and the start buttons at the bottom, and sets the client height to end below the buttons. With `resize` (the
+/// window is up) the window takes that height, kept inside its monitor's work area; at creation cvr_launcher_show
+/// sizes it.
+unsafe fn layout(hwnd: HWND, resize: bool) {
+    // SAFETY: the launcher's own window and controls.
+    unsafe {
+        let margin = px(28);
+        let right = CLIENT_W.get() - margin;
+        let open = OPTIONS_OPEN.get();
+        let show = if open { SW_SHOWNA } else { SW_HIDE };
+        let flags = SWP_NOZORDER | SWP_NOACTIVATE;
+        let mut y = OPTIONS_BOTTOM.get() + if open { px(14) } else { 0 };
+        let switch = |h: HWND, y: &mut i32| {
+            SetWindowPos(h, null_mut(), margin, *y, right - margin, px(42), flags);
+            ShowWindow(h, show);
+            if open {
+                *y += px(42) + px(10);
+            }
+        };
+        for h in [H_LOBBY.get(), H_INTERFACE.get(), H_PHYSICS.get(), H_PLANE.get()] {
+            switch(h, &mut y);
+        }
+        for (label, combo) in [(&RC_LABEL_MONITOR, H_MONITOR.get()), (&RC_LABEL_MENU_CALL, H_MENU_CALL.get())] {
+            if open {
+                y += px(6);
+                label.set(RECT { left: margin, top: y, right, bottom: y + px(18) });
+                y += px(26);
+                SetWindowPos(combo, null_mut(), margin, y, 0, 0, flags | SWP_NOSIZE);
+                let mut r = NO_RECT;
+                GetWindowRect(combo, &mut r);
+                y += (r.bottom - r.top) + px(14);
+            } else {
+                label.set(NO_RECT);
+            }
+            ShowWindow(combo, show);
+        }
+        for h in [H_UPDATES.get(), H_VERBOSE.get(), H_DEBUG.get()] {
+            switch(h, &mut y);
+        }
+        y += if open { px(14) } else { px(24) };
+        let notice = update_height();
+        if notice > 0 {
+            RC_UPDATE.set(RECT { left: margin, top: y, right, bottom: y + notice });
+            let offer_top = y + px(54);
+            SetWindowPos(H_UPDATE_INSTALL.get(), null_mut(), margin, offer_top, px(170), px(34), flags);
+            SetWindowPos(H_UPDATE_LATER.get(), null_mut(), margin + px(182), offer_top, px(110), px(34), flags);
+            y += notice + px(18);
+        } else {
+            RC_UPDATE.set(NO_RECT);
+        }
+        // START IN VR and START DESKTOP side by side
+        let split = (margin + right) / 2;
+        SetWindowPos(H_START.get(), null_mut(), margin, y, split - px(5) - margin, px(48), flags);
+        SetWindowPos(H_START_DESKTOP.get(), null_mut(), split + px(5), y, right - split - px(5), px(48), flags);
+        CLIENT_H.set(y + px(48) + px(28));
+        if !resize {
+            return;
+        }
+        let mut rc = RECT { left: 0, top: 0, right: CLIENT_W.get(), bottom: CLIENT_H.get() };
+        let (style, extended) = (GetWindowLongPtrW(hwnd, GWL_STYLE) as u32, GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32);
+        AdjustWindowRectExForDpi(&mut rc, style, 0, extended, DPI.get());
+        let mut window = NO_RECT;
+        GetWindowRect(hwnd, &mut window);
+        let height = rc.bottom - rc.top;
+        let mut top = window.top;
+        let mut monitor = core::mem::zeroed::<MONITORINFO>();
+        monitor.cbSize = size_of::<MONITORINFO>() as u32;
+        if GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut monitor) != 0 {
+            top = top.min(monitor.rcWork.bottom - height).max(monitor.rcWork.top);
+        }
+        SetWindowPos(hwnd, null_mut(), window.left, top, window.right - window.left, height, flags);
+        InvalidateRect(hwnd, core::ptr::null(), 0);
+    }
+}
+
 unsafe fn start_vr(hwnd: HWND) {
     let Some(rt) = rt() else { return };
     // SAFETY: the launcher's own window and controls.
@@ -1905,12 +1851,9 @@ unsafe fn start_vr(hwnd: HWND) {
             crate::launcher::MENU_CALL.store(crate::launcher::parse_menu_call(call), Ordering::Relaxed);
         }
         (rt.set_modes)(1, PLANE_ON.get() as i32);
-        // a field still being typed in counts as taken
-        let focus = GetFocus();
-        if !focus.is_null() && (focus == H_EDIT_W.get() || focus == H_EDIT_H.get() || focus == H_EDIT_ASPECT.get()) {
-            commit_field(focus);
-        }
         let checked = |h: HWND| (send(h, BM_GETCHECK, 0, 0) == BST_CHECKED as LRESULT) as i32;
+        // before the debug switch, whose gate applies it
+        crate::launcher::VERBOSE_LOG.store(checked(H_VERBOSE.get()), Ordering::Relaxed);
         (rt.set_debug)(checked(H_DEBUG.get()));
         (rt.set_lobby)(checked(H_LOBBY.get()));
         (rt.set_interface)(checked(H_INTERFACE.get()));
@@ -1930,6 +1873,16 @@ unsafe fn start_vr(hwnd: HWND) {
             (rt.set_custom_resolution)(1);
             (rt.set_window_resolution)(RES_W.get(), RES_H.get());
         }
+        // one line naming what was written: a setting that silently did not take was this launcher's failure once
+        let res = selected_resolution();
+        log(&format!(
+            "Launcher: applied hmd_type={} resolution={}x{}{} verbose log={}\n",
+            selected_hmd().map_or(-1, |h| h.mhd_type),
+            res.map_or(RES_W.get(), |r| r.width),
+            res.map_or(RES_H.get(), |r| r.height),
+            if res.is_some() { "" } else { " (custom)" },
+            checked(H_VERBOSE.get())
+        ));
         RESTORE_GAME_FOCUS.set(GetForegroundWindow() == hwnd);
         DestroyWindow(hwnd);
     }
@@ -1962,36 +1915,31 @@ unsafe fn create(hwnd: HWND) {
         HOT.set(null_mut());
 
         let margin = px(28);
-        CLIENT_W.set(px(820));
-        let right = px(392);
+        CLIENT_W.set(px(420));
+        let right = CLIENT_W.get() - margin;
         let field_w = right - margin;
-        let feature_left = px(440);
-        let feature_right = CLIENT_W.get() - margin;
         let mut y = px(26);
-        RC_TITLE.set(RECT {
-            left: margin,
-            top: y,
-            right,
-            bottom: y + px(38),
-        });
-        RC_SUB.set(RECT {
-            left: margin,
-            top: y + px(44),
-            right,
-            bottom: y + px(84),
-        });
-        // the update's corner: the right column's head, above the rule
-        RC_UPDATE.set(RECT { left: feature_left, top: y, right: feature_right, bottom: y + px(92) });
-        let offer_top = y + px(54);
-        H_UPDATE_INSTALL.set(make_button(hwnd, ID_BUTTON_UPDATE, "Install", RECT { left: feature_left, top: offer_top, right: feature_left + px(170), bottom: offer_top + px(34) }));
-        H_UPDATE_LATER.set(make_button(hwnd, ID_BUTTON_LATER, "Later", RECT { left: feature_left + px(182), top: offer_top, right: feature_left + px(292), bottom: offer_top + px(34) }));
-        ShowWindow(H_UPDATE_INSTALL.get(), SW_HIDE);
-        ShowWindow(H_UPDATE_LATER.get(), SW_HIDE);
-        y += px(98);
+        if GDIPLUS.get() != 0 && LOGO.get().is_null() {
+            LOGO.set(load_logo());
+        }
+        let (logo_w, logo_h) = if LOGO.get().is_null() { (0, 0) } else { logo_size(LOGO.get()) };
+        if logo_w > 0 {
+            // the picture is the title: the description follows it
+            let h = MulDiv(field_w, logo_h, logo_w);
+            RC_LOGO.set(RECT { left: margin, top: y, right, bottom: y + h });
+            RC_TITLE.set(NO_RECT);
+            y += h + px(14);
+        } else {
+            RC_LOGO.set(NO_RECT);
+            RC_TITLE.set(RECT { left: margin, top: y, right, bottom: y + px(38) });
+            y += px(44);
+        }
+        RC_SUB.set(RECT { left: margin, top: y, right, bottom: y + px(40) });
+        y += px(54);
         RC_RULE.set(RECT {
             left: margin,
             top: y,
-            right: feature_right,
+            right,
             bottom: y + 1,
         });
         y += px(22);
@@ -2058,25 +2006,7 @@ unsafe fn create(hwnd: HWND) {
             core::ptr::null(),
         ));
         H_RES_UP.set(make_button(hwnd, ID_BUTTON_RES_UP, "+", RECT { left: right - step_w, top: y, right, bottom: y + row_h }));
-        y += row_h + px(12);
-        // WIDTH   HEIGHT   ASPECT: captions over borderless edits in painted frames
-        let (gap, frame_h) = (px(12), px(34));
-        let col_w = (field_w - 2 * gap) / 3;
-        let col_x = [margin, margin + col_w + gap, right - col_w];
-        RC_CAP_W.set(RECT { left: col_x[0], top: y, right: col_x[0] + col_w, bottom: y + px(16) });
-        RC_CAP_H.set(RECT { left: col_x[1], top: y, right: col_x[1] + col_w, bottom: y + px(16) });
-        RC_CAP_ASPECT.set(RECT { left: col_x[2], top: y, right: col_x[2] + col_w, bottom: y + px(16) });
-        y += px(22);
-        RC_FRAME_W.set(RECT { left: col_x[0], top: y, right: col_x[0] + col_w, bottom: y + frame_h });
-        RC_FRAME_H.set(RECT { left: col_x[1], top: y, right: col_x[1] + col_w, bottom: y + frame_h });
-        RC_FRAME_ASPECT.set(RECT { left: col_x[2], top: y, right: col_x[2] + col_w, bottom: y + frame_h });
-        H_EDIT_W.set(make_edit(hwnd, ID_EDIT_WIDTH, RC_FRAME_W.get()));
-        H_EDIT_H.set(make_edit(hwnd, ID_EDIT_HEIGHT, RC_FRAME_H.get()));
-        H_EDIT_ASPECT.set(make_edit(hwnd, ID_EDIT_ASPECT, RC_FRAME_ASPECT.get()));
-        if !own_sizes_allowed() {
-            send(H_EDIT_ASPECT.get(), EM_SETREADONLY, 1, 0);
-        }
-        y += frame_h + px(8);
+        y += row_h + px(8);
         RC_NOTE.set(RECT { left: margin, top: y, right, bottom: y + px(18) });
         y += px(18) + px(18);
 
@@ -2086,27 +2016,21 @@ unsafe fn create(hwnd: HWND) {
         REF_CUSTOM.set((rt.custom_resolution)() != 0);
         populate_resolution_combo(hmd_sel as i32);
 
-        // Independent feature switches retain each feature's detailed preferences.
-        let mut fy = px(146);
-        RC_FEATURES.set(RECT { left: feature_left, top: fy, right: feature_right, bottom: fy + px(18) });
-        fy += px(30);
+        // The options header, then its controls (placed by layout). Independent feature switches retain each feature's
+        // detailed preferences.
+        H_OPTIONS.set(make_button(hwnd, ID_BUTTON_OPTIONS, "Options", RECT { left: margin, top: y, right, bottom: y + px(40) }));
+        OPTIONS_BOTTOM.set(y + px(40));
+        OPTIONS_OPEN.set(false);
         LOBBY_ON.set((rt.lobby)() != 0);
         INTERFACE_ON.set((rt.interface)() != 0);
         PHYSICS_ON.set((rt.hand_physics)() != 0);
         PLANE_ON.set((rt.weapon_plane)() != 0);
-        let feature = |id: i32, label: &str, fy: i32| {
-            make_button(hwnd, id, label, RECT { left: feature_left, top: fy, right: feature_right, bottom: fy + px(48) })
-        };
-        H_LOBBY.set(feature(ID_CHECK_LOBBY, "VR Lobby", fy));
-        fy += px(58);
-        H_INTERFACE.set(feature(ID_CHECK_INTERFACE, "VR Interface", fy));
-        fy += px(58);
-        H_PHYSICS.set(feature(ID_CHECK_PHYSICS, "Hand physics", fy));
-        fy += px(58);
-        feature(ID_CHECK_PLANE, "Weapon plane", fy);
-        fy += px(64);
-        RC_LABEL_MONITOR.set(RECT { left: feature_left, top: fy, right: feature_right, bottom: fy + px(18) });
-        H_MONITOR.set(make_combo(hwnd, ID_COMBO_MONITOR, feature_left, fy + px(26), feature_right - feature_left));
+        let option = |id: i32, label: &str| make_button(hwnd, id, label, RECT { left: margin, top: 0, right, bottom: px(42) });
+        H_LOBBY.set(option(ID_CHECK_LOBBY, "VR Lobby"));
+        H_INTERFACE.set(option(ID_CHECK_INTERFACE, "VR Interface"));
+        H_PHYSICS.set(option(ID_CHECK_PHYSICS, "Hand physics"));
+        H_PLANE.set(option(ID_CHECK_PLANE, "Weapon plane"));
+        H_MONITOR.set(make_combo(hwnd, ID_COMBO_MONITOR, margin, 0, field_w));
         // The item's index is monitor_output: the same three pictures again in an ordinary window (desktop_window.rs).
         for label in ["Default", "Left eye", "Right eye", "Default (Windowed)", "Left eye (Windowed)", "Right eye (Windowed)"] {
             let label = wide(label);
@@ -2115,45 +2039,32 @@ unsafe fn create(hwnd: HWND) {
         send(H_MONITOR.get(), CB_SETCURSEL, crate::launcher::MONITOR_OUTPUT.load(Ordering::Relaxed) as WPARAM, 0);
         size_list(H_MONITOR.get());
         // the VR menu's call, under the monitor's output
-        let mut r = NO_RECT;
-        GetWindowRect(H_MONITOR.get(), &mut r);
-        fy += px(26) + (r.bottom - r.top) + px(20);
-        RC_LABEL_MENU_CALL.set(RECT { left: feature_left, top: fy, right: feature_right, bottom: fy + px(18) });
-        H_MENU_CALL.set(make_combo(hwnd, ID_COMBO_MENU_CALL, feature_left, fy + px(26), feature_right - feature_left));
+        H_MENU_CALL.set(make_combo(hwnd, ID_COMBO_MENU_CALL, margin, 0, field_w));
         for label in MENU_CALL_OPTIONS {
             let label = wide(label);
             send(H_MENU_CALL.get(), CB_ADDSTRING, 0, label.as_ptr() as LPARAM);
         }
         send(H_MENU_CALL.get(), CB_SETCURSEL, crate::launcher::MENU_CALL.load(Ordering::Relaxed) as WPARAM, 0);
         size_list(H_MENU_CALL.get());
-        let mut mr = NO_RECT;
-        GetWindowRect(H_MENU_CALL.get(), &mut mr);
-        let right_y = fy + px(26) + (mr.bottom - mr.top) + px(24);
-
+        UPDATES_ON.set(crate::launcher::CHECK_UPDATES.load(Ordering::Relaxed) != 0);
+        H_UPDATES.set(option(ID_CHECK_UPDATES, "Check for updates"));
+        // not saved: off at every launch
+        VERBOSE_ON.set(false);
+        H_VERBOSE.set(option(ID_CHECK_VERBOSE, "Verbose log"));
         // Master switch for every probe, census and dump in the mod (cvr_host::debug_gate). Off is the normal way to
         // play: on, the log grows by tens of MB and the frame time with it, because probes like SightAxisProbe take a
         // mutex thousands of times a frame.
         DEBUG_ON.set((rt.debug)() != 0);
-        H_DEBUG.set(make_button(
-            hwnd,
-            ID_CHECK_DEBUG,
-            "Debug mode",
-            RECT {
-                left: margin,
-                top: y,
-                right,
-                bottom: y + px(42),
-            },
-        ));
-        y += px(42) + px(12);
-        UPDATES_ON.set(crate::launcher::CHECK_UPDATES.load(Ordering::Relaxed) != 0);
-        H_UPDATES.set(make_button(hwnd, ID_CHECK_UPDATES, "Check for updates", RECT { left: margin, top: y, right, bottom: y + px(42) }));
-        y += px(42) + px(24);
+        H_DEBUG.set(option(ID_CHECK_DEBUG, "Debug mode"));
+        // the update's offer, shown while there is one (update_changed)
+        H_UPDATE_INSTALL.set(make_button(hwnd, ID_BUTTON_UPDATE, "Install", NO_RECT));
+        H_UPDATE_LATER.set(make_button(hwnd, ID_BUTTON_LATER, "Later", NO_RECT));
+        ShowWindow(H_UPDATE_INSTALL.get(), SW_HIDE);
+        ShowWindow(H_UPDATE_LATER.get(), SW_HIDE);
 
-        let (button_top, button_bottom) = (y.max(right_y), y.max(right_y) + px(48));
-        H_START.set(make_button(hwnd, ID_BUTTON_START, "Start Game", RECT { left: margin, top: button_top, right, bottom: button_bottom }));
-        H_START_DESKTOP.set(make_button(hwnd, ID_BUTTON_START_DESKTOP, "Start Desktop", RECT { left: feature_left, top: button_top, right: feature_right, bottom: button_bottom }));
-        CLIENT_H.set(button_bottom + px(28));
+        H_START.set(make_button(hwnd, ID_BUTTON_START, "Start Game", NO_RECT));
+        H_START_DESKTOP.set(make_button(hwnd, ID_BUTTON_START_DESKTOP, "Start Desktop", NO_RECT));
+        layout(hwnd, false);
         crate::updater::attach(hwnd);
         if UPDATES_ON.get() {
             crate::updater::start_check(hwnd);
@@ -2201,6 +2112,8 @@ unsafe extern "system" fn launcher_wnd_proc(
                         ID_CHECK_INTERFACE => draw_switch(d, on(&INTERFACE_ON), "VR Interface", "SAO menu, shops and storage in VR."),
                         ID_CHECK_PHYSICS => draw_switch(d, on(&PHYSICS_ON), "Hand physics", "Collisions, object/NPC grabs and climbing."),
                         ID_CHECK_UPDATES => draw_switch(d, on(&UPDATES_ON), "Check for updates", "Look for a new release when the launcher opens."),
+                        ID_CHECK_VERBOSE => draw_switch(d, on(&VERBOSE_ON), "Verbose log", "A detailed log, no probes. Off at every launch."),
+                        ID_BUTTON_OPTIONS => draw_options(d),
                         ID_BUTTON_UPDATE => draw_offer_button(d, "INSTALL", true),
                         ID_BUTTON_LATER => draw_offer_button(d, "LATER", false),
                         ID_BUTTON_RES_DOWN | ID_BUTTON_RES_UP => draw_step(d, d.CtlID as i32 == ID_BUTTON_RES_UP),
@@ -2212,14 +2125,6 @@ unsafe extern "system" fn launcher_wnd_proc(
             WM_CTLCOLORLISTBOX => {
                 let dc = wparam as HDC;
                 SetTextColor(dc, COL_TEXT);
-                SetBkColor(dc, COL_SURFACE);
-                return BRUSH_SURFACE.get() as LRESULT;
-            }
-            WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC => {
-                // the size fields (a read-only one sends the STATIC message): the frame's colour, muted when read-only
-                let dc = wparam as HDC;
-                let read_only = GetWindowLongPtrW(lparam as HWND, GWL_STYLE) & ES_READONLY as isize != 0;
-                SetTextColor(dc, if read_only { COL_MUTED } else { COL_TEXT });
                 SetBkColor(dc, COL_SURFACE);
                 return BRUSH_SURFACE.get() as LRESULT;
             }
@@ -2265,13 +2170,19 @@ unsafe extern "system" fn launcher_wnd_proc(
                     DeleteObject(BRUSH_SURFACE.get());
                     BRUSH_SURFACE.set(null_mut());
                 }
+                // before GDI+ shuts down, which cvr_launcher_show does once the window is gone
+                if !LOGO.get().is_null() {
+                    gp::GdipDisposeImage(LOGO.get().cast());
+                    LOGO.set(null_mut());
+                }
                 for h in [
                     &H_HMD, &H_RUNTIME, &H_MONITOR, &H_MENU_CALL, &H_RES, &H_DEBUG, &H_START, &H_START_DESKTOP, &HOT,
-                    &H_RES_DOWN, &H_RES_UP, &H_SLIDER, &H_EDIT_W, &H_EDIT_H, &H_EDIT_ASPECT, &H_LOBBY, &H_INTERFACE,
-                    &H_PHYSICS, &H_UPDATES, &H_UPDATE_INSTALL, &H_UPDATE_LATER,
+                    &H_RES_DOWN, &H_RES_UP, &H_SLIDER, &H_LOBBY, &H_INTERFACE, &H_PHYSICS, &H_PLANE, &H_VERBOSE,
+                    &H_OPTIONS, &H_UPDATES, &H_UPDATE_INSTALL, &H_UPDATE_LATER,
                 ] {
                     h.set(null_mut());
                 }
+                OPTIONS_OPEN.set(false);
                 // a download under way goes with the window
                 crate::updater::detach();
                 SLIDER_DRAG.set(false);
@@ -2279,6 +2190,16 @@ unsafe extern "system" fn launcher_wnd_proc(
             _ => return DefWindowProcW(hwnd, msg, wparam, lparam),
         }
         DefWindowProcW(hwnd, msg, wparam, lparam)
+    }
+}
+
+/// The options header clicked (or Enter on it): the section opens or closes, the window with it.
+unsafe fn toggle_options(hwnd: HWND) {
+    OPTIONS_OPEN.set(!OPTIONS_OPEN.get());
+    // SAFETY: the launcher's own window and controls.
+    unsafe {
+        layout(hwnd, true);
+        InvalidateRect(H_OPTIONS.get(), core::ptr::null(), 0);
     }
 }
 
@@ -2292,7 +2213,7 @@ unsafe fn command(hwnd: HWND, notif: u32, id: i32, lparam: LPARAM) {
         }
         if id == ID_COMBO_RES && notif == CBN_SELCHANGE {
             if let Some(res) = selected_resolution() {
-                set_pick(res.width, res.height, PickFrom::Ladder, 0.0);
+                set_pick(res.width, res.height, PickFrom::Ladder);
             }
             InvalidateRect(hwnd, &RC_LABEL_RES.get(), 0);
         }
@@ -2303,6 +2224,11 @@ unsafe fn command(hwnd: HWND, notif: u32, id: i32, lparam: LPARAM) {
         }
         if (id == ID_BUTTON_RES_DOWN || id == ID_BUTTON_RES_UP) && notif == BN_CLICKED {
             step_pick(if id == ID_BUTTON_RES_UP { 1 } else { -1 });
+        } else if id == ID_BUTTON_OPTIONS && notif == BN_CLICKED {
+            toggle_options(hwnd);
+        } else if id == ID_CHECK_VERBOSE && notif == BN_CLICKED {
+            VERBOSE_ON.set(!VERBOSE_ON.get());
+            InvalidateRect(H_VERBOSE.get(), core::ptr::null(), 0);
         } else if id == ID_CHECK_PLANE && notif == BN_CLICKED {
             PLANE_ON.set(!PLANE_ON.get());
             InvalidateRect(GetDlgItem(hwnd, id), core::ptr::null(), 0);
@@ -2344,6 +2270,8 @@ unsafe fn command(hwnd: HWND, notif: u32, id: i32, lparam: LPARAM) {
             let focus = GetFocus();
             if !H_START_DESKTOP.get().is_null() && focus == H_START_DESKTOP.get() {
                 start_desktop(hwnd);
+            } else if !H_OPTIONS.get().is_null() && focus == H_OPTIONS.get() {
+                toggle_options(hwnd);
             } else if !H_UPDATE_INSTALL.get().is_null() && focus == H_UPDATE_INSTALL.get() && IsWindowVisible(focus) != 0 {
                 crate::updater::start_install();
                 update_changed(hwnd);
@@ -2586,7 +2514,8 @@ pub extern "C" fn cvr_launcher_show() {
         }
 
         // Created on the game's monitor, then sized from the client area WM_CREATE laid out at that monitor's DPI.
-        let title = wide("cyberpunk-vr-port");
+        // the one-click installer's version (its MyAppVersion), from cvr_host::RELEASE
+        let title = wide(&format!("CyberPunk 2077 VR v{}", version()));
         let hwnd = CreateWindowExW(
             extended,
             class.as_ptr(),
@@ -2728,6 +2657,9 @@ mod window_tests {
     static VR: AtomicI32 = AtomicI32::new(1);
     static PLANE: AtomicI32 = AtomicI32::new(0);
     static MODE: AtomicI32 = AtomicI32::new(0);
+    /// The own size round 6 sets and saves, for round 7.
+    static OWN_W: AtomicI32 = AtomicI32::new(0);
+    static OWN_H: AtomicI32 = AtomicI32::new(0);
     static DEADLINE: AtomicU64 = AtomicU64::new(0);
     static TIMER: AtomicU64 = AtomicU64::new(0);
     static FAILURE: Mutex<String> = Mutex::new(String::new());
@@ -2815,19 +2747,13 @@ mod window_tests {
             (0..send(combo, CB_GETCOUNT, 0, 0) as i32).map(|i| combo_text(combo, i)).collect()
         }
     }
-    unsafe fn type_field(window: HWND, id: i32, text: &str) {
-        unsafe {
-            let edit = item(window, id);
-            let t = wide(text);
-            SetWindowTextW(edit, t.as_ptr());
-            send(edit, WM_KEYDOWN, VK_RETURN as WPARAM, 0);
-        }
-    }
+    /// A control's window text (the buttons' names).
     unsafe fn field_text(window: HWND, id: i32) -> String {
-        unsafe { window_text(item(window, id)) }
-    }
-    unsafe fn field_int(window: HWND, id: i32) -> i32 {
-        unsafe { field_text(window, id) }.parse().unwrap_or(0)
+        unsafe {
+            let mut text = [0u16; 100];
+            let n = GetWindowTextW(item(window, id), text.as_mut_ptr(), 100).max(0) as usize;
+            String::from_utf16_lossy(&text[..n])
+        }
     }
     unsafe fn click(window: HWND, id: i32) {
         unsafe { send(item(window, id), BM_CLICK, 0, 0) };
@@ -2843,7 +2769,7 @@ mod window_tests {
         unsafe {
             let mut title = [0u16; 100];
             GetWindowTextW(window, title.as_mut_ptr(), 100);
-            check(String::from_utf16_lossy(&title[..title.iter().position(|&c| c == 0).unwrap_or(0)]) == "cyberpunk-vr-port", "Unicode title was truncated")?;
+            check(String::from_utf16_lossy(&title[..title.iter().position(|&c| c == 0).unwrap_or(0)]) == format!("CyberPunk 2077 VR v{}", version()), "Unicode title was truncated")?;
             check(IsWindowVisible(window) != 0 && GetWindowLongPtrW(window, GWL_EXSTYLE) & WS_EX_TOPMOST as isize != 0, "launcher is not visible/topmost")?;
             cvr_launcher_show();
             check(IsWindow(window) != 0, "reentrant request destroyed the active launcher")?;
@@ -2910,56 +2836,59 @@ mod window_tests {
                 }
                 5 => {
                     check(send(item(window, ID_COMBO_HMD), CB_GETCURSEL, 0, 0) == 14 && send(item(window, ID_COMBO_RES), CB_GETCURSEL, 0, 0) == 10, "Reverb G2 selection did not reload")?;
-                    check(field_text(window, ID_EDIT_WIDTH) == "6080" && field_text(window, ID_EDIT_HEIGHT) == "5928", "the size fields do not show the pick")?;
+                    check(RES_W.get() == 6080 && RES_H.get() == 5928, "the pick is not the saved size")?;
                     PostMessageW(window, WM_CLOSE, 0, 0);
                 }
                 6 => {
                     let monitor = item(window, ID_COMBO_MONITOR);
                     check(send(monitor, CB_GETCOUNT, 0, 0) == 6 && send(monitor, CB_GETCURSEL, 0, 0) == 0 && combo_text(monitor, 1) == "Left eye" && combo_text(monitor, 2) == "Right eye" && combo_text(monitor, 3) == "Default (Windowed)" && combo_text(monitor, 4) == "Left eye (Windowed)" && combo_text(monitor, 5) == "Right eye (Windowed)", "monitor choices missing")?;
                     send(monitor, CB_SETCURSEL, 1, 0);
-                    // OWN SIZES (engine stereo): typed sides, a typed aspect, - / +, the slider's keys, the switches
+                    // OWN SIZES (engine stereo): - / +, the slider's keys
                     select_hmd(window, 2); // Quest 3
                     let combo = item(window, ID_COMBO_RES);
                     let ladder = send(combo, CB_GETCOUNT, 0, 0) as i32;
-                    type_field(window, ID_EDIT_WIDTH, "3001");
-                    type_field(window, ID_EDIT_HEIGHT, "2999");
-                    check(field_text(window, ID_EDIT_WIDTH) == "3000" && field_text(window, ID_EDIT_HEIGHT) == "3000", "typed sides were not rounded to multiples of 8")?;
-                    check(send(combo, CB_GETCOUNT, 0, 0) as i32 == ladder + 1 && send(combo, CB_GETCURSEL, 0, 0) as i32 == ladder && combo_text(combo, ladder) == "Custom  3000 x 3000", "an own size is not the combo box's Custom item")?;
-                    type_field(window, ID_EDIT_ASPECT, "16:9");
-                    let (w, h) = (field_int(window, ID_EDIT_WIDTH), field_int(window, ID_EDIT_HEIGHT));
-                    check(w % 8 == 0 && h % 8 == 0 && (f64::from(w) / f64::from(h) - 16.0 / 9.0).abs() < 0.01 && (f64::from(w) * f64::from(h) / 9e6 - 1.0).abs() < 0.02, "a typed aspect did not keep the pixel count")?;
-                    check(field_text(window, ID_EDIT_ASPECT) == "1.7778", "the aspect field does not show the typed aspect")?;
+                    let (w, h) = (RES_W.get(), RES_H.get());
                     click(window, ID_BUTTON_RES_UP);
-                    check(field_int(window, ID_EDIT_WIDTH) == w + 32, "+ did not step the width by 32")?;
+                    check(RES_W.get() == w + 32, "+ did not step the width by 32")?;
+                    check(send(combo, CB_GETCOUNT, 0, 0) as i32 == ladder + 1 && send(combo, CB_GETCURSEL, 0, 0) as i32 == ladder && combo_text(combo, ladder) == format!("Custom  {} x {}", RES_W.get(), RES_H.get()), "an own size is not the combo box's Custom item")?;
                     click(window, ID_BUTTON_RES_DOWN);
-                    check(field_int(window, ID_EDIT_WIDTH) == w, "- did not step the width back")?;
+                    check(RES_W.get() == w && RES_H.get() == h, "- did not step back")?;
                     send(item(window, ID_SLIDER_RES), WM_KEYDOWN, VK_PRIOR as WPARAM, 0);
-                    check(field_int(window, ID_EDIT_WIDTH) > w, "Page Up on the slider did not grow the size")?;
-                    let (sw, sh) = (field_int(window, ID_EDIT_WIDTH), field_int(window, ID_EDIT_HEIGHT));
-                    check((f64::from(sw) / f64::from(sh) - 16.0 / 9.0).abs() < 0.01, "the slider did not keep the aspect")?;
+                    check(RES_W.get() > w, "Page Up on the slider did not grow the size")?;
+                    check((f64::from(RES_W.get()) / f64::from(RES_H.get()) - f64::from(w) / f64::from(h)).abs() < 0.01, "the slider did not keep the aspect")?;
                     // a ladder entry picked again: the Custom item goes
                     send(combo, CB_SETCURSEL, 4, 0);
                     send(window, WM_COMMAND, (CBN_SELCHANGE as usize) << 16 | ID_COMBO_RES as usize, combo as LPARAM);
-                    check(send(combo, CB_GETCOUNT, 0, 0) as i32 == ladder && field_text(window, ID_EDIT_WIDTH) == "2648", "a ladder pick did not replace the own size")?;
-                    type_field(window, ID_EDIT_HEIGHT, "2400");
-                    send(item(window, ID_CHECK_LOBBY), BM_SETCHECK, BST_UNCHECKED as WPARAM, 0);
-                    let mut left = NO_RECT;
-                    GetWindowRect(item(window, ID_COMBO_HMD), &mut left);
-                    for id in [ID_CHECK_LOBBY, ID_CHECK_INTERFACE, ID_CHECK_PHYSICS, ID_CHECK_PLANE] {
-                        let toggle = item(window, id);
-                        check(!toggle.is_null(), "feature toggle missing")?;
-                        let mut right_column = NO_RECT;
-                        GetWindowRect(toggle, &mut right_column);
-                        check(right_column.left > left.right, "feature toggle is not in the right column")?;
+                    check(send(combo, CB_GETCOUNT, 0, 0) as i32 == ladder && RES_W.get() == 2648, "a ladder pick did not replace the own size")?;
+                    click(window, ID_BUTTON_RES_UP);
+                    s(&OWN_W, RES_W.get());
+                    s(&OWN_H, RES_H.get());
+                    // THE OPTIONS: closed at launch; once opened every switch and both combo boxes stand under the header
+                    check(IsWindowVisible(item(window, ID_CHECK_LOBBY)) == 0 && IsWindowVisible(item(window, ID_COMBO_MONITOR)) == 0, "the options are open at launch")?;
+                    let closed = CLIENT_H.get();
+                    click(window, ID_BUTTON_OPTIONS);
+                    check(OPTIONS_OPEN.get() && CLIENT_H.get() > closed, "the window did not grow with the options")?;
+                    let mut header = NO_RECT;
+                    GetWindowRect(item(window, ID_BUTTON_OPTIONS), &mut header);
+                    for id in [ID_CHECK_LOBBY, ID_CHECK_INTERFACE, ID_CHECK_PHYSICS, ID_CHECK_PLANE, ID_COMBO_MONITOR, ID_COMBO_MENU_CALL, ID_CHECK_UPDATES, ID_CHECK_VERBOSE, ID_CHECK_DEBUG] {
+                        let control = item(window, id);
+                        check(!control.is_null(), "an option is missing")?;
+                        let mut r = NO_RECT;
+                        GetWindowRect(control, &mut r);
+                        check(IsWindowVisible(control) != 0 && r.top >= header.bottom && r.left == header.left, "an option is not under its header")?;
                     }
+                    send(item(window, ID_CHECK_LOBBY), BM_SETCHECK, BST_UNCHECKED as WPARAM, 0);
                     click(window, ID_CHECK_INTERFACE);
                     click(window, ID_CHECK_PHYSICS);
                     check(!checked(window, ID_CHECK_PLANE), "new installation enabled the weapon plane")?;
                     click(window, ID_CHECK_PLANE);
+                    check(!checked(window, ID_CHECK_VERBOSE), "the verbose log is on at launch")?;
+                    click(window, ID_CHECK_VERBOSE);
                     click(window, ID_BUTTON_START);
-                    check(g(&SAVED_HMD) == 2 && g(&SAVED_W) == 2648 && g(&SAVED_H) == 2400 && g(&CUSTOM) == 1, "an own size was not saved as custom")?;
+                    check(g(&SAVED_HMD) == 2 && g(&SAVED_W) == g(&OWN_W) && g(&SAVED_H) == g(&OWN_H) && g(&CUSTOM) == 1, "an own size was not saved as custom")?;
                     check(g(&LOBBY) == 0 && g(&INTERFACE) == 0 && g(&PHYSICS) == 0, "feature switches were not saved")?;
                     check(g(&VR) == 1 && g(&PLANE) == 1, "VR or weapon-plane selection lost")?;
+                    check(crate::launcher::VERBOSE_LOG.load(Ordering::Relaxed) == 1, "the verbose log was not handed on")?;
                 }
                 7 => {
                     check(send(item(window, ID_COMBO_MONITOR), CB_GETCURSEL, 0, 0) == 1, "left eye did not reload")?;
@@ -2967,21 +2896,22 @@ mod window_tests {
                     // the own size reloads as the Custom item; without engine stereo it lands on the ladder
                     let combo = item(window, ID_COMBO_RES);
                     let count = send(combo, CB_GETCOUNT, 0, 0);
-                    check(combo_text(combo, send(combo, CB_GETCURSEL, 0, 0) as i32) == "Custom  2648 x 2400" && count == 11, "the own size did not reload")?;
+                    check(combo_text(combo, send(combo, CB_GETCURSEL, 0, 0) as i32) == format!("Custom  {} x {}", g(&OWN_W), g(&OWN_H)) && count == 11, "the own size did not reload")?;
+                    check(!checked(window, ID_CHECK_VERBOSE) && !OPTIONS_OPEN.get(), "the verbose log or the open options were kept")?;
                     for id in [ID_CHECK_LOBBY, ID_CHECK_INTERFACE, ID_CHECK_PHYSICS] {
                         check(!checked(window, id), "feature switch did not reload")?;
                     }
                     s(&STEREO, 0);
                     select_hmd(window, 2);
-                    type_field(window, ID_EDIT_WIDTH, "3000");
-                    let (w, h) = (field_int(window, ID_EDIT_WIDTH), field_int(window, ID_EDIT_HEIGHT));
-                    check(presets::snap(2, w, h, false).is_none(), "without engine stereo a typed size left the ladder")?;
+                    click(window, ID_BUTTON_RES_UP);
+                    check(presets::snap(2, RES_W.get(), RES_H.get(), false).is_none(), "without engine stereo a step left the ladder")?;
                     s(&STEREO, 1);
                     for id in [ID_CHECK_LOBBY, ID_CHECK_INTERFACE, ID_CHECK_PHYSICS] {
                         send(item(window, id), BM_SETCHECK, BST_CHECKED as WPARAM, 0);
                     }
                     click(window, ID_BUTTON_START);
                     check(g(&CUSTOM) == 0 && g(&LOBBY) == 1 && g(&INTERFACE) == 1 && g(&PHYSICS) == 1, "feature re-enable was not saved")?;
+                    check(crate::launcher::VERBOSE_LOG.load(Ordering::Relaxed) == 0, "the verbose log stayed on")?;
                 }
                 8 => {
                     check(send(item(window, ID_COMBO_MONITOR), CB_GETCURSEL, 0, 0) == 2, "right eye did not reload")?;

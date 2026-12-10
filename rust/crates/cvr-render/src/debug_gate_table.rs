@@ -307,4 +307,10 @@ pub extern "C" fn ApplyLauncherDebugGate() {
     let on = crate::vr_core_settings::GetLauncherDebug() != 0;
     // SAFETY: every address is a live 32-bit export of this DLL; the verbose channel is the C++ half's.
     unsafe { cvr_host::debug_gate::apply(&flags, on, crate::vr_core_settings::verbose_log_ptr()) };
+    // the launcher's "Verbose log" (fork): the detailed log without the probes
+    if !on && cvr_settings::launcher::VERBOSE_LOG.load(core::sync::atomic::Ordering::Relaxed) != 0 {
+        // SAFETY: the C++ half's volatile int.
+        unsafe { crate::vr_core_settings::verbose_log_ptr().write_volatile(1) };
+        cvr_host::log!("Debug gate: the launcher's verbose log is on\n");
+    }
 }

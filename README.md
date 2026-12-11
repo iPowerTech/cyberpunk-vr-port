@@ -172,6 +172,9 @@ Each hand is independent: hold the wheel with one and keep a gun in the other.
 - **Upscalers per eye** — DLSS, DLAA, FSR 2 / 3 / 4 and XeSS, each eye with its own history; ray tracing works in
   both eyes. Experimental DLSS 5 Neural Rendering on each eye (RTX GPU, driver 616.64 or newer; the runtime comes
   in the package).
+- **DFR: foveated Neural Rendering** — DLSS 5 NR only on a region of each eye that follows your gaze (eye tracking;
+  without it the region stays on the lens axis), the rest of the eye keeps the game's DLSS picture: less GPU time for
+  the neural render. Region size, edge blend and gaze smoothing in the **DFR** page of the F10 overlay and the VR menu.
 - **GPU savers** — shared sun shadows
 - **Everything in stereo** — braindances, surveillance cameras, turrets, the Basilisk, sniper nests, third-person and
   external vehicle cameras.

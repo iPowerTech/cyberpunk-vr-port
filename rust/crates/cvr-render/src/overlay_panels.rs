@@ -2605,6 +2605,72 @@ showing its frames costs next to computing them. Extrapolation makes none. Not s
     changed
 }
 
+/// The fork's DFR page (dynamic foveated rendering): the neural render on a region of each eye (dfr.rs).
+fn draw_live_controls_dfr(st: &mut LiveControlsUiState) -> bool {
+    use cvr_settings::fork_controls::DFR_NR_SIZE_MIN;
+    let fork = &mut st.fork;
+    let mut changed = false;
+    crate::vr_widgets::section(c"FOVEATED NEURAL RENDER");
+    ui::text_wrapped(
+        c"DLSS 5 Neural Render only on a region of each eye, where the eye looks (or on the lens axis); the rest of the eye keeps the game's DLSS picture. Less GPU time and video memory for the neural render. It is switched on in the DLSS5-NR page.",
+        &[],
+    );
+    changed |= checkbox_int(c"Foveated NR", &mut fork.dfr_nr);
+    ui::tooltip(c"Off: the neural render on the whole eye, as before.");
+    ui::begin_disabled(fork.dfr_nr == 0);
+    changed |= checkbox_int(c"Follow the gaze", &mut fork.dfr_nr_gaze);
+    ui::tooltip(c"The region moves to where the eye looks (eye tracking). Off, or without eye tracking: it stays on the lens axis.");
+    if fork.dfr_nr_gaze != 0 {
+        ui::text_disabled(eye_gaze_status_text(crate::eye_gaze::get_status().state), &[]);
+    }
+    ui::begin_disabled(fork.dfr_nr_gaze == 0);
+    changed |= checkbox_int(c"Smooth gaze movement", &mut fork.dfr_nr_gaze_smooth);
+    ui::tooltip(c"The region stays still while the eye rests on a point, so the eye tracker's small\nmovements no longer shake it; when the eye looks elsewhere it glides there.\nOff: the region follows every small movement of the eye.");
+    ui::begin_disabled(fork.dfr_nr_gaze_smooth == 0);
+    changed |= ui::slider_float(c"Smoothing", &mut fork.dfr_nr_gaze_smoothing, 0.0, 100.0, c"%.0f %%");
+    ui::tooltip(c"Higher: the region keeps stiller and follows the eye a little later.\nLower: it follows sooner and moves more. Applies at once.");
+    ui::end_disabled();
+    ui::end_disabled();
+    changed |= ui::slider_float(c"Region width", &mut fork.dfr_nr_width, DFR_NR_SIZE_MIN, 100.0, c"%.0f %%");
+    ui::tooltip(c"The region's size in percent of the eye. A new size applies one second after the slider\nstops: the neural render is made again for it (a short pause, its history starts again).");
+    changed |= ui::slider_float(c"Region height", &mut fork.dfr_nr_height, DFR_NR_SIZE_MIN, 100.0, c"%.0f %%");
+    ui::tooltip(c"The region's size in percent of the eye. A new size applies one second after the slider\nstops: the neural render is made again for it (a short pause, its history starts again).");
+    changed |= ui::slider_float(c"Edge blend", &mut fork.dfr_nr_feather, 0.0, 100.0, c"%.0f %%");
+    ui::tooltip(c"How far into the region the neural render fades in from its border, in percent of the way\nto its centre: 0 = a hard edge. Applies at once.");
+    ui::end_disabled();
+    ui::separator();
+    let s = crate::neural_render::dfr_status();
+    if !s.enabled {
+        ui::text_colored([1.0, 0.8, 0.35, 1.0], c"The neural render is off: switch it on in the DLSS5-NR page.", &[]);
+    } else if !s.running {
+        ui::text_disabled(c"The neural render is not running yet.", &[]);
+    } else {
+        for (eye, name) in [c"Left", c"Right"].iter().enumerate() {
+            let [w, h, ew, eh] = s.areas[eye];
+            let share = if ew != 0 && eh != 0 { 100.0 * f64::from(w) * f64::from(h) / (f64::from(ew) * f64::from(eh)) } else { 0.0 };
+            ui::text(
+                c"%s eye: NR on %u x %u of %u x %u (%.0f %% of the pixels), GPU %.2f ms a pass",
+                &[
+                    Arg::S(name.as_ptr()),
+                    Arg::U(w.into()),
+                    Arg::U(h.into()),
+                    Arg::U(ew.into()),
+                    Arg::U(eh.into()),
+                    Arg::F(share),
+                    Arg::F(s.gpu_ms[eye].into()),
+                ],
+            );
+        }
+        ui::tooltip(c"The GPU time of each eye's neural render (encode, model, decode), averaged over a second.");
+        ui::text(
+            c"Region moves a second: %u / %u, NR restarted by them: %u / %u (left / right)",
+            &[Arg::U(s.moves[0].into()), Arg::U(s.moves[1].into()), Arg::U(s.restarts[0].into()), Arg::U(s.restarts[1].into())],
+        );
+        ui::tooltip(c"How often each eye's region moved in the last second, and how many of those moves started\nthe neural render's history again (a moment of the game's picture, then the neural one): 0 is right.");
+    }
+    changed
+}
+
 // ---- the live controls: HUD ----------------------------------------------------------------------------------------
 
 /// The HUD section's element combo: `static int element=10;` (the minimap).
@@ -3576,7 +3642,7 @@ OFF: the symmetric frustum sized to the widest half-angle.",
 
 /// DrawLiveControls (Overlay/OverlayInternal.hpp): recenter and save, then the sections -- all of them as tabs
 /// (`section` < 0, the desktop overlay), or the one the VR menu's page asks for (0 GENERAL, 1 FRAMEGEN, 2 HUD,
-/// 3 CONTROLS, 4 STEREO, 5 AVATAR; the fork's 7 DLSS5-NR, 8 FSR3). True when the snapshot changed.
+/// 3 CONTROLS, 4 STEREO, 5 AVATAR; the fork's 7 DLSS5-NR, 8 FSR3, 9 DFR). True when the snapshot changed.
 ///
 /// # Safety
 /// `state` is the panel's LiveControlsUiState; `foveated_editing` is null or writable.
@@ -3659,6 +3725,13 @@ pub unsafe extern "C" fn cvr_draw_live_controls(
             // SAFETY: the caller's snapshot.
             if let Some(st) = unsafe { state.as_mut() } {
                 changed |= draw_live_controls_fsr3(st);
+            }
+            close();
+        }
+        if open(9, c"DFR") {
+            // SAFETY: the caller's snapshot.
+            if let Some(st) = unsafe { state.as_mut() } {
+                changed |= draw_live_controls_dfr(st);
             }
             close();
         }

@@ -4,6 +4,7 @@
 //! When disabled (`xr_eye_tracked_foveation=0`), `resolve_eye_center` returns `None` so fixed foveated DLSS
 //! places its full-resolution centre on `foveated::eye_axis` + user offset identically to `0.2.6`.
 use core::ffi::{c_char, c_void};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::Mutex;
 
 use cvr_crt::{cpp_clamp, format, ptr, scan, Arg};
@@ -373,6 +374,7 @@ struct State {
     last_windows: [FrustumTangents; 2],
     have_last_windows: [bool; 2],
     logged_windows: bool,
+    dfr: DfrSmooth,
 }
 
 impl State {
@@ -396,6 +398,7 @@ impl State {
             last_windows: [FrustumTangents { left: 0.0, right: 0.0, down: 0.0, up: 0.0 }; 2],
             have_last_windows: [false; 2],
             logged_windows: false,
+            dfr: DfrSmooth::new(),
         }
     }
 
@@ -582,7 +585,7 @@ fn tick_with_inputs(
     g.status.valid_samples = xr_snap.valid_samples;
 
     let idle = openxr_idle_state(xr_snap);
-    if g.settings.enabled == 0 {
+    if g.settings.enabled == 0 && !DFR_WANTED.load(Relaxed) {
         g.reset_tracking(idle);
         return;
     }
@@ -695,14 +698,86 @@ fn live_ipd() -> f32 {
     0.064
 }
 
+/// At full strength (the DFR page's smoothing at 100 %): the gaze's easing time (s) and the radius of the circle round
+/// the region's centre the eased gaze may wander in while the region stays still (share of the eye's image). Once
+/// it leaves, the region glides to it with `DFR_GLIDE_TAU_SEC` and stops when it is near again.
+const DFR_SMOOTH_TAU_SEC: f32 = 0.15;
+const DFR_SMOOTH_RADIUS: f32 = 0.05;
+const DFR_GLIDE_TAU_SEC: f32 = 0.05;
+
+/// The DFR region's own easing of the gaze, both eyes together so their regions move as one: an eye resting on a
+/// point leaves its region still (the tracker's small movements no longer shake it), a look elsewhere glides it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct DfrSmooth {
+    /// The eased gaze and the region's centre per physical eye, as `[u, v]` of its rendered image.
+    gaze: [[f32; 2]; 2],
+    centre: [[f32; 2]; 2],
+    moving: bool,
+    last_us: u64,
+    live: bool,
+}
+
+impl DfrSmooth {
+    const fn new() -> Self {
+        Self { gaze: [[0.5; 2]; 2], centre: [[0.5; 2]; 2], moving: false, last_us: 0, live: false }
+    }
+
+    /// `target`: both eyes' gaze now, `None` without one (the next starts where the eye looks). `strength`: 0 to 1,
+    /// 0 the region on the gaze as it is.
+    fn update(&mut self, target: Option<[[f32; 2]; 2]>, now_us: u64, strength: f32) {
+        let Some(target) = target.filter(|t| t.iter().flatten().all(|v| v.is_finite())) else {
+            self.live = false;
+            return;
+        };
+        let strength = if strength.is_finite() { strength.clamp(0.0, 1.0) } else { 0.0 };
+        if !self.live || strength <= 0.0 {
+            *self = Self { gaze: target, centre: target, moving: false, last_us: now_us, live: true };
+            return;
+        }
+        let dt = (now_us.saturating_sub(self.last_us) as f32 * 1e-6).min(0.1);
+        self.last_us = now_us.max(self.last_us);
+        let ease = |tau: f32| if tau > 1e-5 { 1.0 - (-dt / tau).exp() } else { 1.0 };
+        let toward = |from: &mut [[f32; 2]; 2], to: [[f32; 2]; 2], a: f32| {
+            for (f, t) in from.iter_mut().zip(to) {
+                f[0] += (t[0] - f[0]) * a;
+                f[1] += (t[1] - f[1]) * a;
+            }
+        };
+        toward(&mut self.gaze, target, ease(DFR_SMOOTH_TAU_SEC * strength));
+        let off = |s: &Self| {
+            (0..2).map(|e| (s.gaze[e][0] - s.centre[e][0]).hypot(s.gaze[e][1] - s.centre[e][1])).fold(0.0f32, f32::max)
+        };
+        let radius = DFR_SMOOTH_RADIUS * strength;
+        if off(self) > radius {
+            self.moving = true;
+        }
+        if self.moving {
+            let gaze = self.gaze;
+            toward(&mut self.centre, gaze, ease(DFR_GLIDE_TAU_SEC));
+            if off(self) < radius * 0.25 {
+                self.moving = false;
+            }
+        }
+    }
+}
+
+/// The fork's DFR (dfr.rs: foveated NR following the gaze) wants the gaze tracked while upstream's eye-tracked
+/// foveation, whose switch the fork ignores, stays off. Set once per Present from the DFR page's settings.
+static DFR_WANTED: AtomicBool = AtomicBool::new(false);
+
 /// Once per game Present: read the newest OpenXR eye-gaze snapshot and advance 3D filtering.
 pub fn tick() {
+    let fork = cvr_settings::fork_controls::current();
+    DFR_WANTED.store(fork.dfr_nr != 0 && fork.dfr_nr_gaze != 0, Relaxed);
     let now_us = now_us();
     let xr_snap = live_xr_snapshot();
     let ipd = live_ipd();
     let windows = [rendered_window(0), rendered_window(1)];
     let mut g = state();
     tick_with_inputs(&mut g, now_us, &xr_snap, windows, ipd);
+    let strength = if fork.dfr_nr_gaze_smooth != 0 { fork.dfr_nr_gaze_smoothing / 100.0 } else { 0.0 };
+    let target = (g.status.valid && g.status.blend > 0.0).then_some(g.status.eye_uv);
+    g.dfr.update(target, now_us, strength);
 }
 
 fn resolve_eye_uv(
@@ -770,6 +845,24 @@ pub fn resolve_eye_center(
         uv,
     );
     (Some(eff_uv), eff_ox, eff_oy, st.is_driving())
+}
+
+/// The DFR region's centre for physical `eye` (`0 = left`, `1 = right`) as `[u, v]` of its rendered image: where the
+/// eye looks (eased by `DfrSmooth`), faded from and back to `base_axis` with the filter's blend (blinks, lost tracking), or `base_axis` itself
+/// when the DFR page does not follow the gaze or there is none. True while the gaze steers it.
+pub fn dfr_centre(eye: usize, base_axis: [f32; 2]) -> ([f32; 2], bool) {
+    if eye > 1 || !DFR_WANTED.load(Relaxed) {
+        return (base_axis, false);
+    }
+    let (valid, blend, uv) = {
+        let g = state();
+        (g.status.valid && g.dfr.live, g.status.blend, g.dfr.centre[eye])
+    };
+    if !valid || !(blend > 0.0) || !uv[0].is_finite() || !uv[1].is_finite() {
+        return (base_axis, false);
+    }
+    let t = blend.min(1.0);
+    ([base_axis[0] + (uv[0] - base_axis[0]) * t, base_axis[1] + (uv[1] - base_axis[1]) * t], true)
 }
 
 /// Atomically resolves both eyes' foveation centres from a single lock of `STATE`,
@@ -855,6 +948,50 @@ mod tests {
     fn reset_global() {
         let mut g = state();
         *g = State::new();
+    }
+
+    #[test]
+    fn the_dfr_region_rests_while_the_eye_rests_and_glides_when_it_looks_elsewhere() {
+        let mut s = DfrSmooth::new();
+        let at = |u: f32, v: f32| Some([[u, v], [u - 0.1, v]]);
+        s.update(at(0.5, 0.5), 1_000_000, 0.5);
+        assert_eq!(s.centre, [[0.5, 0.5], [0.4, 0.5]], "it starts where the eye looks");
+        // The tracker's small movements round a point (1 % of the eye) at 90 frames a second: the region stays still.
+        let mut now = 1_000_000;
+        for i in 0..180 {
+            now += 11_111;
+            let wobble = if i % 2 == 0 { 0.01 } else { -0.01 };
+            s.update(at(0.5 + wobble, 0.5 - wobble), now, 0.5);
+            assert_eq!(s.centre, [[0.5, 0.5], [0.4, 0.5]], "frame {i}");
+        }
+        // A look 20 % to the right: the region glides there, both eyes together, and stops.
+        let mut path = Vec::new();
+        for _ in 0..90 {
+            now += 11_111;
+            s.update(at(0.7, 0.5), now, 0.5);
+            path.push(s.centre[0][0]);
+            assert!((s.centre[0][0] - s.centre[1][0] - 0.1).abs() < 1e-5);
+        }
+        assert!(path[0] > 0.5 && path[0] < 0.6, "no jump: {}", path[0]);
+        assert!(path.windows(2).all(|w| w[1] >= w[0]), "no way back");
+        assert!((path[89] - 0.7).abs() < 0.5 * DFR_SMOOTH_RADIUS * 0.5, "near the gaze after a second: {}", path[89]);
+        let rest = s.centre;
+        s.update(at(0.7, 0.5), now + 11_111, 0.5);
+        assert_eq!(s.centre, rest, "still again");
+    }
+
+    #[test]
+    fn the_dfr_region_without_easing_or_gaze() {
+        let mut s = DfrSmooth::new();
+        s.update(Some([[0.3, 0.6], [0.2, 0.6]]), 1_000, 0.0);
+        s.update(Some([[0.31, 0.59], [0.21, 0.59]]), 12_000, 0.0);
+        assert_eq!(s.centre, [[0.31, 0.59], [0.21, 0.59]], "strength 0: on the gaze as it is");
+        s.update(None, 23_000, 0.5);
+        assert!(!s.live);
+        s.update(Some([[0.8, 0.2], [0.7, 0.2]]), 34_000, 0.5);
+        assert_eq!(s.centre, [[0.8, 0.2], [0.7, 0.2]], "after losing the gaze it starts where the eye looks");
+        s.update(Some([[f32::NAN, 0.2], [0.7, 0.2]]), 45_000, 0.5);
+        assert!(!s.live);
     }
 
     #[test]

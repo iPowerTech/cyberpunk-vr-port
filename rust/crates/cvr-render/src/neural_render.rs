@@ -29,7 +29,7 @@
 #![allow(non_upper_case_globals, unsafe_op_in_unsafe_fn)]
 use core::ffi::{c_char, c_void, CStr};
 use core::mem::ManuallyDrop;
-use core::sync::atomic::{AtomicU32, AtomicU8, Ordering::Relaxed};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering::Relaxed};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use windows::core::{w, Interface, PCWSTR};
@@ -221,12 +221,26 @@ unsafe fn floats_round_trip(p: Params) -> bool {
 }
 
 // ---- the colour codec -----------------------------------------------------------------------------------------------
-/// Two descriptors a dispatch, an encode and a decode a pass, four passes a frame with the x2 pass: reused after 32 frames.
+/// Two descriptors a dispatch, an encode, a decode and (DFR, a moving region) a motion shift a pass, four passes a frame
+/// with the x2 pass: reused after 21 frames.
 const CODEC_RING: usize = 512;
+/// The codec's root constants: the area, paper white, colour strength, offset, then the decode's edge blend (its ramp in
+/// pixels, horizontal and vertical, and the edges it fades in from: dfr::EDGE_*).
+const CODEC_CONSTANTS: u32 = 9;
+/// Which of the codec's passes a dispatch runs.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CodecKind {
+    Encode,
+    Decode,
+    /// DFR: a moving region's motion vectors with its move added (fsr3_shaders::NR_MOTION_SHIFT).
+    Shift,
+}
 struct Codec {
     root: ID3D12RootSignature,
     encode: ID3D12PipelineState,
     decode: ID3D12PipelineState,
+    /// None when it did not build: a moving region then starts the model's history again instead.
+    shift: Option<ID3D12PipelineState>,
     heap: ID3D12DescriptorHeap,
     step: usize,
     ring: usize,
@@ -246,7 +260,7 @@ impl Codec {
             D3D12_ROOT_PARAMETER {
                 ParameterType: D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS,
                 Anonymous: D3D12_ROOT_PARAMETER_0 {
-                    Constants: D3D12_ROOT_CONSTANTS { ShaderRegister: 0, RegisterSpace: 0, Num32BitValues: 6 },
+                    Constants: D3D12_ROOT_CONSTANTS { ShaderRegister: 0, RegisterSpace: 0, Num32BitValues: CODEC_CONSTANTS },
                 },
                 ShaderVisibility: D3D12_SHADER_VISIBILITY_ALL,
             },
@@ -288,6 +302,17 @@ impl Codec {
             log("[nr] codec PSO failed\n");
             return None;
         };
+        let shift = crate::fsr3_shaders::compile_cs(crate::fsr3_shaders::NR_MOTION_SHIFT, "Shift", "nr").and_then(|code| {
+            let p = D3D12_COMPUTE_PIPELINE_STATE_DESC {
+                pRootSignature: core::mem::transmute_copy(&root),
+                CS: D3D12_SHADER_BYTECODE { pShaderBytecode: code.GetBufferPointer(), BytecodeLength: code.GetBufferSize() },
+                ..Default::default()
+            };
+            device.CreateComputePipelineState::<ID3D12PipelineState>(&p).ok()
+        });
+        if shift.is_none() {
+            log("[nr] the DFR motion shift did not build: a moving region restarts the history\n");
+        }
         let hd = D3D12_DESCRIPTOR_HEAP_DESC {
             Type: D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
             NumDescriptors: CODEC_RING as u32,
@@ -300,16 +325,18 @@ impl Codec {
         };
         let step = device.GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV) as usize;
         log("[nr] codec ready\n");
-        Some(Codec { root, encode, decode, heap, step, ring: 0 })
+        Some(Codec { root, encode, decode, shift, heap, step, ring: 0 })
     }
 
-    /// One pass, `src` (SRV) -> `dst` (UAV), each viewed in its own format; the caller has them in those states.
+    /// One pass, `src` (SRV) -> `dst` (UAV), each viewed in its own format; the caller has them in those states. The
+    /// decode fades its result in over `feather` pixels from the `edges` (dfr::EDGE_*) of the area; none: 0. The shift
+    /// takes the vectors' addition in `paper_white`, `color_strength`'s places.
     #[allow(clippy::too_many_arguments)]
     unsafe fn run(
         &mut self,
         device: &ID3D12Device,
         list: &ID3D12GraphicsCommandList,
-        encode: bool,
+        kind: CodecKind,
         src: &ID3D12Resource,
         src_format: DXGI_FORMAT,
         dst: &ID3D12Resource,
@@ -318,6 +345,8 @@ impl Codec {
         offset: [u32; 2],
         paper_white: f32,
         color_strength: f32,
+        feather: [f32; 2],
+        edges: u32,
     ) {
         let slot = (self.ring % (CODEC_RING / 2)) * 2;
         self.ring = self.ring.wrapping_add(1);
@@ -340,9 +369,26 @@ impl Codec {
         device.CreateUnorderedAccessView(dst, None::<&ID3D12Resource>, Some(&uv), D3D12_CPU_DESCRIPTOR_HANDLE { ptr: cpu.ptr + self.step });
         list.SetDescriptorHeaps(&[Some(self.heap.clone())]);
         list.SetComputeRootSignature(&self.root);
-        list.SetPipelineState(if encode { &self.encode } else { &self.decode });
-        let k = [size[0], size[1], paper_white.to_bits(), color_strength.to_bits(), offset[0], offset[1]];
-        list.SetComputeRoot32BitConstants(0, 6, k.as_ptr().cast(), 0);
+        list.SetPipelineState(match kind {
+            CodecKind::Encode => &self.encode,
+            CodecKind::Decode => &self.decode,
+            CodecKind::Shift => match &self.shift {
+                Some(p) => p,
+                None => return,
+            },
+        });
+        let k = [
+            size[0],
+            size[1],
+            paper_white.to_bits(),
+            color_strength.to_bits(),
+            offset[0],
+            offset[1],
+            feather[0].to_bits(),
+            feather[1].to_bits(),
+            edges,
+        ];
+        list.SetComputeRoot32BitConstants(0, CODEC_CONSTANTS, k.as_ptr().cast(), 0);
         list.SetComputeRootDescriptorTable(1, gpu);
         list.Dispatch(size[0].div_ceil(8), size[1].div_ceil(8), 1);
     }
@@ -413,6 +459,13 @@ struct Context {
     /// The Present count it was created in: its first evaluate waits for the next frame (a feature created and
     /// evaluated in one command list is how the working callers hung the GPU).
     created: u32,
+    /// Another size of its handle and pass is wanted now (the DFR region's, or the game's output resized): released once
+    /// idle, as one no longer wanted.
+    superseded: bool,
+    /// DFR: where its region was on the eye at its last pass (output pixels from the eye's corner), and the copy its
+    /// motion vectors go through when the region has moved since (made at the first move).
+    origin: [u32; 2],
+    motion: Option<ID3D12Resource>,
 }
 /// A context no longer wanted (NR off, or the x2 pass off) is released when it has not run for this many Presents: its last
 /// pass is that long finished on the GPU, and the video memory (about 0.7 GB each at 2536x2040) is the game's again.
@@ -490,6 +543,10 @@ struct State {
     passes: u32,
     most: u32,
     evaluate_logs: u32,
+    /// DFR: the foveated NR region's size as applied (a new one once it holds still), and each eye's region size as last
+    /// logged (None: the whole eye; a move alone is not logged).
+    crop_size: crate::dfr::Settle,
+    crop_logged: [Option<Option<[u32; 2]>>; 2],
 }
 // SAFETY: the NGX handles and D3D12 objects are free-threaded; used under the lock.
 unsafe impl Send for State {}
@@ -510,12 +567,21 @@ static STATE: Mutex<State> = Mutex::new(State {
     passes: 0,
     most: 0,
     evaluate_logs: 0,
+    crop_size: crate::dfr::Settle::NEW,
+    crop_logged: [None; 2],
 });
 fn state() -> MutexGuard<'static, State> {
     STATE.lock().unwrap_or_else(|e| e.into_inner())
 }
 static PRESENT_FRAME: AtomicU32 = AtomicU32::new(0);
 static PASSES_SINCE_PRESENT: AtomicU32 = AtomicU32::new(0);
+/// The DFR page's status: each eye's NR area and its whole eye (width, height), left then right; 0 before a pass.
+static AREAS_SHOWN: [AtomicU32; 8] = [const { AtomicU32::new(0) }; 8];
+/// The DFR page's status: each eye's region moves and the NR histories they restarted (no copy of the vectors could be
+/// made), left then right: counted (`DFR_MOVES`) and shown a second at a time.
+static DFR_MOVES: [AtomicU32; 4] = [const { AtomicU32::new(0) }; 4];
+static DFR_MOVES_SHOWN: [AtomicU32; 4] = [const { AtomicU32::new(0) }; 4];
+static DFR_SHIFT_FAILED_LOGGED: AtomicBool = AtomicBool::new(false);
 
 // ---- the detours' originals (MinHook's trampolines) -----------------------------------------------------------------
 static mut ORIG_EVALUATE: *mut c_void = core::ptr::null_mut();
@@ -642,8 +708,8 @@ impl State {
         let single = get!(CyberpunkVR_NrDoublePass) == 0;
         for i in 0..self.contexts.len() {
             let c = &self.contexts[i];
-            if c.handle != 0 && (off || (single && c.pass != 0)) && frame.wrapping_sub(c.last) > IDLE_FRAMES {
-                self.release_context(i, if off { "NR off" } else { "x2 pass off" });
+            if c.handle != 0 && (off || (single && c.pass != 0) || c.superseded) && frame.wrapping_sub(c.last) > IDLE_FRAMES {
+                self.release_context(i, if off { "NR off" } else if c.superseded { "another size wanted" } else { "x2 pass off" });
             }
         }
     }
@@ -652,14 +718,26 @@ impl State {
     /// and output the same size, Upscaling 0: the upscaling contract was refused, 0xBAD00005).
     unsafe fn context_for(&mut self, handle: usize, pass: usize, device: &ID3D12Device, list: &ID3D12GraphicsCommandList, w: u32, h: u32) -> Option<usize> {
         let mut free = None;
-        for (i, c) in self.contexts.iter().enumerate() {
+        let frame = PRESENT_FRAME.load(Relaxed);
+        for (i, c) in self.contexts.iter_mut().enumerate() {
             // The game may still have commands in flight at the old extent: its release retires every context of the
             // handle.
             if c.handle == handle && c.pass == pass && c.w == w && c.h == h {
+                c.superseded = false;
+                // back after a pause (the DFR region switched off and on again): its history is that old
+                if frame.wrapping_sub(c.last) > 2 {
+                    c.fresh = true;
+                }
                 return Some(i);
             }
             if c.handle == 0 && free.is_none() {
                 free = Some(i);
+            }
+        }
+        // the other sizes of this handle and pass go once idle
+        for c in self.contexts.iter_mut() {
+            if c.handle == handle && c.pass == pass {
+                c.superseded = true;
             }
         }
         let index = match free {
@@ -732,7 +810,7 @@ impl State {
         }
         let broken = color.is_none() || output.is_none() || self.codec.is_none();
         let created = PRESENT_FRAME.load(Relaxed);
-        self.contexts[index] = Context { handle, pass, last: created, feature: feature as usize, params: params as usize, color, output, w, h, broken, fresh: true, created };
+        self.contexts[index] = Context { handle, pass, last: created, feature: feature as usize, params: params as usize, color, output, w, h, broken, fresh: true, created, superseded: false, origin: [0, 0], motion: None };
         put!(CyberpunkVR_NrContexts, self.live());
         let after = self.vram(device.GetAdapterLuid());
         let now = windows::Win32::System::SystemInformation::GetLocalTime();
@@ -802,6 +880,9 @@ unsafe fn set_tuning(p: Params) {
 }
 
 unsafe fn texture(device: &ID3D12Device, w: u32, h: u32, name: PCWSTR) -> Option<ID3D12Resource> {
+    texture_of(device, w, h, DXGI_FORMAT_R16G16B16A16_FLOAT, name)
+}
+unsafe fn texture_of(device: &ID3D12Device, w: u32, h: u32, format: DXGI_FORMAT, name: PCWSTR) -> Option<ID3D12Resource> {
     let hp = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() };
     let rd = D3D12_RESOURCE_DESC {
         Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
@@ -809,7 +890,7 @@ unsafe fn texture(device: &ID3D12Device, w: u32, h: u32, name: PCWSTR) -> Option
         Height: h,
         DepthOrArraySize: 1,
         MipLevels: 1,
-        Format: DXGI_FORMAT_R16G16B16A16_FLOAT,
+        Format: format,
         SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
         Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
         ..Default::default()
@@ -843,13 +924,7 @@ unsafe fn codec_reads(device: &ID3D12Device, format: DXGI_FORMAT) -> bool {
 }
 
 /// Where an eye is in the resources its evaluate hands NGX.
-#[derive(Clone, Copy, Default, PartialEq, Debug)]
-pub struct EyeArea {
-    pub left: u32,
-    pub top: u32,
-    pub width: u32,
-    pub height: u32,
-}
+pub use crate::dfr::EyeArea;
 /// The eye's output, depth and motion areas (in pixels of each resource) and the motion scale its DLSS was given.
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
 pub struct EyeAreas {
@@ -873,6 +948,17 @@ struct Job<'a> {
     depth_area: EyeArea,
     /// The eye's DLSS scale, 1 without engine stereo.
     motion_scale: [f32; 2],
+    /// The whole eye's motion and output sizes, the motion scale's bases (a DFR region is a crop of the eye: the
+    /// vectors' pixels per unit are the eye's).
+    motion_span: [u32; 2],
+    output_span: [u32; 2],
+    /// The decode's edge blend: its ramp in pixels and the edges it fades in from (dfr::EDGE_*); none for the whole eye.
+    feather: [f32; 2],
+    edges: u32,
+    /// DFR: the region's origin on the eye (output pixels from its corner; 0,0 for the whole eye) and the motion vectors'
+    /// format, for the copy a moving region's vectors go through.
+    origin: [u32; 2],
+    motion_format: DXGI_FORMAT,
     /// 0 left (or the one picture), 1 right.
     eye: usize,
     /// The Present count, for the timer's ring.
@@ -900,17 +986,62 @@ impl State {
         stamp(self, 0);
         transition(j.list, j.output, uav, read);
         let Some(codec) = self.codec.as_mut() else { return true };
-        codec.run(j.device, j.list, true, j.output, j.format, &color, DXGI_FORMAT_R16G16B16A16_FLOAT, [w, h], j.at, paper_white, 1.0);
+        codec.run(j.device, j.list, CodecKind::Encode, j.output, j.format, &color, DXGI_FORMAT_R16G16B16A16_FLOAT, [w, h], j.at, paper_white, 1.0, [0.0; 2], 0);
         transition(j.list, j.output, read, uav);
         uav_barrier(j.list, &color);
         stamp(self, 1);
 
+        // A wrong motion scale is moving colour noise: the history reprojects with MVec * scale, in pixels.
+        let (render_x, render_y) = (j.motion_scale[0] * j.motion_span[0] as f32, j.motion_scale[1] * j.motion_span[1] as f32);
+        let mode = get!(CyberpunkVR_NrMVecScaleMode);
+        let (base_x, base_y) = match mode {
+            1 => (render_x, render_y),
+            2 => (-render_x, -render_y),
+            3 => (j.output_span[0] as f32, j.output_span[1] as f32),
+            _ => (1.0, 1.0),
+        };
+        let scale = [base_x * get!(CyberpunkVR_NrMotionScaleX), base_y * get!(CyberpunkVR_NrMotionScaleY)];
+        // DFR: the region moved on the eye since this context's last pass -> its vectors through the copy with the move
+        // added, so the history stays on the scene; without the copy the history starts again
+        let fresh = self.contexts[index].fresh;
+        let before = self.contexts[index].origin;
+        self.contexts[index].origin = j.origin;
+        let moved = [j.origin[0] as i32 - before[0] as i32, j.origin[1] as i32 - before[1] as i32];
+        // the vectors' pixels per output pixel: the motion image's (the render size) unless the scale is the output's
+        let per_output = if mode == 3 {
+            [1.0; 2]
+        } else {
+            [j.motion_span[0] as f32 / j.output_span[0].max(1) as f32, j.motion_span[1] as f32 / j.output_span[1].max(1) as f32]
+        };
+        let mut reset = fresh;
+        let shifted = match (fresh, crate::dfr::motion_shift(moved, per_output, scale)) {
+            (false, Some(add)) => {
+                let copy = self.shift_motion(index, j, add);
+                reset |= copy.is_none();
+                if copy.is_none() && !DFR_SHIFT_FAILED_LOGGED.swap(true, Relaxed) {
+                    log(&format!(
+                        "[nr] DFR: the moving region's motion vectors (format {}) could not be copied: its history starts again at each move\n",
+                        j.motion_format.0
+                    ));
+                }
+                copy
+            }
+            _ => None,
+        };
+        if j.pass == 0 && !fresh && moved != [0, 0] {
+            DFR_MOVES[j.eye].fetch_add(1, Relaxed);
+            if shifted.is_none() {
+                DFR_MOVES[2 + j.eye].fetch_add(1, Relaxed);
+            }
+        }
+
         let p = params;
         p.set_ptr(c"DLSSNR.Color", color.as_raw());
         p.set_ptr(c"DLSSNR.Output", result.as_raw());
-        p.set_ptr(c"DLSSNR.MVec", j.motion.as_raw());
+        p.set_ptr(c"DLSSNR.MVec", shifted.as_ref().unwrap_or(j.motion).as_raw());
         p.set_ptr(c"DLSSNR.Depth", j.depth.as_raw());
-        let (d, m) = (j.depth_area, j.motion_area);
+        let d = j.depth_area;
+        let m = if shifted.is_some() { EyeArea { left: 0, top: 0, ..j.motion_area } } else { j.motion_area };
         for (name, v) in [
             (c"Width", w),
             (c"Height", h),
@@ -944,20 +1075,11 @@ impl State {
         p.set_float(c"DLSSNR.ScalingRatio", 1.0);
         p.set_float(c"DLSSNR.Scale", 1.0);
         p.set_uint(c"DLSSNR.Upscaling", 0);
-        // A wrong motion scale is moving colour noise: the history reprojects with MVec * scale, in pixels.
-        let (render_x, render_y) = (j.motion_scale[0] * m.width as f32, j.motion_scale[1] * m.height as f32);
-        let (base_x, base_y) = match get!(CyberpunkVR_NrMVecScaleMode) {
-            1 => (render_x, render_y),
-            2 => (-render_x, -render_y),
-            3 => (w as f32, h as f32),
-            _ => (1.0, 1.0),
-        };
-        p.set_float(c"DLSSNR.MVecScaleX", base_x * get!(CyberpunkVR_NrMotionScaleX));
-        p.set_float(c"DLSSNR.MVecScaleY", base_y * get!(CyberpunkVR_NrMotionScaleY));
+        p.set_float(c"DLSSNR.MVecScaleX", scale[0]);
+        p.set_float(c"DLSSNR.MVecScaleY", scale[1]);
         p.set_uint(c"DLSSNR.DepthInverted", u32::from(get!(CyberpunkVR_NrDepthConversion) != 1));
         p.set_uint(c"DLSSNR.Enabled", 1);
-        let fresh = self.contexts[index].fresh;
-        p.set_uint(c"DLSSNR.Reset", u32::from(get!(CyberpunkVR_NrReset) != 0 || fresh));
+        p.set_uint(c"DLSSNR.Reset", u32::from(get!(CyberpunkVR_NrReset) != 0 || reset));
         self.contexts[index].fresh = false;
         set_tuning(p);
         p.set_uint(c"DLSSNR.UICorrection", 0);
@@ -967,6 +1089,9 @@ impl State {
 
         // the runtime's own evaluate, through the helper
         let r = cvr_engine::code::guarded_call4(n.evaluate, j.list.as_raw(), feature as *mut c_void, params.0, core::ptr::null_mut());
+        if let Some(copy) = &shifted {
+            transition(j.list, copy, read, uav);
+        }
         let Some(r) = r.map(|r| r as usize as u32) else { return false };
         stamp(self, 2);
         put!(CyberpunkVR_NrLastResult, r);
@@ -986,7 +1111,7 @@ impl State {
         let intensity = get!(CyberpunkVR_NrIntensity).clamp(0.0, 2.0);
         let blend = get!(CyberpunkVR_NrColorStrength).clamp(0.0, 1.0) * if intensity <= 0.0 { 0.0 } else { intensity.max(1.0) };
         if let Some(codec) = self.codec.as_mut() {
-            codec.run(j.device, j.list, false, &result, DXGI_FORMAT_R16G16B16A16_FLOAT, j.output, j.format, [w, h], j.at, paper_white, blend);
+            codec.run(j.device, j.list, CodecKind::Decode, &result, DXGI_FORMAT_R16G16B16A16_FLOAT, j.output, j.format, [w, h], j.at, paper_white, blend, j.feather, j.edges);
         }
         transition(j.list, &result, read, uav);
         stamp(self, 3);
@@ -994,6 +1119,46 @@ impl State {
             t.resolve(j.list, j.frame, slot);
         }
         true
+    }
+
+    /// DFR: the region's motion vectors copied with `add` (dfr::motion_shift) into its context's copy, left readable for
+    /// the model; None when there is no copy to make (a format the shift does not write, no shader, no memory): the
+    /// caller then starts the history again.
+    unsafe fn shift_motion(&mut self, index: usize, j: &Job, add: [f32; 2]) -> Option<ID3D12Resource> {
+        // the game's vectors read as the model reads them (a typeless image as float), into a float copy of their own
+        let source = match j.motion_format {
+            DXGI_FORMAT_R16G16_TYPELESS => DXGI_FORMAT_R16G16_FLOAT,
+            DXGI_FORMAT_R32G32_TYPELESS => DXGI_FORMAT_R32G32_FLOAT,
+            DXGI_FORMAT_R16G16B16A16_TYPELESS => DXGI_FORMAT_R16G16B16A16_FLOAT,
+            DXGI_FORMAT_R32G32B32A32_TYPELESS => DXGI_FORMAT_R32G32B32A32_FLOAT,
+            f @ (DXGI_FORMAT_R16G16_FLOAT
+            | DXGI_FORMAT_R32G32_FLOAT
+            | DXGI_FORMAT_R16G16_SNORM
+            | DXGI_FORMAT_R16G16_UNORM
+            | DXGI_FORMAT_R16G16B16A16_FLOAT
+            | DXGI_FORMAT_R16G16B16A16_SNORM
+            | DXGI_FORMAT_R32G32B32A32_FLOAT) => f,
+            _ => return None,
+        };
+        let format = DXGI_FORMAT_R32G32_FLOAT;
+        if !self.codec.as_ref().is_some_and(|c| c.shift.is_some()) {
+            return None;
+        }
+        let m = j.motion_area;
+        if self.contexts[index].motion.is_none() {
+            // a little larger than the region's vectors: at the image's edge their area can come out a pixel larger
+            self.contexts[index].motion = texture_of(j.device, m.width + 2, m.height + 2, format, w!("CVR_NR_Motion"));
+        }
+        let copy = self.contexts[index].motion.clone()?;
+        let cd = copy.GetDesc();
+        // never replaced while a frame in flight may still read it: the history starts again instead
+        if cd.Format != format || cd.Width < u64::from(m.width) || cd.Height < m.height {
+            return None;
+        }
+        let codec = self.codec.as_mut()?;
+        codec.run(j.device, j.list, CodecKind::Shift, j.motion, source, &copy, format, [m.width, m.height], [m.left, m.top], add[0], add[1], [0.0; 2], 0);
+        transition(j.list, &copy, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        Some(copy)
     }
 
     /// Present thread: the passes recorded 8 Presents ago, summed and published once a second.
@@ -1061,6 +1226,9 @@ impl State {
             self.most as f32,
         ];
         put!(CyberpunkVR_NrPassesPerSec, (f64::from(self.passes) / seconds) as f32);
+        for (shown, counted) in DFR_MOVES_SHOWN.iter().zip(&DFR_MOVES) {
+            shown.store(counted.swap(0, Relaxed), Relaxed);
+        }
         put!(CyberpunkVR_NrFrameStats, stats);
         // next to the [xr*] and [fsr3] lines, to weigh NR against the headset's flow: off unless that report is ticked
         if core::ptr::read_volatile(&raw const CyberpunkVR_XrRateLog) != 0 && get!(CyberpunkVR_NrEnable) != 0 {
@@ -1152,8 +1320,49 @@ unsafe fn after_evaluate(list: *mut c_void, handle: *const c_void, params: *cons
     if s.ngx.is_none() {
         return;
     }
-    let (w, h) = (areas.output.width, areas.output.height);
     let eye = usize::from(eye == 1);
+    // DFR: the foveated NR region (the DFR page), where the eye looks or on its lens axis; the rest of the eye keeps the
+    // game's picture
+    let fork = cvr_settings::fork_controls::current();
+    let size = s.crop_size.update([fork.dfr_nr_width, fork.dfr_nr_height], windows::Win32::System::SystemInformation::GetTickCount64());
+    let axis = if per_eye { crate::eye_gaze::dfr_centre(eye, crate::foveated::eye_axis(eye)).0 } else { [0.5, 0.5] };
+    let crop = if fork.dfr_nr != 0 { crate::dfr::nr_crop(areas.output, areas.depth, areas.motion, size, axis) } else { None };
+    let (out, depth_area, motion_area, feather, edges) = match crop {
+        Some(c) => (c.output, c.depth, c.motion, crate::dfr::feather_px(c.output, fork.dfr_nr_feather), c.interior),
+        None => (areas.output, areas.depth, areas.motion, [0.0; 2], 0),
+    };
+    if s.crop_logged[eye] != Some(crop.map(|c| [c.output.width, c.output.height])) {
+        s.crop_logged[eye] = Some(crop.map(|c| [c.output.width, c.output.height]));
+        log(&match crop {
+            Some(c) => format!(
+                "[nr] DFR: the {} eye's NR on {}x{} at {},{} of its {}x{} (depth {}x{} at {},{}, motion {}x{} at {},{} format {}, edges {:#x}, blend {:.0} %, {})\n",
+                if eye == 0 { "left" } else { "right" },
+                c.output.width,
+                c.output.height,
+                c.output.left - areas.output.left,
+                c.output.top - areas.output.top,
+                areas.output.width,
+                areas.output.height,
+                c.depth.width,
+                c.depth.height,
+                c.depth.left,
+                c.depth.top,
+                c.motion.width,
+                c.motion.height,
+                c.motion.left,
+                c.motion.top,
+                md.Format.0,
+                c.interior,
+                fork.dfr_nr_feather,
+                if fork.dfr_nr_gaze != 0 { "follows the gaze" } else { "on the lens axis" }
+            ),
+            None => format!("[nr] DFR: the {} eye's NR on the whole eye\n", if eye == 0 { "left" } else { "right" }),
+        });
+    }
+    for (k, v) in [out.width, out.height, areas.output.width, areas.output.height].into_iter().enumerate() {
+        AREAS_SHOWN[eye * 4 + k].store(v, Relaxed);
+    }
+    let (w, h) = (out.width, out.height);
     // One pass, or two with the x2 pass: the second encodes the eye as the first decoded it, in the same command list, so
     // both are done before the eye's capture and frame generation. It runs only after a first pass that worked.
     let passes = if get!(CyberpunkVR_NrDoublePass) != 0 { 2 } else { 1 };
@@ -1174,12 +1383,18 @@ unsafe fn after_evaluate(list: *mut c_void, handle: *const c_void, params: *cons
             device: &device,
             output: &output,
             format: od.Format,
-            at: [areas.output.left, areas.output.top],
+            at: [out.left, out.top],
             motion: &motion,
-            motion_area: areas.motion,
+            motion_area,
             depth: &depth,
-            depth_area: areas.depth,
+            depth_area,
             motion_scale: areas.motion_scale,
+            motion_span: [areas.motion.width, areas.motion.height],
+            output_span: [areas.output.width, areas.output.height],
+            feather,
+            edges,
+            origin: [out.left - areas.output.left, out.top - areas.output.top],
+            motion_format: md.Format,
             eye,
             frame,
             pass,
@@ -1394,6 +1609,30 @@ pub fn status() -> String {
         get!(CyberpunkVR_NrEvals),
         get!(CyberpunkVR_NrPassesPerSec)
     )
+}
+
+/// What the DFR page shows of the neural render: whether it runs, each eye's NR area and its whole eye (width, height;
+/// 0 before a pass) and each eye's GPU time a pass (encode, model and decode), left then right.
+pub struct DfrStatus {
+    pub enabled: bool,
+    pub running: bool,
+    pub areas: [[u32; 4]; 2],
+    pub gpu_ms: [f32; 2],
+    /// In the last second, each eye's region moves and the NR histories they restarted.
+    pub moves: [u32; 2],
+    pub restarts: [u32; 2],
+}
+pub fn dfr_status() -> DfrStatus {
+    let a = |i: usize| AREAS_SHOWN[i].load(Relaxed);
+    let g = get!(CyberpunkVR_NrGpuMs);
+    DfrStatus {
+        enabled: get!(CyberpunkVR_NrEnable) != 0,
+        running: get!(CyberpunkVR_NrInited) != 0 && get!(CyberpunkVR_NrDisabled) == 0,
+        areas: [[a(0), a(1), a(2), a(3)], [a(4), a(5), a(6), a(7)]],
+        gpu_ms: [g[0] + g[1] + g[2], g[3] + g[4] + g[5]],
+        moves: [DFR_MOVES_SHOWN[0].load(Relaxed), DFR_MOVES_SHOWN[1].load(Relaxed)],
+        restarts: [DFR_MOVES_SHOWN[2].load(Relaxed), DFR_MOVES_SHOWN[3].load(Relaxed)],
+    }
 }
 
 /// The STEREO page's DLSS 5 NEURAL RENDERING section (main's DrawNeuralRenderControls).

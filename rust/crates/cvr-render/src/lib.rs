@@ -215,6 +215,8 @@ pub(crate) mod fsr3_shaders;
 pub mod dlssg_native;
 pub mod eye_gaze;
 pub mod foveated;
+// The fork's dynamic foveated rendering (the DFR page): the pure parts.
+pub mod dfr;
 #[cfg(feature = "stereo")]
 pub mod game_thread_queues;
 pub mod hidden_area;

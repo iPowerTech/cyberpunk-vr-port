@@ -153,14 +153,17 @@ void Warp(uint3 id : SV_DispatchThreadID) {
 }
 "#;
 
-/// NeuralRender.cpp's kCodecHLSL: Encode, Decode.
+/// NeuralRender.cpp's kCodecHLSL: Encode, Decode; the decode's edge blend is the fork's (DFR, foveated NR: the result
+/// fades in over FeatherX/Y pixels from the area's Edges 1 left, 2 right, 4 top, 8 bottom; 0 none, as before). Only
+/// here: the DXIL made from Rust (CVR_SHADER_RUST=1) has no edge blend.
 pub(crate) const CODEC: &str = r#"
-cbuffer K : register(b0) { uint W; uint H; float PaperWhite; float ColorStrength; uint OffX; uint OffY; };
+cbuffer K : register(b0) { uint W; uint H; float PaperWhite; float ColorStrength; uint OffX; uint OffY; float FeatherX; float FeatherY; uint Edges; };
 Texture2D<float4>   Src : register(t0);
 RWTexture2D<float4> Dst : register(u0);
 
 float3 SrgbEncode(float3 c){ c=saturate(c); return (c<=0.0031308)?(c*12.92):(1.055*pow(c,1.0/2.4)-0.055); }
 float3 SrgbDecode(float3 c){ return (c<=0.04045)?(c/12.92):pow((c+0.055)/1.055,2.4); }
+float Ramp(float d, float f){ return f > 0.0 ? smoothstep(0.0, 1.0, saturate(d / f)) : 1.0; }
 
 [numthreads(8,8,1)]
 void Encode(uint3 id : SV_DispatchThreadID) {
@@ -184,7 +187,28 @@ void Decode(uint3 id : SV_DispatchThreadID) {
     float oy = dot(max(0.0.xxx, o.rgb), float3(0.2126, 0.7152, 0.0722));
     float cy = dot(max(0.0.xxx, c), float3(0.2126, 0.7152, 0.0722));
     if (oy > 1e-5 && cy > 1e-5) c *= (clamp(cy / oy, 0.0, 4.0) * oy) / cy;
-    Dst[g] = float4(max(0.0.xxx, lerp(o.rgb, c, max(0.0, ColorStrength))), o.a);
+    float edge = 1.0;
+    float2 p = float2(id.xy) + 0.5;
+    if (Edges & 1) edge *= Ramp(p.x, FeatherX);
+    if (Edges & 2) edge *= Ramp(float(W) - p.x, FeatherX);
+    if (Edges & 4) edge *= Ramp(p.y, FeatherY);
+    if (Edges & 8) edge *= Ramp(float(H) - p.y, FeatherY);
+    Dst[g] = float4(max(0.0.xxx, lerp(o.rgb, c, max(0.0, ColorStrength) * edge)), o.a);
+}
+"#;
+
+/// The fork's (DFR, foveated NR following the gaze; HLSL only, the codec's root): the region's motion vectors copied
+/// from the game's at OffX/Y with AddX/Y added, so the neural render's history stays on the scene while its region moves
+/// on the eye (dfr::motion_shift). The codec's constants, paper white and colour strength's places holding AddX/Y.
+pub(crate) const NR_MOTION_SHIFT: &str = r#"
+cbuffer K : register(b0) { uint W; uint H; float AddX; float AddY; uint OffX; uint OffY; float Unused0; float Unused1; uint Unused2; };
+Texture2D<float2>   Src : register(t0);
+RWTexture2D<float2> Dst : register(u0);
+
+[numthreads(8,8,1)]
+void Shift(uint3 id : SV_DispatchThreadID) {
+    if (id.x >= W || id.y >= H) return;
+    Dst[id.xy] = Src[id.xy + uint2(OffX, OffY)] + float2(AddX, AddY);
 }
 "#;
 

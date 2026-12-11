@@ -14,7 +14,7 @@ fn serialize(device: &ID3D12Device, desc: &D3D12_ROOT_SIGNATURE_DESC) -> ID3D12R
         device.CreateRootSignature(0, core::slice::from_raw_parts(blob.GetBufferPointer() as *const u8, blob.GetBufferSize())).unwrap()
     }
 }
-/// A root signature of 6 constants at b0 and one table (`srvs` SRVs, then `uavs` UAVs), with or without the linear
+/// A root signature of 9 constants at b0 and one table (`srvs` SRVs, then `uavs` UAVs), with or without the linear
 /// clamp sampler at s0: fsr3.rs's (2 + 5, a sampler) and neural_render.rs's codec (1 + 1).
 fn root(device: &ID3D12Device, srvs: u32, uavs: u32, sampler: bool) -> ID3D12RootSignature {
     let ranges = [
@@ -29,7 +29,7 @@ fn root(device: &ID3D12Device, srvs: u32, uavs: u32, sampler: bool) -> ID3D12Roo
     let params = [
         D3D12_ROOT_PARAMETER {
             ParameterType: D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS,
-            Anonymous: D3D12_ROOT_PARAMETER_0 { Constants: D3D12_ROOT_CONSTANTS { ShaderRegister: 0, RegisterSpace: 0, Num32BitValues: 6 } },
+            Anonymous: D3D12_ROOT_PARAMETER_0 { Constants: D3D12_ROOT_CONSTANTS { ShaderRegister: 0, RegisterSpace: 0, Num32BitValues: 9 } },
             ShaderVisibility: D3D12_SHADER_VISIBILITY_ALL,
         },
         D3D12_ROOT_PARAMETER {
@@ -254,7 +254,8 @@ fn nr_codec_main_and_rust_alike() {
         let source = b.texture(DXGI_FORMAT_R16G16B16A16_FLOAT, gw, gh, false);
         b.upload(&source, &game_bytes);
         let proxy = b.texture(DXGI_FORMAT_R16G16B16A16_FLOAT, w, h, true);
-        let k = [w, h, paper_white.to_bits(), strength.to_bits(), ox, oy];
+        // no edge blend: the DXIL made from Rust has none
+        let k = [w, h, paper_white.to_bits(), strength.to_bits(), ox, oy, 0, 0, 0];
 
         // ENCODE: the game's area -> the proxy
         b.srv(0, Some(&source), DXGI_FORMAT_UNKNOWN);
@@ -293,6 +294,112 @@ fn nr_codec_main_and_rust_alike() {
         let (count, first) = differ(&decoded[0], &decoded[1]);
         assert_eq!(count, 0, "case {n} Decode: {count} of {} bytes differ (first at {first:?})", decoded[0].len());
         assert_ne!(decoded[1], game_bytes, "case {n}: the decode wrote nothing");
+    }
+}
+
+/// The decode's edge blend (DFR, foveated NR; HLSL only): the area's middle as without it, its corners near the game's own
+/// pixels, the target outside the area untouched.
+#[test]
+fn nr_decode_fades_in_from_the_edges() {
+    fn unhalf(h: u16) -> f32 {
+        let (sign, exp, man) = (if h & 0x8000 != 0 { -1.0 } else { 1.0 }, i32::from((h >> 10) & 0x1f), f32::from(h & 0x3ff));
+        sign * if exp == 0 { man * 2f32.powi(-24) } else { (1.0 + man / 1024.0) * 2f32.powi(exp - 15) }
+    }
+    let red = |bytes: &[u8], gw: u32, x: u32, y: u32| unhalf(u16::from_le_bytes([bytes[((y * gw + x) * 8) as usize], bytes[((y * gw + x) * 8 + 1) as usize]]));
+    let mut b = Bench::warp();
+    let root = root(&b.device, 1, 1, false);
+    let decode = bench::fxc(super::CODEC, c"Decode", c"cs_5_0", 0);
+    let (w, h, ox, oy, feather) = (24u32, 16u32, 5u32, 3u32, 4.0f32);
+    let (gw, gh) = (w + ox + 3, h + oy + 2);
+    let game = floats(7, (gw * gh * 4) as usize, 0.1, 4.0);
+    let game_bytes = halves(&game);
+    let model = b.texture(DXGI_FORMAT_R16G16B16A16_FLOAT, w, h, false);
+    b.upload(&model, &halves(&floats(9, (w * h * 4) as usize, 0.05, 0.95)));
+    let target = b.texture(DXGI_FORMAT_R16G16B16A16_FLOAT, gw, gh, true);
+    b.srv(0, Some(&model), DXGI_FORMAT_UNKNOWN);
+    b.uav(1, Some(&target), DXGI_FORMAT_UNKNOWN);
+    let pso = b.pipeline(&root, bench::bytecode(&decode));
+    let mut runs = Vec::new();
+    for edges in [0u32, 15] {
+        b.upload(&target, &game_bytes);
+        let k = [w, h, 1.0f32.to_bits(), 1.0f32.to_bits(), ox, oy, feather.to_bits(), feather.to_bits(), edges];
+        b.dispatch(&root, &pso, &[(1, 0)], Some((0, &k)), [w.div_ceil(8), h.div_ceil(8), 1]);
+        runs.push(b.read(&target));
+    }
+    let (hard, soft) = (&runs[0], &runs[1]);
+    for y in 0..gh {
+        for x in 0..gw {
+            let i = ((y * gw + x) * 8) as usize;
+            let inside = (ox..ox + w).contains(&x) && (oy..oy + h).contains(&y);
+            let middle = (ox + feather as u32..ox + w - feather as u32).contains(&x) && (oy + feather as u32..oy + h - feather as u32).contains(&y);
+            if !inside {
+                assert_eq!(soft[i..i + 8], game_bytes[i..i + 8], "outside the area at {x},{y}");
+            } else if middle {
+                assert_eq!(soft[i..i + 8], hard[i..i + 8], "the middle at {x},{y}");
+            }
+        }
+    }
+    // a corner: almost the game's own pixel, where the hard edge has the model's
+    let (game_c, hard_c, soft_c) = (red(&game_bytes, gw, ox, oy), red(hard, gw, ox, oy), red(soft, gw, ox, oy));
+    assert!((soft_c - game_c).abs() < 0.05 * (hard_c - game_c).abs().max(1e-3), "corner: game {game_c} hard {hard_c} soft {soft_c}");
+    // halfway along the left edge's ramp: between the two
+    let (x, y) = (ox + 2, oy + h / 2);
+    let (game_m, hard_m, soft_m) = (red(&game_bytes, gw, x, y), red(hard, gw, x, y), red(soft, gw, x, y));
+    assert!((soft_m - game_m).abs() > 0.2 * (hard_m - game_m).abs() && (soft_m - game_m).abs() < 0.8 * (hard_m - game_m).abs(), "ramp: game {game_m} hard {hard_m} soft {soft_m}");
+}
+
+/// DFR's motion shift (HLSL only): the region's vectors read at OffX/Y of the game's, stored at the copy's corner with
+/// AddX/Y added, in both vector formats the port copies (RG16F, RG32F); the copy's spare border untouched.
+#[test]
+fn nr_motion_shift_adds_the_move() {
+    fn unhalf(h: u16) -> f32 {
+        let (sign, exp, man) = (if h & 0x8000 != 0 { -1.0 } else { 1.0 }, i32::from((h >> 10) & 0x1f), f32::from(h & 0x3ff));
+        sign * if exp == 0 { man * 2f32.powi(-24) } else { (1.0 + man / 1024.0) * 2f32.powi(exp - 15) }
+    }
+    let mut b = Bench::warp();
+    let root = root(&b.device, 1, 1, false);
+    let shift = bench::fxc(super::NR_MOTION_SHIFT, c"Shift", c"cs_5_0", 0);
+    let pso = b.pipeline(&root, bench::bytecode(&shift));
+    let (w, h, ox, oy) = (13u32, 9u32, 4u32, 2u32);
+    let (gw, gh, cw, ch) = (w + ox + 3, h + oy + 1, w + 2, h + 2);
+    let game = floats(11, (gw * gh * 2) as usize, -3.0, 3.0);
+    let add = [1.25f32, -0.5f32];
+    for half_floats in [true, false] {
+        let (format, size) = if half_floats { (DXGI_FORMAT_R16G16_FLOAT, 2usize) } else { (DXGI_FORMAT_R32G32_FLOAT, 4usize) };
+        let encode = |v: &[f32]| -> Vec<u8> { if half_floats { halves(v) } else { v.iter().flat_map(|f| f.to_le_bytes()).collect() } };
+        let decode = |b: &[u8], i: usize| -> f32 {
+            if half_floats {
+                unhalf(u16::from_le_bytes([b[i], b[i + 1]]))
+            } else {
+                f32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]])
+            }
+        };
+        let game_bytes = encode(&game);
+        let src = b.texture(format, gw, gh, false);
+        b.upload(&src, &game_bytes);
+        // the copy is always RG32F (neural_render.rs shift_motion), whatever the game's vectors are
+        let copy = b.texture(DXGI_FORMAT_R32G32_FLOAT, cw, ch, true);
+        let marker = vec![7.0f32; (cw * ch * 2) as usize];
+        b.upload(&copy, &marker.iter().flat_map(|f| f.to_le_bytes()).collect::<Vec<u8>>());
+        b.srv(0, Some(&src), DXGI_FORMAT_UNKNOWN);
+        b.uav(1, Some(&copy), DXGI_FORMAT_UNKNOWN);
+        let k = [w, h, add[0].to_bits(), add[1].to_bits(), ox, oy, 0, 0, 0];
+        b.dispatch(&root, &pso, &[(1, 0)], Some((0, &k)), [w.div_ceil(8), h.div_ceil(8), 1]);
+        let out = b.read(&copy);
+        for y in 0..ch {
+            for x in 0..cw {
+                for c in 0..2usize {
+                    let i = ((y * cw + x) as usize * 2 + c) * 4;
+                    let got = f32::from_le_bytes([out[i], out[i + 1], out[i + 2], out[i + 3]]);
+                    if x < w && y < h {
+                        let v = decode(&game_bytes, (((y + oy) * gw + x + ox) as usize * 2 + c) * size) + add[c];
+                        assert!((got - v).abs() <= 2e-3 * v.abs().max(1.0), "{format:?} at {x},{y}.{c}: {got} for {v}");
+                    } else {
+                        assert_eq!(got, 7.0, "{format:?}: the border at {x},{y} was written");
+                    }
+                }
+            }
+        }
     }
 }
 

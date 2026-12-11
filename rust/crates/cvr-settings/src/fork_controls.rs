@@ -39,9 +39,22 @@ pub struct ForkControls {
     pub bd_hold_radius: f32,
     /// A dialogue's answers on the left wrist (mechanics/dialog_wrist.rs); 0 the game's list in front.
     pub dialog_wrist: i32,
+    /// DFR, foveated NR: DLSS 5 Neural Rendering only on a region of each eye (cvr-render dfr.rs), its
+    /// width and height in percent of the eye and its edge blend in percent of the way from its border to its centre.
+    pub dfr_nr: i32,
+    pub dfr_nr_width: f32,
+    pub dfr_nr_height: f32,
+    pub dfr_nr_feather: f32,
+    /// The region follows the gaze (eye tracking); 0, or no gaze, keeps it on the lens axis.
+    pub dfr_nr_gaze: i32,
+    /// The region's own easing of the gaze (cvr-render eye_gaze.rs `DfrSmooth`): still while the eye rests on a
+    /// point, gliding when it moves on; its strength in percent, 0 follows every small movement of the eye.
+    pub dfr_nr_gaze_smooth: i32,
+    pub dfr_nr_gaze_smoothing: f32,
 }
 
 pub const BD_HOLD_MAX: f32 = 20.0;
+pub const DFR_NR_SIZE_MIN: f32 = 20.0;
 pub const CONTACT_SPEED_MIN: f32 = 0.05;
 pub const JUMP_HEIGHT_MIN: f32 = -0.45;
 pub const JUMP_HEIGHT_MAX: f32 = -0.05;
@@ -70,6 +83,13 @@ impl ForkControls {
         hand_interact: 1,
         bd_hold_radius: 5.0,
         dialog_wrist: 1,
+        dfr_nr: 0,
+        dfr_nr_width: 50.0,
+        dfr_nr_height: 50.0,
+        dfr_nr_feather: 30.0,
+        dfr_nr_gaze: 1,
+        dfr_nr_gaze_smooth: 1,
+        dfr_nr_gaze_smoothing: 50.0,
     };
     /// One line of vrport.ini: true when it was one of these keys.
     ///
@@ -90,6 +110,13 @@ impl ForkControls {
             || read(c"xr_hand_interact = %d", ptr(&mut self.hand_interact))
             || read(c"xr_bd_hold_radius = %f", ptr(&mut self.bd_hold_radius))
             || read(c"xr_dialog_wrist = %d", ptr(&mut self.dialog_wrist))
+            || read(c"xr_dfr_nr = %d", ptr(&mut self.dfr_nr))
+            || read(c"xr_dfr_nr_width = %f", ptr(&mut self.dfr_nr_width))
+            || read(c"xr_dfr_nr_height = %f", ptr(&mut self.dfr_nr_height))
+            || read(c"xr_dfr_nr_feather = %f", ptr(&mut self.dfr_nr_feather))
+            || read(c"xr_dfr_nr_gaze = %d", ptr(&mut self.dfr_nr_gaze))
+            || read(c"xr_dfr_nr_gaze_smooth = %d", ptr(&mut self.dfr_nr_gaze_smooth))
+            || read(c"xr_dfr_nr_gaze_smoothing = %f", ptr(&mut self.dfr_nr_gaze_smoothing))
     }
     pub fn clamped(self) -> ForkControls {
         let d = Self::DEFAULT;
@@ -110,6 +137,13 @@ impl ForkControls {
             hand_interact: i32::from(self.hand_interact != 0),
             bd_hold_radius: within(self.bd_hold_radius, 0.0, BD_HOLD_MAX, d.bd_hold_radius),
             dialog_wrist: i32::from(self.dialog_wrist != 0),
+            dfr_nr: i32::from(self.dfr_nr != 0),
+            dfr_nr_width: within(self.dfr_nr_width, DFR_NR_SIZE_MIN, 100.0, d.dfr_nr_width),
+            dfr_nr_height: within(self.dfr_nr_height, DFR_NR_SIZE_MIN, 100.0, d.dfr_nr_height),
+            dfr_nr_feather: within(self.dfr_nr_feather, 0.0, 100.0, d.dfr_nr_feather),
+            dfr_nr_gaze: i32::from(self.dfr_nr_gaze != 0),
+            dfr_nr_gaze_smooth: i32::from(self.dfr_nr_gaze_smooth != 0),
+            dfr_nr_gaze_smoothing: within(self.dfr_nr_gaze_smoothing, 0.0, 100.0, d.dfr_nr_gaze_smoothing),
         }
     }
     /// Its lines of vrport.ini.
@@ -118,7 +152,9 @@ impl ForkControls {
         let text = format!(
             "xr_swap_x_a={}\nxr_scanner_button={}\nxr_jump_gesture={}\nxr_jump_gesture_height={:.2}\nxr_jump_gesture_speed={:.2}\n\
              xr_bike_twist_throttle={}\nxr_bike_throttle_full_deg={:.1}\nxr_vehicle_engine_haptics={:.3}\n\
-             xr_contact_haptic_speed={:.3}\nxr_hand_interact={}\nxr_bd_hold_radius={:.2}\nxr_dialog_wrist={}\n",
+             xr_contact_haptic_speed={:.3}\nxr_hand_interact={}\nxr_bd_hold_radius={:.2}\nxr_dialog_wrist={}\n\
+             xr_dfr_nr={}\nxr_dfr_nr_width={:.1}\nxr_dfr_nr_height={:.1}\nxr_dfr_nr_feather={:.1}\nxr_dfr_nr_gaze={}\n\
+             xr_dfr_nr_gaze_smooth={}\nxr_dfr_nr_gaze_smoothing={:.1}\n",
             v.swap_x_a,
             v.scanner_button,
             v.jump_gesture,
@@ -131,6 +167,13 @@ impl ForkControls {
             v.hand_interact,
             v.bd_hold_radius,
             v.dialog_wrist,
+            v.dfr_nr,
+            v.dfr_nr_width,
+            v.dfr_nr_height,
+            v.dfr_nr_feather,
+            v.dfr_nr_gaze,
+            v.dfr_nr_gaze_smooth,
+            v.dfr_nr_gaze_smoothing,
         );
         CString::new(text).unwrap_or_default()
     }
@@ -173,9 +216,16 @@ mod tests {
             hand_interact: 0,
             bd_hold_radius: 7.5,
             dialog_wrist: 0,
+            dfr_nr: 1,
+            dfr_nr_width: 40.0,
+            dfr_nr_height: 35.5,
+            dfr_nr_feather: 12.5,
+            dfr_nr_gaze: 0,
+            dfr_nr_gaze_smooth: 0,
+            dfr_nr_gaze_smoothing: 72.5,
         };
         let mut back = ForkControls::DEFAULT;
-        assert_eq!(parse(&mut back, v.ini_text().to_str().unwrap()), 12);
+        assert_eq!(parse(&mut back, v.ini_text().to_str().unwrap()), 19);
         assert_eq!(back, v);
         assert_eq!(ForkControls::DEFAULT.clamped(), ForkControls::DEFAULT);
     }
@@ -189,5 +239,14 @@ mod tests {
         assert_eq!(ForkControls { jump_gesture_speed: f32::NAN, ..v }.clamped().jump_gesture_speed, 1.5);
         let contact = |speed| ForkControls { contact_haptic_speed: speed, ..v }.clamped().contact_haptic_speed;
         assert_eq!([0.0, -1.0, 0.01, 3.0, f32::NAN].map(contact), [0.0, 0.0, 0.05, 1.0, 0.05]);
+        let size = |w| ForkControls { dfr_nr_width: w, ..v }.clamped().dfr_nr_width;
+        assert_eq!([5.0, 60.0, 150.0, f32::NAN].map(size), [DFR_NR_SIZE_MIN, 60.0, 100.0, 50.0]);
+        let mut v = ForkControls::DEFAULT;
+        assert_eq!(parse(&mut v, "xr_dfr_nr_width=30\nxr_dfr_nr = 1"), 2);
+        assert_eq!((v.dfr_nr, v.dfr_nr_width), (1, 30.0), "xr_dfr_nr is not read from the longer keys");
+        assert_eq!(parse(&mut v, "xr_dfr_nr_gaze_smoothing=20\nxr_dfr_nr_gaze_smooth=0\nxr_dfr_nr_gaze = 0"), 3);
+        assert_eq!((v.dfr_nr_gaze, v.dfr_nr_gaze_smooth, v.dfr_nr_gaze_smoothing), (0, 0, 20.0));
+        let smoothing = |s| ForkControls { dfr_nr_gaze_smoothing: s, ..v }.clamped().dfr_nr_gaze_smoothing;
+        assert_eq!([-5.0, 35.0, 250.0, f32::NAN].map(smoothing), [0.0, 35.0, 100.0, 50.0]);
     }
 }

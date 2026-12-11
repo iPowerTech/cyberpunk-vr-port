@@ -1,7 +1,3 @@
-#include "Runtimes/Haptics.hpp"
-#include "Runtimes/HapticRouting.hpp"
-#include <filesystem>
-#include <fstream>
 // OverlayPanels -- every control the headset overlay draws, and the small widgets they are made of.
 //
 // The widgets exist because ImGui has no clamped-int slider that reports change the way this file needs:
@@ -15,7 +11,6 @@
 
 #include "Anim/WheelGrab.hpp"
 #include "Anim/WheelRange.hpp"
-#include "Anim/BikeThrottle.hpp"
 #include "Runtimes/HybridBodyYaw.hpp"
 #include "Anim/VehiclePosePolicy.hpp"
 #include "Utils/SharedSlots.hpp"
@@ -25,7 +20,12 @@
 #include "Overlay/LiveControlsUi.hpp"
 #include "Runtimes/OpenXRManager.hpp"
 #include "Fbt/Game/Menu.hpp"
+#if CVR_RUST_VRIK
+#include "Fbt/Game/Calibration.hpp"   // the CONTROLS runtime: the calibration
+#endif
+#if !CVR_RUST_VRIK
 extern "C" float GetGameRenderVerticalFovDeg();
+#endif
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
@@ -42,25 +42,15 @@ extern "C" float GetGameRenderVerticalFovDeg();
 #include "Utils/DebugGate.hpp"
 #include "Camera/CameraState.hpp"
 #include "Hooks/Reflex.hpp"
+#include "Framegen/DlssFrameGen.hpp"
 #include "Stereo/EngineStereo.hpp"
 
+#if !CVR_RUST_VRIK
 extern volatile int g_verboseLog; // per-frame log spam toggle (default off)
 extern void Log(const char* fmt, ...);
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
-extern volatile float g_lastLocateQuat[4];
-extern "C" std::atomic<uint64_t> CyberpunkVR_HandInteractRays[2];   // Hooks/HandInteract.cpp
-extern "C" int CyberpunkVR_XrRateLog, CyberpunkVR_XrDeepDiag;   // Runtimes/OpenXRFrameLoop.cpp, the frame-path reports
-// DLSS5 neural render -- Render/NeuralRender.cpp.
-extern "C" int32_t  CyberpunkVR_NrEnable, CyberpunkVR_NrAlternateEyes, CyberpunkVR_NrPreset, CyberpunkVR_NrStyle;
-extern "C" int32_t  CyberpunkVR_NrDoublePass;
-extern "C" float    CyberpunkVR_NrIntensity, CyberpunkVR_NrLocalTone, CyberpunkVR_NrLocalStructure, CyberpunkVR_NrSkinStructure;
-extern "C" float    CyberpunkVR_NrPaperWhite, CyberpunkVR_NrColorStrength, CyberpunkVR_NrMotionScaleX, CyberpunkVR_NrMotionScaleY;
-extern "C" int32_t  CyberpunkVR_NrMVecScaleMode, CyberpunkVR_NrDepthConversion, CyberpunkVR_NrReset, CyberpunkVR_NrAutoMask;
-extern "C" int32_t  CyberpunkVR_NrArmed, CyberpunkVR_NrInited, CyberpunkVR_NrContexts, CyberpunkVR_NrDisabled, CyberpunkVR_NrFault;
-extern "C" uint32_t CyberpunkVR_NrCreateResult, CyberpunkVR_NrLastResult, CyberpunkVR_NrEvals[2];
-extern "C" float    CyberpunkVR_NrPassesPerSec, CyberpunkVR_NrGpuMs[6], CyberpunkVR_NrFrameStats[3];
+extern "C" volatile float g_lastLocateQuat[4];
 extern "C" int32_t CyberpunkVR_OverlaySkipEmpty;
-extern "C" std::atomic<uint32_t> CyberpunkVR_SinglePass;   // Stereo/SinglePass.cpp: 0 off, 1 on (default), 2 replay test
 extern "C" int   CyberpunkVR_StereoModuleEnable;   // vr_core.cpp: did we install at all
 extern "C" int   CyberpunkVR_StereoModuleLoaded;
 extern "C" int32_t CyberpunkVR_StereoLog;
@@ -95,20 +85,26 @@ extern "C" double   CyberpunkVR_ProfDispVrcamMs;
 extern "C" uint32_t CyberpunkVR_ProfDispMainNodes;
 extern "C" uint32_t CyberpunkVR_ProfDispVrcamNodes;
 extern "C" void     CyberpunkVR_ProfDumpNodes();
+#endif
 extern "C" int      CyberpunkVR_ProfSnapshotNodes(uint32_t* rva, double* msv, double* msm,
                                                   uint32_t* cv, uint32_t* cm, int maxn);
+#if !CVR_RUST_VRIK
 extern "C" const char* CyberpunkVR_ProfNodeName(uint32_t rva);
 extern "C" uint64_t CyberpunkVR_DebugViewKeyMainNodes;
 extern "C" uint64_t CyberpunkVR_DebugViewKeyOtherNodes;
-extern volatile int32_t g_lastLocatePosFP[3];
+extern "C" volatile int32_t g_lastLocatePosFP[3];
 extern "C" float CyberpunkVRPort_HalfIpd();
 extern "C" float GetGameRenderFovDeg();
 extern "C" int CyberpunkVR_MainIsRightEye;
 extern "C" UINT GetForcedDisplayModeWidth();
 extern "C" UINT GetForcedDisplayModeHeight();
+#endif
+
 
 namespace overlay {
 
+#if !CVR_RUST_VRIK
+// The C++ panels' helpers (Rust's: checkbox_int, slider_int_clamped in overlay_panels.rs).
 bool CheckboxInt(const char* label, int* value) {
     bool checked = *value != 0;
     const bool changed = UI::Checkbox(label, &checked);
@@ -135,7 +131,11 @@ bool InputIntClamped(const char* label, int* value, int minValue, int maxValue) 
     }
     return changed;
 }
+#endif
 
+#if CVR_RUST_VRIK
+// THE FOV CONTROL AND THE FPS OVERLAY PANEL ARE RUST'S (rust/crates/cvr-render/src/overlay_panels.rs).
+#else
 bool DrawFovControl(LiveControlsUiState& state) {
     bool changed = false;
     const bool psvr2 = OpenXRManager::Get().IsRuntimePsvr2();
@@ -174,12 +174,17 @@ bool DrawFovControl(LiveControlsUiState& state) {
         UI::Text("Camera render FOV: %.1f H / %.1f V deg", actual, vertical);
     return changed;
 }
+#endif
 
 // In-headset VR floating-hands controls: tracking on/off, IK calibration, wrist
 // alignment, and the diagnostic dump -- everything that used to live only in the
 // desktop CET window. Values are published to the RED4ext arm-IK plugin through
 // shared memory (OpenXRManager::SetVRHandCalib). Defaults mirror the plugin's
 // baked calibration so the rig behaves identically before anything is touched.
+#if CVR_RUST_VRIK
+// THE VR HANDS PANEL IS RUST'S (rust/crates/cvr-render/src/overlay_panels.rs); the calibration is the manager's.
+// Its table is built in Rust (overlay_panels.rs): the manager's calibration is cvr-xr's.
+#else
 void DrawVRHandsControls() {
     // Tracking toggle (writes shared-mem slot [32]; plugin installs hooks + arms
     // and sets g_VRBind = this value). Must be 4 = full-arm IK (the mode the CET
@@ -213,92 +218,6 @@ void DrawVRHandsControls() {
                               "the arms are cut at the wrists. The tactical belt and the weapons\n"
                               "hanging in their holsters stay visible.");
         }
-        bool collision = st.xrHandCollision != 0;
-        if (UI::Checkbox("Hand collision", &collision)) {
-            st.xrHandCollision = collision ? 1 : 0;
-            SetLiveControlsUiState(&st, 1);
-        }
-        if (UI::IsItemHovered()) {
-            UI::SetTooltip("Hands and arms stop at the body and at each other.\n"
-                              "Empty hands also stop at walls and furniture (static world geometry).\n"
-                              "Only the drawn arm stops; your real hand does not.");
-        }
-        bool collisionVehicle = st.xrHandCollisionVehicle != 0;
-        if (UI::Checkbox("Hand collision in vehicles", &collisionVehicle)) {
-            st.xrHandCollisionVehicle = collisionVehicle ? 1 : 0;
-            SetLiveControlsUiState(&st, 1);
-        }
-        if (UI::IsItemHovered()) {
-            UI::SetTooltip("Seated, hands stop at the body and each other, not at the car.\n"
-                              "A hand on the wheel is never stopped.");
-        }
-        bool handPush = st.xrHandPush != 0;
-        if (UI::Checkbox("Hands push loose objects", &handPush)) {
-            st.xrHandPush = handPush ? 1 : 0;
-            SetLiveControlsUiState(&st, 1);
-        }
-        if (UI::IsItemHovered()) {
-            UI::SetTooltip("An empty hand clear of the body shoves bottles, crates and the like, and a hand pressed\n"
-                              "against a light prop knocks that one prop loose. Never in a vehicle.\n"
-                              "Experimental: turn it off if the player is ever thrown about.");
-        }
-        bool propGrab = st.xrPropGrab != 0;
-        if (UI::Checkbox("Pick up small objects", &propGrab)) {
-            st.xrPropGrab = propGrab ? 1 : 0;
-            SetLiveControlsUiState(&st, 1);
-        }
-        if (UI::IsItemHovered()) {
-            UI::SetTooltip("Squeeze the grip at a loose object to carry it, let go to drop or throw it. One hand lifts\n"
-                              "about 6 kg, two about 30, and the other hand can take it over.\n"
-                              "Experimental: turn it off if the player is ever thrown about.");
-        }
-        bool debugView = st.xrDebugView != 0;
-        if (UI::Checkbox("Show collision shapes and rays", &debugView)) {
-            st.xrDebugView = debugView ? 1 : 0;
-            SetLiveControlsUiState(&st, 1);
-        }
-        if (UI::IsItemHovered()) {
-            UI::SetTooltip("For finding faults, and it costs frame rate. Stays off after a restart.\n"
-                              "Blue the hands, cyan the fingers, magenta people. From PhysX within 2 m: grey the world, yellow what moves.\n"
-                              "Rays: green free, red up to what they hit. In a carried thing: orange the place taken, white the palm.");
-        }
-        bool carryPicture = st.xrCarryPicture != 0;
-        if (UI::Checkbox("Carried objects stick to the hand", &carryPicture)) {
-            st.xrCarryPicture = carryPicture ? 1 : 0;
-            SetLiveControlsUiState(&st, 1);
-        }
-        if (UI::IsItemHovered()) {
-            UI::SetTooltip("Draws a carried thing on the hand in the same frame, while its body follows in the physics.\n"
-                              "Against a wall the picture goes back to the body. Off: the picture is on the body, and trails a swing.");
-        }
-        float leadMs = st.xrCarryLead * 1000.0f;
-        if (UI::SliderFloat("Carried objects lead the hand (ms)", &leadMs, 0.0f, 100.0f, "%.0f")) {
-            st.xrCarryLead = leadMs * 0.001f;
-            SetLiveControlsUiState(&st, 1);
-        }
-        if (UI::IsItemHovered()) {
-            UI::SetTooltip("Physics reaches the screen after the hand does. Raise it until a thing swung fast stops trailing the hand,\n"
-                              "lower it if it runs ahead when the hand stops.");
-        }
-        float contactCm = st.xrContactMargin * 100.0f;
-        if (UI::SliderFloat("Distance kept from surfaces (cm)", &contactCm, 0.0f, 5.0f, "%.1f")) {
-            st.xrContactMargin = contactCm * 0.01f;
-            SetLiveControlsUiState(&st, 1);
-        }
-        if (UI::IsItemHovered()) {
-            UI::SetTooltip("The game's collision is simpler and often smaller than what is drawn. More distance keeps\n"
-                              "hands and fingers out of the mesh, and makes them stop a little before they touch.");
-        }
-        // Fork: the controller's tap as a hand's physics body strikes something (xr_contact_haptic_speed; Natives/PhysHands.cpp).
-        float tapSpeed = st.xrContactHapticSpeed;
-        if (UI::SliderFloat("Tap when a hand strikes, from (m/s)", &tapSpeed, 0.0f, 1.0f, tapSpeed <= 0.0f ? "off" : "%.2f")) {
-            st.xrContactHapticSpeed = tapSpeed < 0.025f ? 0.0f : (tapSpeed < 0.05f ? 0.05f : tapSpeed);
-            SetLiveControlsUiState(&st, 1);
-        }
-        if (UI::IsItemHovered()) {
-            UI::SetTooltip("The controller taps once when a hand's body is stopped by something it struck, at this speed or more.\n"
-                              "0.05 every touch the physics sees; higher only harder strikes; 0 never.");
-        }
         bool roomscale = st.xrRoomscaleMovement != 0;
         if (UI::Checkbox("Roomscale movement", &roomscale)) {
             st.xrRoomscaleMovement = roomscale ? 1 : 0;
@@ -311,20 +230,19 @@ void DrawVRHandsControls() {
         }
         using BodyMode=cvr::body::RotationMode;
         int mode=static_cast<int>(cvr::body::RotationModeFromFlags(st.xrPhysicalBodyRotation,
-            st.xrTrackedBodyRotation,st.xrHybridBodyRotation,st.xrHeadLedBodyRotation));
+            st.xrTrackedBodyRotation,st.xrHybridBodyRotation));
         static const char* bodyModes[]{"Stick / snap only","Head + free-look cone",
-            "HMD + controllers","Hybrid (default)","Head-led"};
+            "HMD + controllers","Hybrid (default)"};
         UI::SetNextItemWidth(410.0f);
-        if(widgets::Combo("Body rotation",&mode,bodyModes,5)){
+        if(widgets::Combo("Body rotation",&mode,bodyModes,4)){
             st.xrPhysicalBodyRotation=mode==static_cast<int>(BodyMode::HeadCone);
             st.xrTrackedBodyRotation=mode==static_cast<int>(BodyMode::Tracked);
             st.xrHybridBodyRotation=mode==static_cast<int>(BodyMode::Hybrid);
-            st.xrHeadLedBodyRotation=mode==static_cast<int>(BodyMode::HeadLed);
             SetLiveControlsUiState(&st,1);
         }
-        if(UI::IsItemHovered())UI::SetTooltip("Head-led: the body stays while the head looks within 10 degrees, then turns\n"
-            "to the head at 300 deg/s; looking down (past 30 degrees) it stays until 70 degrees. No controllers.\n"
-            "Hybrid: the head cone upright, HMD + controllers looking down or bent.\n"
+        if(UI::IsItemHovered())UI::SetTooltip("Hybrid: use the head cone while upright.\n"
+            "Looking down by 10 degrees or bending by 5 degrees uses HMD + controllers.\n"
+            "Return below 8 / 3 degrees; the current body heading is preserved at handover.\n"
             "HMD + controllers always disables the body cones. Missing tracking holds heading.");
         const bool trackedBody=mode==static_cast<int>(BodyMode::Tracked);
         const bool hybridBody=mode==static_cast<int>(BodyMode::Hybrid);
@@ -549,7 +467,10 @@ void DrawVRHandsControls() {
         OpenXRManager::Get().LoadCalibrationFromFile();
     }
 }
+#endif
 
+#if !CVR_RUST_VRIK
+// The overlay's mouse helpers (Rust's: imgui_overlay.rs release_game_mouse_capture).
 void ReleaseGameMouseCapture() {
     ClipCursor(nullptr);
     ReleaseCapture();
@@ -576,6 +497,7 @@ void UpdateImGuiMouseFromCursor(HWND hwnd, float backbufferWidth, float backbuff
     io.AddMouseButtonEvent(1, (GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0);
     io.AddMouseButtonEvent(2, (GetAsyncKeyState(VK_MBUTTON) & 0x8000) != 0);
 }
+#endif
 
 // Stereo panel, carried over from the testbed overlay (testbed/src/overlay_imgui.cpp).
 //
@@ -583,6 +505,10 @@ void UpdateImGuiMouseFromCursor(HWND hwnd, float backbufferWidth, float backbuff
 // frame, so edits apply immediately and the Save button has nothing to do with them. That is
 // the same contract the testbed panel had, and it is what makes this usable for tuning IPD
 // with the headset on.
+#if CVR_RUST_VRIK
+// THE STEREO PANEL IS RUST'S (rust/crates/cvr-render/src/overlay_panels.rs).
+// Its table is built in Rust (overlay_panels.rs, over this overlay's globals).
+#else
 void DrawStereoControls() {
     if (!CyberpunkVR_StereoModuleLoaded) {
         UI::TextColored(ImVec4(1.0f, 0.55f, 0.35f, 1.0f), "Stereo module not installed.");
@@ -755,7 +681,12 @@ void DrawStereoControls() {
         }
     }
 }
+#endif
 
+#if CVR_RUST_VRIK
+// THE DRIVING PANEL IS RUST'S (rust/crates/cvr-render/src/overlay_panels.rs).
+// Its table is built in Rust (overlay_panels.rs: the shared slots are cvr-xr's, the vehicle state VrCore.cpp's).
+#else
 static bool DrawDrivingControls(LiveControlsUiState& state) {
     bool changed=false;
             UI::Separator();
@@ -772,16 +703,6 @@ static bool DrawDrivingControls(LiveControlsUiState& state) {
                     "a gun. While a hand is at the wheel that grip does nothing else (no\n"
                     "holster equip, no magazine grab).");
             }
-            changed |= widgets::Combo("Steering wheel grabbing", &state.xrWheelAnywhere,
-                "Fixed hand location\0Natural grab\0");
-            if (UI::IsItemHovered()) {
-                UI::SetTooltip("Fixed hand location: a grab puts the hand where the driving\n"
-                                  "animation holds the wheel, the game's own grip.\n"
-                                  "Natural grab (default): take hold anywhere on a car's rim. The hand stays where it\n"
-                                  "took hold and turns with the wheel the car draws, so you can steer\n"
-                                  "one-handed from the top and change grip in a hard turn.\n"
-                                  "Bikes always use the fixed hand location.");
-            }
             {
                 float r = state.xrWheelRadius > 0.0f ? state.xrWheelRadius : 0.28f;
                 if (widgets::SliderFloat("Grab radius (m)", &r, 0.08f, 0.60f, "%.2f")) {
@@ -793,46 +714,19 @@ static bool DrawDrivingControls(LiveControlsUiState& state) {
                                       "grip counts as grabbing the wheel. Bigger = easier to catch a\n"
                                       "wheel you cannot see; too big and every grip in a car grabs.");
                 }
-                float m = cvr::anim::BikeBarLockDegrees(state.xrBikeBarLockDeg);
-                if (widgets::SliderFloat("Bike full lock at (deg)", &m, cvr::anim::BikeBarLockMin, cvr::anim::BikeBarLockMax, "%.0f")) {
-                    state.xrBikeBarLockDeg = m;
+                float m = std::isfinite(state.xrWheelSteerMaxDeg) && state.xrWheelSteerMaxDeg >= 30.0f &&
+                          state.xrWheelSteerMaxDeg <= 120.0f ? state.xrWheelSteerMaxDeg : 90.0f;
+                if (widgets::SliderFloat("Bike full lock at (deg)", &m, 30.0f, 120.0f, "%.0f")) {
+                    state.xrWheelSteerMaxDeg = m;
                     changed = true;
                 }
                 if (UI::IsItemHovered()) {
-                    UI::SetTooltip("Motorcycle handlebars: push one hand forward and pull the other back.\n"
-                                      "This is how far the bars turn, seen from above, to reach full lock. Lower = more sensitive.\n"
-                                      "Two hands use the line between them; one hand turns about a point half the bars' width to its side.\n"
+                    UI::SetTooltip("Handlebar sensitivity on bikes: hand rotation from the grab position to full lock.\n"
+                                      "A car's wheel turns with your hands one to one: full lock is where the cabin\n"
+                                      "wheel's is (130 degrees, twice the game's own travel); road-wheel lock is unchanged.\n"
+                                      "One hand uses a hub calibrated where you grab; two use their connecting line.\n"
                                       "Adding or releasing a hand keeps the current turn.");
                 }
-                float lean = cvr::anim::BikeBodyLeanShare(state.xrBikeBodyLean);
-                if (widgets::SliderFloat("Bike body lean", &lean, 0.0f, 1.0f, "%.2f")) {
-                    state.xrBikeBodyLean = lean;
-                    changed = true;
-                }
-                if (UI::IsItemHovered()) {
-                    UI::SetTooltip("Lean your body sideways to steer a motorcycle, added to your arms while holding the bars.\n"
-                                      "The value is the share of full lock from a 15 cm lean; 0 turns it off.\n"
-                                      "Centre is where your body was when you grabbed the bars.");
-                }
-                changed |= CheckboxInt("Bike twist throttle", &state.xrBikeTwistThrottle);
-                if (UI::IsItemHovered()) {
-                    UI::SetTooltip("Right hand on a motorcycle's bars: roll the grip towards you (wrist back) to\n"
-                                      "open the throttle, as on a real bike. Zero is how the controller lay when you\n"
-                                      "took hold; rolling the other way is the closed stop. Letting go closes it.\n"
-                                      "The right trigger still accelerates: the higher of the two is the throttle.");
-                }
-                UI::BeginDisabled(state.xrBikeTwistThrottle == 0);
-                float tf = cvr::anim::BikeThrottleFullDegrees(state.xrBikeThrottleFullDeg);
-                if (widgets::SliderFloat("Twist for full throttle (deg)", &tf, cvr::anim::BikeThrottleFullMin,
-                                         cvr::anim::BikeThrottleFullMax, "%.0f")) {
-                    state.xrBikeThrottleFullDeg = tf;
-                    changed = true;
-                }
-                if (UI::IsItemHovered()) {
-                    UI::SetTooltip("How far the right grip rolls back for full throttle. Lower = more sensitive.\n"
-                                      "The first 3 degrees open nothing, so a steady wrist does not creep.");
-                }
-                UI::EndDisabled();
                 float d = state.xrWheelSteerDeadDeg >= 0.0f ? state.xrWheelSteerDeadDeg : 0.0f;
                 if (widgets::SliderFloat("Steering deadzone (deg)", &d, 0.0f, 20.0f, "%.1f")) {
                     state.xrWheelSteerDeadDeg = d;
@@ -938,26 +832,19 @@ static bool DrawDrivingControls(LiveControlsUiState& state) {
         changed |= widgets::SliderFloat("Car Head Y forward", &state.xrVehHeadOffsetY, -0.50f, 0.50f, "%.3f m");
         changed |= widgets::SliderFloat("Car Head Z up", &state.xrVehHeadOffsetZ, -0.50f, 0.50f, "%.3f m");
         UI::EndDisabled();
-        const bool onBike=g_isInVehicle && cvr::anim::WheelMountedBike();
         {   // Live, so a slider that is doing nothing says so instead of being blamed.
             UI::TextDisabled(passengerCombat ? "   (window combat: use GENERAL > Head offsets)"
-                               : onBike ? "   (on a motorcycle: these are ignored)"
                                : g_isInVehicle ? "   (in a vehicle: these are live)"
                                               : "   (on foot: these are ignored)");
         }
-        // A motorcycle's own three, used instead of the car's while one is ridden.
-        changed |= widgets::SliderFloat("Bike Head X right", &state.xrBikeHeadOffsetX, -0.50f, 0.50f, "%.3f m");
-        if (UI::IsItemHovered()) {
-            UI::SetTooltip(
-                "A motorcycle's own seated offset, used instead of the Car Head sliders\n"
-                "while you ride one and ignored everywhere else. Zero = no offset.");
-        }
-        changed |= widgets::SliderFloat("Bike Head Y forward", &state.xrBikeHeadOffsetY, -0.50f, 0.50f, "%.3f m");
-        changed |= widgets::SliderFloat("Bike Head Z up", &state.xrBikeHeadOffsetZ, -0.50f, 0.50f, "%.3f m");
-        UI::TextDisabled(onBike ? "   (on a motorcycle: these are live)" : "   (not on a motorcycle: these are ignored)");
     return changed;
 }
+#endif
 
+#if CVR_RUST_VRIK
+// The FPS and frame generation panels' tables are built in rust/crates/cvr-render/src/overlay_panels.rs (DLSS-G's
+// reason is rust/crates/cvr-render/src/dlssg_native.rs').
+#else
 bool DrawFpsOverlayControls(LiveControlsUiState& state) {
     bool changed=false;auto& fg=state.framegen;
             changed|=UI::Checkbox("FPS overlay",&fg.overlay);
@@ -1003,133 +890,19 @@ bool DrawFpsOverlayControls(LiveControlsUiState& state) {
             } else UI::TextDisabled("FPS overlay and statistics are off.");
     return changed;
 }
+#endif
 
-// The DLSS5-NR page: the switch and knobs of Render/NeuralRender.cpp, live and never saved, so they are not part of
-// LiveControlsUiState and an edit here saves nothing.
-// FSR3 page: Framegen/Fsr3.hpp.
-bool DrawFsr3Controls(cvr::fsr3::Settings& f) {
-    bool changed=UI::Checkbox("FSR3 frame generation",&f.enabled);
-    if(UI::IsItemHovered())UI::SetTooltip("One frame per eye interpolated between two real frames from the game's motion vectors and depth\n(AMD FidelityFX FSR3). The headset shows it before the real frame. Needs DLSS, DLAA or another\nupscaler that hands the game's motion vectors over.");
-    UI::BeginDisabled(!f.enabled);
-    static const char* const kModes[]={"Interpolation","Extrapolation"};
-    changed|=widgets::Combo("Mode",&f.mode,kModes,2);
-    if(UI::IsItemHovered())UI::SetTooltip("Interpolation: the frame halfway between two real frames, shown before the second one.\nThe real frame waits for it: about half a game frame more latency.\nExtrapolation: the real frame goes at once; half a game frame later the same frame moved\nhalf a frame ahead along the game's motion vectors. No wait, but a prediction: it misses\nwhen the motion changes, and what a moving object uncovers is stretched.");
-    UI::BeginDisabled(f.mode==cvr::fsr3::kExtrapolation);
-    changed|=UI::Checkbox("Optical flow",&f.opticalFlow);
-    if(UI::IsItemHovered())UI::SetTooltip("FidelityFX optical flow for what the game's vectors miss (particles, transparencies). Costs GPU time.");
-    UI::EndDisabled();
-    changed|=UI::Checkbox("Show the generated frames",&f.show);
-    if(UI::IsItemHovered())UI::SetTooltip("Off: the headset gets only the real frames. Interpolation keeps running: a test of what\nshowing its frames costs next to computing them. Extrapolation makes none. Not saved.");
-    UI::EndDisabled();
-    UI::Separator();
-    const auto s=cvr::fsr3::GetStatus();
-    UI::TextWrapped("%s",s.text);
-    if(f.mode==cvr::fsr3::kExtrapolation)
-        UI::TextDisabled("Extrapolated %llu   Skipped %llu",
-            static_cast<unsigned long long>(s.extrapolated),static_cast<unsigned long long>(s.skipped));
-    else UI::TextDisabled("Interpolated %llu   Primed %llu   Skipped %llu",
-        static_cast<unsigned long long>(s.interpolated),static_cast<unsigned long long>(s.primed),static_cast<unsigned long long>(s.skipped));
-    if(s.faulted && UI::Button("Restart FSR3"))cvr::fsr3::ClearFault();
-    UI::TextWrapped("The FPS overlay (OVERLAY page) shows real, generated and output frames.");
-    return changed;
-}
-
-void DrawNeuralRenderControls() {
-    UI::TextWrapped("Experimental. NVIDIA's DLSS 5 neural render on each eye, after the game's DLSS. Needs DLSS on in the "
-                    "game's graphics options and nvngx_dlssnr.dll in the game's bin\\x64 folder (from the DLSS 5 add-ons). "
-                    "Not saved: off again at every start.");
-    UI::Separator();
-    CheckboxInt("DLSS 5 Neural Render", &CyberpunkVR_NrEnable);
-    if (UI::IsItemHovered())
-        UI::SetTooltip("Runs the neural render pass on both eyes and puts its picture in the headset.\n"
-                       "Off = the game's own DLSS picture, untouched.");
-    static const char* const kFaults[] = {"", "nvngx_dlssnr.dll is not in the game's bin\\x64 folder.",
-        "An NGX function is missing.", "NGX refused to start the neural render.", "NGX crashed while starting.",
-        "Creating the neural render crashed.", "The neural render pass crashed.",
-        "The game's DLSS picture is in a format this cannot read.", "The DLSS hook could not be put in."};
-    if (CyberpunkVR_NrDisabled) {
-        const int fault = CyberpunkVR_NrFault;
-        const char* reason = fault > 0 && fault < int(IM_ARRAYSIZE(kFaults)) ? kFaults[fault] : "a fault.";
-        if (fault == 3 && CyberpunkVR_NrCreateResult == 0xBAD0000Cu)   // NGX: the driver or feature library is too old
-            reason = "NGX requires a newer display driver or feature library.";
-        UI::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f), "Stopped: %s", reason);
-        if (UI::Button("Retry")) { CyberpunkVR_NrFault = 0; CyberpunkVR_NrDisabled = 0; }
-    } else if (!CyberpunkVR_NrEnable) {
-        UI::TextDisabled("Off.");
-    } else if (!CyberpunkVR_NrArmed) {
-        UI::TextColored(ImVec4(1.0f, 0.8f, 0.35f, 1.0f), "Waiting for the game's DLSS.");
-    } else if (!CyberpunkVR_NrInited) {
-        UI::TextColored(ImVec4(1.0f, 0.8f, 0.35f, 1.0f), "Waiting for the first DLSS frame.");
-    } else {
-        UI::TextColored(ImVec4(0.45f, 0.9f, 0.5f, 1.0f), "Running: %d eye context%s", CyberpunkVR_NrContexts,
-                        CyberpunkVR_NrContexts == 1 ? "" : "s");
-    }
-    UI::TextDisabled("passes/s %.1f   left %u  right %u   last 0x%08X   create 0x%08X", CyberpunkVR_NrPassesPerSec,
-                     CyberpunkVR_NrEvals[0], CyberpunkVR_NrEvals[1], CyberpunkVR_NrLastResult, CyberpunkVR_NrCreateResult);
-    UI::Text("Game frames/s %.1f   NR passes per frame %.2f (most %.0f)", CyberpunkVR_NrFrameStats[0],
-             CyberpunkVR_NrFrameStats[1], CyberpunkVR_NrFrameStats[2]);
-    if (UI::IsItemHovered())
-        UI::SetTooltip("The game's Presents per second, and how many neural render passes ran between two of them:\n"
-                       "2 = one per eye, as it should be (4 with the x2 pass).");
-    const float* gpu = CyberpunkVR_NrGpuMs;
-    UI::Text("GPU ms  left: encode %.2f  NR %.2f  decode %.2f   right: encode %.2f  NR %.2f  decode %.2f",
-             gpu[0], gpu[1], gpu[2], gpu[3], gpu[4], gpu[5]);
-    if (UI::IsItemHovered())
-        UI::SetTooltip("The GPU time of each eye's pass, averaged over a second: the colour encode, the neural\n"
-                       "render model itself and the decode back onto the eye.");
-    CheckboxInt("Alternate eyes (one eye per frame)", &CyberpunkVR_NrAlternateEyes);
-    if (UI::IsItemHovered())
-        UI::SetTooltip("Half the work: the left eye on even frames, the right on odd, the other eye showing\n"
-                       "the game's own picture. Each eye's history updates at half rate and may shimmer.");
-    CheckboxInt("x2 pass (experimental)", &CyberpunkVR_NrDoublePass);
-    if (UI::IsItemHovered())
-        UI::SetTooltip("Runs the neural render twice on each eye, the second pass on the first one's picture,\n"
-                       "before the frame goes on to frame generation. Twice the GPU time and about twice the\n"
-                       "video memory (a second neural render per eye). Off at every start.");
-
-    widgets::Section("MODEL");
-    static const char* const kPresets[] = {"Default", "Preset #1", "Preset #2", "Preset #3", "Preset #4", "Preset #5", "Preset #6"};
-    widgets::Combo("NR preset", &CyberpunkVR_NrPreset, kPresets, IM_ARRAYSIZE(kPresets));
-    if (UI::IsItemHovered()) UI::SetTooltip("Applied when the neural render is created: turn it off and on again.");
-    static const char* const kStyles[] = {"Natural", "Cinematic", "Style 2"};
-    widgets::Combo("NR style", &CyberpunkVR_NrStyle, kStyles, IM_ARRAYSIZE(kStyles));
-    widgets::SliderFloat("NR intensity", &CyberpunkVR_NrIntensity, 0.0f, 2.0f, "%.2f");
-    if (UI::IsItemHovered())
-        UI::SetTooltip("Up to 1: the model's own strength. Above 1: the change the model makes is pushed further\n"
-                       "(as the DLSS5 Visual Enhancer does). 0 = the game's picture.");
-    widgets::SliderFloat("Local tone strength", &CyberpunkVR_NrLocalTone, 0.0f, 1.0f, "%.2f");
-    widgets::SliderFloat("Local structure strength", &CyberpunkVR_NrLocalStructure, 0.0f, 1.0f, "%.2f");
-    CheckboxInt("Automatic mask", &CyberpunkVR_NrAutoMask);
-    if (UI::IsItemHovered())
-        UI::SetTooltip("The model finds the skin in the picture itself and gives it its own structure strength.");
-    UI::BeginDisabled(!CyberpunkVR_NrAutoMask);
-    widgets::SliderFloat("Skin structure strength", &CyberpunkVR_NrSkinStructure, 0.0f, 1.0f, "%.2f");
-    UI::EndDisabled();
-    if (UI::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-        UI::SetTooltip("The structure strength on skin. Needs the automatic mask.");
-
-    widgets::Section("MOTION / DEPTH");
-    static const char* const kMotion[] = {"As given", "As DLSS (render size)", "As DLSS, inverted", "Output size"};
-    widgets::Combo("Motion scale", &CyberpunkVR_NrMVecScaleMode, kMotion, IM_ARRAYSIZE(kMotion));
-    if (UI::IsItemHovered())
-        UI::SetTooltip("How the game's motion vectors become pixels for the model. A wrong one is moving colour\n"
-                       "noise; \"As DLSS\" is what the game's own DLSS gets.");
-    widgets::SliderFloat("Motion scale X", &CyberpunkVR_NrMotionScaleX, -2.0f, 2.0f, "%.3f");
-    widgets::SliderFloat("Motion scale Y", &CyberpunkVR_NrMotionScaleY, -2.0f, 2.0f, "%.3f");
-    static const char* const kDepth[] = {"Game (reversed)", "Not inverted", "Inverted"};
-    widgets::Combo("Depth", &CyberpunkVR_NrDepthConversion, kDepth, IM_ARRAYSIZE(kDepth));
-    CheckboxInt("Reset the history every frame", &CyberpunkVR_NrReset);
-    if (UI::IsItemHovered())
-        UI::SetTooltip("Diagnostic: no temporal accumulation. Moving noise that stops with this on is the motion\n"
-                       "scale; noise that stays is the colour input.");
-
-    widgets::Section("COLOUR");
-    widgets::SliderFloat("Colour strength", &CyberpunkVR_NrColorStrength, 0.0f, 1.0f, "%.2f");
-    if (UI::IsItemHovered()) UI::SetTooltip("How much of the neural render's picture replaces the game's: 0 = none, 1 = all.");
-    widgets::SliderFloat("Scene paper white", &CyberpunkVR_NrPaperWhite, 0.1f, 4.0f, "%.2f");
-    if (UI::IsItemHovered()) UI::SetTooltip("The scene brightness taken as white when the HDR picture is mapped for the model.");
-}
-
+#if CVR_RUST_VRIK
+// DrawLiveControls is Rust's (rust/crates/cvr-render/src/overlay_panels.rs): what its sections ask of the C++ half.
+// The tables are built in Rust (overlay_panels.rs); the game upscaler, the hidden area and the full-body calibration
+// stay here.
+// The upscaler gate: rust/crates/cvr-render/src/xr_manager_services.rs.
+// The hidden area's status: rust/crates/cvr-render/src/overlay_panels.rs.
+static_assert(sizeof(cvr::hidden_area::Status) == 48, "mirrored by HiddenAreaStatus in overlay_panels.rs");
+static_assert(sizeof(LiveControlsUiState::hudElements) == 800, "mirrored as [u32; 200] in live_controls_ui_state.rs");
+#endif
+#if CVR_RUST_VRIK
+#else
 bool DrawLiveControls(LiveControlsUiState& state,int section,bool* foveatedEditing) {
     bool changed = false;
     if(foveatedEditing)*foveatedEditing=false;
@@ -1211,8 +984,23 @@ bool DrawLiveControls(LiveControlsUiState& state,int section,bool* foveatedEditi
                 }
                 UI::PopID();
             }
-            // The hidden-area mask is not offered in the settings (the VR menu's settings are this panel): it stays
-            // reachable through xr_hidden_area / xr_hidden_area_radius in vrport.ini only.
+            if (UI::CollapsingHeader("HIDDEN AREA MASK", ImGuiTreeNodeFlags_DefaultOpen)) {
+                UI::PushID("hiddenArea");
+                auto& h=state.hiddenArea;
+                changed|=CheckboxInt("Mask lens edges",&h.enabled);
+                if(UI::IsItemHovered())UI::SetTooltip("Skips shading the parts of each eye image the lens never shows. The visible area is unchanged.");
+                UI::BeginDisabled(!h.enabled);
+                changed|=widgets::SliderFloat("Visible radius",&h.radius,cvr::hidden_area::MinRadius,cvr::hidden_area::MaxRadius,"%.0f %%");
+                if(UI::IsItemHovered())UI::SetTooltip("Size of the shaded area as a percentage of the eye's field of view: 100%% touches its edges, 141%% masks nothing inside it.\nLower it until a dark border appears at the edge of the lens, then raise it until the border is gone.");
+                UI::EndDisabled();
+                h=cvr::hidden_area::Normalize(h);
+                if(h.enabled) {
+                    const auto s=cvr::hidden_area::GetStatus();
+                    if(!s.masked[0] && !s.masked[1])UI::TextDisabled("Waiting for the scene depth");
+                    else UI::TextDisabled("Masked %.1f %% / %.1f %% of pixels (MAIN / VRCAM)",s.hiddenPercent[0],s.hiddenPercent[1]);
+                }
+                UI::PopID();
+            }
             if (UI::CollapsingHeader("GAME MENUS", ImGuiTreeNodeFlags_DefaultOpen)) {
                 changed |= CheckboxInt("VR menu quad", &state.xrMenuRect);
                 changed |= widgets::SliderFloat("VR menu FOV", &state.xrMenuFov, 30.0f, 120.0f, "%.1f deg");
@@ -1246,16 +1034,6 @@ bool DrawLiveControls(LiveControlsUiState& state,int section,bool* foveatedEditi
 
             if (UI::CollapsingHeader("Diagnostics")) {
         { int vl = g_verboseLog; if (CheckboxInt("Verbose log (spammy diag)", &vl)) g_verboseLog = vl; }
-        // The XR frame-path reports alone, live: the launcher's DEBUG also arms censuses that cost frames.
-        {
-            int on = CyberpunkVR_XrRateLog && CyberpunkVR_XrDeepDiag && CyberpunkVR_RuntimeDiagnostics;
-            if (CheckboxInt("XR frame-path report (log, every second)", &on))
-                CyberpunkVR_XrRateLog = CyberpunkVR_XrDeepDiag = CyberpunkVR_RuntimeDiagnostics = on;
-            if (UI::IsItemHovered())
-                UI::SetTooltip("Writes [xrrate] / [xrcap] / [xrcadence] / [xrcycle] to cyberpunkvrport.log once a second:\n"
-                               "the game's frames against the frames the headset gets, and every capture skipped.\n"
-                               "Not saved.");
-        }
         if (UI::IsItemHovered()) {
             UI::SetTooltip("Off by default for a clean cyberpunkvrport.log. Enable only\n"
                               "when capturing ClipCursor / depth / hook diagnostics.");
@@ -1264,7 +1042,37 @@ bool DrawLiveControls(LiveControlsUiState& state,int section,bool* foveatedEditi
             if(section<0)UI::EndTabItem();
         }
 
-        if (section>=0 ? section==1 : UI::BeginTabItem("HUD")) {
+        if (section>=0 ? section==1 : UI::BeginTabItem("FRAMEGEN")) {
+            auto& fg=state.framegen;
+            changed|=UI::Checkbox("Enable frame generation",&fg.enabled);
+            if(UI::IsItemHovered())UI::SetTooltip("While frame generation is enabled, hand smoothing runs at its rate times xr_hand_lerp_framegen_scale (1.25; 0 turns it off).");
+            int backend=int(fg.backend);
+            if(widgets::Combo("Frame generator",&backend,"FidelityFX\0NVIDIA OFA + FidelityFX\0NVIDIA DLSS Frame Generation\0")) {fg.backend=cvr::framegen::Backend(backend);changed=true;}
+            using cvr::framegen::Backend;
+            const Backend active=cvr::framegen::ActiveBackend();
+            if(fg.backend==Backend::DlssG && fg.enabled && active!=Backend::DlssG)
+                UI::TextWrapped("DLSS Frame Generation is not available here (%s); FidelityFX is used.",cvr::framegen::dlssg::Reason());
+            else if(fg.backend==Backend::Nvidia && fg.enabled && active==Backend::FidelityFX)
+                UI::TextWrapped("NVIDIA optical flow is not available on this GPU; FidelityFX optical flow is used.");
+            else if(fg.backend==Backend::Nvidia && fg.flowScale)
+                changed|=widgets::Combo("NVIDIA quality",&fg.quality,"Fast (performance)\0Medium (balanced)\0Slow (best)\0");
+            if(fg.backend==Backend::FidelityFX || fg.backend==Backend::Nvidia) {
+                int scale=fg.flowScale==100?3:(fg.flowScale==75?2:(fg.flowScale==0?0:1));
+                if(widgets::Combo("Optical flow",&scale,"Off (game vectors only)\0 50%\0 75%\0 100%\0")) {fg.flowScale=scale==3?100:(scale==2?75:(scale==0?0:50));changed=true;}
+                if(UI::IsItemHovered())UI::SetTooltip("The game's motion vectors already describe almost all motion; optical flow adds GPU time\nand memory for what they miss (some particles and effects).");
+            }
+            if(fg.backend==Backend::DlssG)
+                UI::TextWrapped("NVIDIA's frame generation model on the game's motion vectors and depth. Highest quality, RTX 40/50.");
+            changed|=UI::Checkbox("Adaptive real-frame pacing",&fg.autoPace);
+            if(UI::IsItemHovered())UI::SetTooltip("Up to half headset refresh. Leaves more GPU time for generated frames when adjacent real frames are being missed.");
+            UI::TextWrapped("Uses game motion vectors and depth in both eyes. Adds one intermediate frame between real frames.");
+            UI::Separator();
+            const auto runtimeStatus=cvr::framegen::GetRuntimeStatus();
+            UI::TextWrapped("%s",runtimeStatus.text);
+            if(section<0)UI::EndTabItem();
+        }
+
+        if (section>=0 ? section==2 : UI::BeginTabItem("HUD")) {
             changed |= CheckboxInt("Enable HUD panel", &state.xrHudPanel);
             const char* followModes[] = {"Head / free-look cone", "Body rotation"};
             changed |= widgets::Combo("Follow", &state.xrHudFollowMode, followModes, 2);
@@ -1297,14 +1105,6 @@ bool DrawLiveControls(LiveControlsUiState& state,int section,bool* foveatedEditi
             UI::Separator();
             if(UI::CollapsingHeader("INTERACTIONS / DIALOGS",ImGuiTreeNodeFlags_DefaultOpen)){
                 changed |= CheckboxInt("World-space interactions / dialogs",&state.xrInteractionPanel);
-                // Fork: CyberpunkVRPort_Menu/modules/dialog_wrist.lua
-                changed |= CheckboxInt("Dialogue choices on the left wrist",&state.xrDialogWrist);
-                if(UI::IsItemHovered())UI::SetTooltip("The game's own list of answers on a panel over the left wrist, in place of the one in front.\n"
-                                                      "Point at an answer with the right hand to highlight it, push the fingertip into the\n"
-                                                      "highlighted one to take it. The stick and A work as before.\n"
-                                                      "In a car's front seats it stands on the dashboard's centre; on a bike the list stays in front.\n"
-                                                      "With left-handed controls: on the right wrist, picked with the left hand.\n"
-                                                      "Off: the game's list in front, as before.");
                 changed |= widgets::SliderFloat("Interaction free-look cone",&state.xrInteractionFollowDeg,0.0f,90.0f,"%.1f deg");
                 changed |= widgets::SliderFloat("Loot free-look cone",&state.xrLootFollowDeg,0.0f,90.0f,"%.1f deg");
                 if(UI::IsItemHovered())UI::SetTooltip("Used while the loot panel and item description are visible. Default: 10 degrees.");
@@ -1333,7 +1133,7 @@ bool DrawLiveControls(LiveControlsUiState& state,int section,bool* foveatedEditi
             if(section<0)UI::EndTabItem();
         }
 
-        if (section>=0 ? section==2 : UI::BeginTabItem("CONTROLS")) {
+        if (section>=0 ? section==3 : UI::BeginTabItem("CONTROLS")) {
             static int page=0;
             static const char* pages[]={"GENERAL","DRIVING","BINDINGS"};
             widgets::Tabs("controls-pages",page,pages,3);
@@ -1365,7 +1165,7 @@ bool DrawLiveControls(LiveControlsUiState& state,int section,bool* foveatedEditi
             // Finger tracking from OpenXR hand tracking (Runtimes/FingerGrip.hpp, Anim/HandGestures.hpp).
             if (UI::CollapsingHeader("FINGER TRACKING", ImGuiTreeNodeFlags_DefaultOpen)) {
                 changed |= CheckboxInt("Enable finger tracking", &state.xrFingerBones);
-                if (UI::IsItemHovered()) UI::SetTooltip("Each of V's fingers follows your own, from hand tracking (finger-tracking gloves, Index controllers).\nOff: finger poses from the buttons.");
+                if (UI::IsItemHovered()) UI::SetTooltip("Each of V's fingers follows your own, from hand tracking (finger-tracking gloves, Index controllers).\nTurning it on applies at the next game start. Off: finger poses from the buttons.");
                 UI::BeginDisabled(!state.xrFingerBones);
                 changed |= CheckboxInt("Grip input from finger position instead of the sensor", &state.xrGripFromFingers);
                 if (UI::IsItemHovered()) UI::SetTooltip("The grip is a fist or a thumbs-up, from the fingers' position,\nnot the controller's grip sensor: a relaxed hand never grips.");
@@ -1403,89 +1203,14 @@ bool DrawLiveControls(LiveControlsUiState& state,int section,bool* foveatedEditi
             }
             UI::Separator();
 
-            if (OpenXRManager::Get().IsRuntimePsvr2()) {
-                changed |= widgets::Combo("PSVR2 haptics output (restart)", &state.xrPsvr2HapticBackend,
-                    "OpenXR (standard vibration)\0Prefer Toolkit (OpenXR fallback)\0Auto (detect bridge at startup)\0");
-                UI::TextWrapped("Restart the game after changing output. OpenXR: stop the Toolkit bridge. "
-                    "Toolkit: start the bridge before the game; provides advanced triggers and optional audio haptics.");
-                UI::Text("Active output: %s", cvr::haptics::HapticRoute().Toolkit() ? "Toolkit bridge" : "OpenXR");
-                if (cvr::haptics::HapticRoute().Pending(true))
-                    UI::TextUnformatted("Saved output will take effect after restarting the game.");
-                if (!cvr::haptics::HapticRoute().BridgeDetected() && state.xrPsvr2HapticBackend != 0)
-                    UI::TextWrapped("No compatible bridge listener detected at startup: using OpenXR. Start bridge BEFORE launching game for advanced haptics.");
-                if (cvr::haptics::HapticRoute().Toolkit())
-                    UI::TextWrapped("Vibration controls below affect port events. Toolkit audio is controlled separately below.");
-                else
-                    UI::TextWrapped("OpenXR output requires working SteamVR haptic bindings. Toolkit-only trigger effects are not available in this mode.");
-            }
-            if (cvr::haptics::HapticRoute().Toolkit()) {
-                static bool audioEnabled = false, audioValid = false;
-                static int audioStrength = 35;
-                static uint64_t lastRead = 0;
-                static std::string audioError;
-                wchar_t exe[MAX_PATH]{};
-                GetModuleFileNameW(nullptr, exe, MAX_PATH);
-                const auto path = std::filesystem::path(exe).parent_path() /
-                    L"plugins/cyber_engine_tweaks/mods/PSVR2 Haptics/settings.ini";
-                const auto now = GetTickCount64();
-                if (now - lastRead > 1000) {
-                    lastRead = now;
-                    std::ifstream input(path); std::string line; int version=-1, enabled=-1, strength=-1;
-                    while (std::getline(input,line)) {
-                        int number;
-                        if (sscanf_s(line.c_str(), "Version=%d", &number)==1) version=number;
-                        if (sscanf_s(line.c_str(), "AudioEnabled=%d", &number)==1) enabled=number;
-                        if (sscanf_s(line.c_str(), "AudioStrength=%d", &number)==1) strength=number;
-                    }
-                    audioValid=version==1 && (enabled==0 || enabled==1) && strength>=0 && strength<=300;
-                    if(audioValid){audioEnabled=enabled!=0;audioStrength=strength;}
-                }
-                UI::BeginDisabled(!audioValid);
-                bool edited=UI::Checkbox("Toolkit audio haptics", &audioEnabled);
-                edited |= SliderIntClamped("Toolkit audio strength (%)", &audioStrength, 0, 300);
-                UI::EndDisabled();
-                if(edited) {
-                    auto temporary=path; temporary+=L".f10.tmp";
-                    std::ofstream output(temporary,std::ios::binary|std::ios::trunc);
-                    output << "Version=1\nAudioEnabled=" << (audioEnabled?1:0) << "\nAudioStrength=" << audioStrength << "\n";
-                    output.close();
-                    if(output && MoveFileExW(temporary.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)) audioError.clear();
-                    else audioError="Unable to save Toolkit audio settings.";
-                    lastRead=0;
-                }
-                if(!audioValid)UI::TextWrapped("Toolkit audio companion settings missing or invalid. Install the PSVR2Toolkit audio settings companion.");
-                if(!audioError.empty())UI::TextWrapped("%s",audioError.c_str());
-                UI::TextWrapped("Applies live through the updated Toolkit bridge. Captures default playback audio; weapon effects and adaptive triggers are separate. The engine haptics below are the port's own and do not use audio.");
-            }
             changed |= CheckboxInt("Controller vibration", &state.xrHaptics);
             if (UI::IsItemHovered()) {
                 UI::SetTooltip("Haptics: every round by weapon class (handgun, rifle, shotgun, sniper),\n"
-                                  "physical melee swings, melee block and parry, bullet block and deflect,\n"
-                                  "reaching a belt element, pulling a grenade pin, a magazine seated, a round chambered,\n"
-                                  "and the engine in a hand on the wheel while driving (when switched on).\n"
-                                  "Two-handed grip: both hands; one hand: one.");
+                                  "melee block and parry, bullet block and deflect, reaching a belt element,\n"
+                                  "pulling a grenade pin. Two-handed grip: both hands; one hand: one.");
             }
             UI::BeginDisabled(state.xrHaptics == 0);
             changed |= widgets::SliderFloat("Vibration strength", &state.xrHapticScale, 0.0f, 2.0f, "%.2fx");
-            {
-                // The shots keep their per-class profiles (Vibration strength above); this gain is the
-                // plain pulses' (a melee swing).
-                if (!cvr::haptics::HapticRoute().Toolkit())
-                    changed |= widgets::SliderFloat("OpenXR swing gain", &state.xrOpenXrHapticGain, 0.0f, 2.0f, "%.2fx");
-                bool engine=state.xrVehicleEngineHaptics>0;
-                if(UI::Checkbox("Driving engine haptics", &engine)) {
-                    state.xrVehicleEngineHaptics=engine?1.0f:0.0f;changed=true;
-                }
-                if (UI::IsItemHovered()) UI::SetTooltip("The engine in the hand that is on the wheel or the handlebar, following the revs:\n"
-                    "few faint beats at idle, denser and stronger on the throttle. Off by default.\n"
-                    "Needs the wheel grab (Driving: hands on the wheel).");
-                UI::BeginDisabled(!engine);
-                changed |= widgets::SliderFloat("Driving engine strength", &state.xrVehicleEngineHaptics, 0.0f, 2.0f, "%.2fx");
-                UI::EndDisabled();
-            }
-            if (UI::Button("Test left vibration")) cvr::haptics::Play(cvr::haptics::kBeltTouch, cvr::haptics::kLeft);
-            UI::SameLine();
-            if (UI::Button("Test right vibration")) cvr::haptics::Play(cvr::haptics::kBeltTouch, cvr::haptics::kRight);
             UI::EndDisabled();
             UI::Separator();
 
@@ -1523,15 +1248,6 @@ bool DrawLiveControls(LiveControlsUiState& state,int section,bool* foveatedEditi
                     "      over-shoulder = EquipmentSlot1, right hip = Slot2, left hip = Slot3.");
             }
 
-            UI::Separator();
-            UI::TextUnformatted("Physical reload");
-            changed |= CheckboxInt("Reload highlight", &state.xrReloadGlow);
-            if (UI::IsItemHovered()) {
-                UI::SetTooltip("On: the gun shows the free hand what it needs - an empty magazine pulses,\n"
-                                  "the place of a removed one stays lit, the bolt or the slide to rack glows.\n"
-                                  "Off: no highlight; the reload itself works the same.");
-            }
-
 
             UI::Separator();
             UI::TextUnformatted("Locomotion direction");
@@ -1548,13 +1264,10 @@ bool DrawLiveControls(LiveControlsUiState& state,int section,bool* foveatedEditi
             if(UI::IsItemHovered())UI::SetTooltip("Raw travel that produces full analog input and activates sprint, dash and crouch.\nThe usable travel between the deadzone and this threshold maps to 0-100%%.");
             UI::EndDisabled();
             // How the sprint starts (Hooks/XInput.cpp, the sprint gesture).
-            changed |= widgets::Combo("Sprint", &state.xrSprintMode,
-                                      "Hold the left stick forward\0Click the left stick\0Push the right stick forward\0");
+            changed |= widgets::Combo("Sprint", &state.xrSprintMode, "Hold the left stick forward\0Click the left stick\0");
             if (UI::IsItemHovered()) {
                 UI::SetTooltip("Hold the left stick forward: the stick held at the stop for a moment sprints (default).\n"
-                                  "Click the left stick: a click sprints until the stick is let go.\n"
-                                  "Push the right stick forward: one push to the stop sprints until the left stick is let go,\n"
-                                  "a second quick push dashes (the right stick back crouches).");
+                                  "Click the left stick: a click sprints until the stick is let go.");
             }
             const char* moveSrcNames[] = { "Game (camera)", "HMD (head)", "Left hand", "Right hand" };
             int moveSrc = state.xrMovementSource;
@@ -1603,118 +1316,13 @@ bool DrawLiveControls(LiveControlsUiState& state,int section,bool* foveatedEditi
             }
             if (state.xrSnapTurn != 0) {
                 changed |= widgets::SliderFloat("Snap angle", &state.xrSnapTurnAngleDeg, 10.0f, 90.0f, "%.0f deg");
-                changed |= widgets::SliderFloat("Snap fires at", &state.xrSnapTurnStickFire, 0.40f, 1.00f, "%.2f");
-                if (UI::IsItemHovered()) {
-                    UI::SetTooltip("How far the right stick must go before a snap fires, measured\n"
-                                      "after the deadzone. 0.90 is the hardware stop; lower it\n"
-                                      "if one side of the stick never reaches it.");
-                }
-            }
-            UI::Separator();
-            {
-                static const char* swapModes[]{"Off", "Always", "With something to take (default)"};
-                int swapMode = std::clamp(state.xrSwapXA, 0, 2);
-                if (widgets::Combo("Swap X and A", &swapMode, swapModes, 3)) {
-                    state.xrSwapXA = swapMode;
-                    changed = true;
-                }
-                if (UI::IsItemHovered()) {
-                    UI::SetTooltip("The game's X is Interact AND Reload, on the LEFT controller -- the hand of the movement stick.\n"
-                                      "Always: right A interacts and reloads, left X jumps.\n"
-                                      "With something to take: while the game shows an interaction or a dialogue choice, right A\n"
-                                      "takes it and left X does as the game's A; otherwise right A jumps and left X reloads.\n"
-                                      "Menus, braindances and vehicles are never swapped.");
-                }
-            }
-            changed |= CheckboxInt("Jump by flicking both hands up", &state.xrJumpGesture);
-            if (UI::IsItemHovered()) {
-                UI::SetTooltip("Both hands rise together from about the belly to about the shoulders, in\n"
-                                  "one quick unbroken movement -- the way a person mimes a hop -- and the game\n"
-                                  "jumps. No thumb leaves a stick, which is what pays for the X/A swap above.\n\n"
-                                  "It does not fire on the port's other hands-up gestures: a basketball throw\n"
-                                  "goes past the shoulders, a reload brings one hand to the other instead of\n"
-                                  "both up in parallel, and a holster reach is one hand with a grip held.\n\n"
-                                  "The detector runs and logs whether this is on or off; the switch only\n"
-                                  "decides whether it presses.");
-            }
-            {
-                float height = state.xrJumpGestureHeight < -0.001f ? state.xrJumpGestureHeight : -0.30f;
-                if (widgets::SliderFloat("Jump hand height (m below eyes)", &height, -0.45f, -0.05f, "%.2f")) {
-                    state.xrJumpGestureHeight = height;
-                    changed = true;
-                }
-                if (UI::IsItemHovered()) {
-                    UI::SetTooltip("How high both hands have to finish for the flick to count as a jump,\n"
-                                      "measured from your eyes (negative = below the eyes).\n\n"
-                                      "Toward 0 = the hands must reach higher = harder to trigger, fewer false\n"
-                                      "jumps. More negative = the hands need not go as high = easier, but a\n"
-                                      "half-raise can set it off. -0.30 is about the shoulders standing.");
-                }
-                float speed = state.xrJumpGestureSpeed > 0.01f ? state.xrJumpGestureSpeed : 1.5f;
-                if (widgets::SliderFloat("Jump hand speed", &speed, 0.5f, 4.0f, "%.1f m/s")) {
-                    state.xrJumpGestureSpeed = speed;
-                    changed = true;
-                }
-                if (UI::IsItemHovered()) {
-                    UI::SetTooltip("How fast both hands have to go up for the flick to count as a jump: the\n"
-                                      "swing you give yourself for momentum, not just lifting the hands.\n\n"
-                                      "Higher = only a quick, decisive swing jumps. Lower = easier, but raising\n"
-                                      "both hands at a normal pace can set it off. Default 1.5 m/s. Every jump\n"
-                                      "and near miss logs its speed in CyberpunkVRPort_Jump.log.");
-                }
-            }
-            UI::Separator();
-            changed |= CheckboxInt("Select what the hand points at", &state.xrHandInteract);
-            if (UI::IsItemHovered()) {
-                UI::SetTooltip("ON  - what the game treats as \"what you are looking at\" comes from the\n"
-                                  "      pointing HAND: the interaction prompt, the scanner target and the\n"
-                                  "      look-at object follow the palm. Point at a door and it is the door\n"
-                                  "      that is offered, wherever you happen to be looking.\n"
-                                  "OFF - vanilla: the ray leaves the camera and the head chooses.\n\n"
-                                  "Lay a hand on a door, lift or switch and it presses itself; put the palm\n"
-                                  "over a pickup and squeeze the grip. Screens are worked with the fingertip.");
-            }
-            if (state.xrHandInteract) {
-                static const char* kAxisNames[] = {"+X", "-X  (default)", "+Y  (raw bone, thumb)", "-Y", "+Z", "-Z"};
-                int axis = (state.xrHandInteractAxis >= 0 && state.xrHandInteractAxis <= 5) ? state.xrHandInteractAxis : 1;
-                if (widgets::Combo("Pointing axis", &axis, kAxisNames, 6)) {
-                    state.xrHandInteractAxis = axis;
-                    changed = true;
-                }
-                if (UI::IsItemHovered()) {
-                    UI::SetTooltip("Which axis of the palm bone the ray leaves along. The bone's own\n"
-                                      "forward (+Y) runs along the thumb; -X is the finger axis on this rig.");
-                }
-                changed |= SliderIntClamped("Target hold (ms)", &state.xrHandTargetHoldMs, 0, 1500);
-                if (UI::IsItemHovered()) {
-                    UI::SetTooltip("How long the pointing hand KEEPS a target it has acquired when the ray\n"
-                                      "briefly stops hitting it (a gap between two buttons, a thin panel edge).\n"
-                                      "Without it the target jumps to the other hand the instant the ray misses.\n"
-                                      "Higher = the target sticks to the hand that got it. 0 = swap immediately.");
-                }
-                UI::Text("rays: %llu from the hand, %llu left alone",
-                         static_cast<unsigned long long>(CyberpunkVR_HandInteractRays[0].load()),
-                         static_cast<unsigned long long>(CyberpunkVR_HandInteractRays[1].load()));
-                if (UI::IsItemHovered()) {
-                    UI::SetTooltip("Both still at 0 = the look-at hook is not reached for the player.\n"
-                                      "Only the second climbing = reached and refused: no solved hand pose,\n"
-                                      "or no hand free (driving, both hands on the gun, two guns).");
-                }
-            }
-            UI::Separator();
-            UI::TextUnformatted("Braindance");
-            changed |= widgets::SliderFloat("Viewpoint hold", &state.xrBdHoldRadius, 0.0f, 20.0f, "%.1f m");
-            if (UI::IsItemHovered()) {
-                UI::SetTooltip("The braindance view stays where it started and moves, in one step,\n"
-                                  "only when the recording has gone this far from it.\n"
-                                  "0 = the view follows the recording camera.");
             }
 
             }
             if(section<0)UI::EndTabItem();
         }
 
-        if (section>=0 ? section==3 : UI::BeginTabItem("STEREO")) {
+        if (section>=0 ? section==4 : UI::BeginTabItem("STEREO")) {
             if(UI::CollapsingHeader("PERFORMANCE",ImGuiTreeNodeFlags_DefaultOpen)) {
                 bool stableEmptyPacing = CyberpunkVR_OverlaySkipEmpty == 0;
                 if (UI::Checkbox("Stable pacing with no overlay graphics", &stableEmptyPacing)) {
@@ -1774,18 +1382,6 @@ bool DrawLiveControls(LiveControlsUiState& state,int section,bool* foveatedEditi
                                      static_cast<unsigned long long>(afw.warped),
                                      static_cast<unsigned long long>(afw.fallbacks), *afw.last ? " -- " : "", afw.last);
                 }
-                // Upstream's single-pass stereo has no setting of its own; this switch is the fork's, for measuring it
-                // against FSR3 and DLSS5-NR. Read on every draw, so it applies at once; every launch starts it on.
-                {
-                    bool singlePass = CyberpunkVR_SinglePass.load(std::memory_order_relaxed) != 0;
-                    if (UI::Checkbox("Single-pass stereo", &singlePass))
-                        CyberpunkVR_SinglePass.store(singlePass ? 1u : 0u, std::memory_order_relaxed);
-                    if (UI::IsItemHovered()) {
-                        UI::SetTooltip("Engine stereo: a right-eye draw goes out with its left partner as one\n"
-                                          "view-instanced draw (about 2.5 ms less driver CPU a frame). Needs dxc\\\n"
-                                          "dxcompiler.dll and dxil.dll beside the plugin. Applies at once; on at every launch.");
-                    }
-                }
                 // Engine stereo is sized into the window at start-up and a launch in mono has no second view, so
                 // those directions wait for the next launch (Stereo/EngineStereo.hpp ApplyMonoMode, RestartPending).
                 if (cvr::engine_stereo::RestartPending())
@@ -1843,18 +1439,8 @@ bool DrawLiveControls(LiveControlsUiState& state,int section,bool* foveatedEditi
             if(section<0)UI::EndTabItem();
         }
 
-        if (section>=0 ? section==4 : UI::BeginTabItem("AVATAR")) {
+        if (section>=0 ? section==5 : UI::BeginTabItem("AVATAR")) {
             DrawVRHandsControls();
-            if(section<0)UI::EndTabItem();
-        }
-
-        if (section>=0 ? section==6 : UI::BeginTabItem("DLSS5-NR")) {
-            DrawNeuralRenderControls();
-            if(section<0)UI::EndTabItem();
-        }
-
-        if (section>=0 ? section==7 : UI::BeginTabItem("FSR3")) {
-            changed|=DrawFsr3Controls(state.fsr3);
             if(section<0)UI::EndTabItem();
         }
 
@@ -1863,6 +1449,7 @@ bool DrawLiveControls(LiveControlsUiState& state,int section,bool* foveatedEditi
 
     return changed;
 }
+#endif
 
 }  // namespace overlay
 using namespace overlay;

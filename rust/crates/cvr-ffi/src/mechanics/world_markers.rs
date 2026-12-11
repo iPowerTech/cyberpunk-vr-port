@@ -1,0 +1,612 @@
+//! CyberpunkVRPort_Cyberware's world markers: the HUD's markers drawn where their thing is in the world.
+//!
+//! - The cyberware breach marker: the tracked breach's world point (the player's breach finder) projected by the plugin
+//!   (VRWorldMarkerScreenPoint) for the controller's screen position and fluff, its canvas at half scale, the root
+//!   anchored there (VRWorldMarkerAnchor); its canvas and anchor kept for VRBreachGeometry.
+//! - NPC nameplates, damage digits, accumulated damage digits and chatter lines take their projection from the plugin
+//!   (VRWorldMarkerProjection); mappins put nothing into the nameplate's slot, and the hostile stealth, quest and
+//!   quickhack mappins project to screen space when their nameplate shows.
+use super::lobby_rtti::{self as rt, A};
+use super::menu_rt as r;
+use crate::script_call::Value;
+use crate::script_hooks::{Call, HookFn, Kind};
+use red4ext_abi::handle::{Handle, WeakHandle};
+use std::sync::Mutex;
+
+/// The breach controller's canvas (its breachCanvasWRef) and anchor, the visible flag.
+struct Breach {
+    canvas: Option<WeakHandle>,
+    anchor: [f32; 4],
+    visible: bool,
+}
+// SAFETY: the weak handle is used on the game's main thread only.
+unsafe impl Send for Breach {}
+static BREACH: Mutex<Breach> = Mutex::new(Breach { canvas: None, anchor: [0.0; 4], visible: false });
+
+fn native_v4(name: &str, v: [f32; 4]) -> [f32; 4] {
+    super::belt::native::<[f32; 4]>(name, &[Value::Ptr(v.as_ptr().cast())]).unwrap_or([0.0; 4])
+}
+/// gameaiCyberwareBreachGameController.OnBreachDataChanged (after).
+fn breach_changed(call: &mut Call) {
+    let this = call.this();
+    let params = call.arg_variant_handle(0);
+    let tracking = !params.is_null() && rt::field(&params, "tracking").is_some_and(|v| v.bool());
+    let visible = tracking && rt::field(&params, "visible").is_some_and(|v| v.bool());
+    BREACH.lock().unwrap_or_else(|p| p.into_inner()).visible = visible;
+    // its name in the RTTI (the script dump's m_breachCanvasWRef is the decompiler's): looked up as the dump has it the
+    // canvas was never found and the diamond kept the game's placement, sliding with the head
+    let Ok(canvas) = super::world_touch::widget_ref(&this, "breachCanvasWRef") else { return };
+    if canvas.is_null() {
+        return;
+    }
+    let mut world = [0.0f32; 4];
+    let pl = super::belt::player();
+    if tracking && !pl.is_null() {
+        let finder = r::o(&pl, "GetBreachFinderComponent", &[]);
+        let breach = r::o(&finder, "GetTrackedBreachComponent", &[]);
+        if let Some(p) = rt::call(&breach, "GetPosition", &[]) {
+            // SAFETY: a Vector4 result.
+            world = unsafe { *(p.as_ptr() as *const [f32; 4]) };
+            world[3] = 1.0;
+        }
+    }
+    let mut screen = [0.0f32; 4];
+    if world[3] > 0.5 {
+        screen = native_v4("VRWorldMarkerScreenPoint", world);
+        if screen[3] > 0.5 {
+            let v2 = [screen[0], screen[1]];
+            super::lobby_ink::call(&this, "ChangeScreenPosition", &[Value::Ptr(v2.as_ptr().cast())]);
+            let radius = rt::field(&params, "radius").and_then(|v| v.num()).unwrap_or(0.0);
+            super::lobby_ink::call(&this, "ChangeFluff", &[Value::Ptr(v2.as_ptr().cast()), Value::Float(radius as f32)]);
+        }
+    }
+    // a line each time the outcome changes: what the placement was made from, or why the game's stays
+    let outcome = (params.is_null(), tracking, world[3] > 0.5, screen[3] > 0.5);
+    static SAID: Mutex<Option<(bool, bool, bool, bool)>> = Mutex::new(None);
+    let mut said = SAID.lock().unwrap_or_else(|p| p.into_inner());
+    if *said != Some(outcome) {
+        *said = Some(outcome);
+        cvr_host::vlog!(
+            "[world-markers] breach: parameters {}, tracking {tracking}, breach point {:?}, UI camera point {:?}
+",
+            if params.is_null() { "not read" } else { "read" },
+            world,
+            screen
+        );
+    }
+    drop(said);
+    super::lobby_ink::v2(&canvas, "SetScale", 0.5, 0.5);
+    {
+        let mut b = BREACH.lock().unwrap_or_else(|p| p.into_inner());
+        b.canvas = Some(WeakHandle::from_handle(&canvas));
+        b.anchor = world;
+    }
+    let root = rt::obj(&this, "GetRootWidget", &[]);
+    super::belt::native::<()>("VRWorldMarkerAnchor", &[Value::Handle(&root), Value::Ptr(world.as_ptr().cast())]);
+}
+fn projection(widget: &Handle, projection: &Handle) {
+    super::belt::native::<()>("VRWorldMarkerProjection", &[Value::Handle(widget), Value::Handle(projection)]);
+}
+/// NpcNameplateGameController.OnScreenProjectionUpdate (after): the nameplate's projection (the device one for a
+/// device) to the plugin.
+fn nameplate(call: &mut Call) {
+    let this = call.this();
+    let field = |f: &str| rt::field(&this, f).map(|v| v.handle()).unwrap_or_else(Handle::null);
+    let main = field("m_nameplateProjection");
+    let mut selected = Handle::null();
+    if !main.is_null() && !r::o(&main, "GetEntity", &[]).is_null() {
+        selected = main;
+        let buffered = field("m_bufferedGameObject");
+        if !buffered.is_null() && r::b(&buffered, "IsDevice", &[]) {
+            selected = field("m_nameplateProjectionDevice");
+        }
+    }
+    if let Ok(w) = super::world_touch::widget_ref(&this, "projection") {
+        projection(&w, &selected);
+    }
+}
+fn no_nameplate_slot(call: &mut Call) {
+    let null = [0u8; 16];
+    call.set_result_from(null.as_ptr().cast());
+}
+fn screen_space(this: &Handle, scale: bool) {
+    if scale {
+        rt::call(this, "OverrideScaleByDistance", &[A::B(true)]);
+    }
+    rt::call(this, "SetProjectToScreenSpace", &[A::B(true)]);
+}
+fn stealth_nameplate(call: &mut Call) {
+    let this = call.this();
+    let f = |n: &str| rt::field(&this, n).is_some_and(|v| v.bool());
+    if call.arg_bool(0) && (f("m_isAggressive") || f("m_isHostile") || f("m_isTurret")) {
+        screen_space(&this, true);
+    }
+}
+fn quest_nameplate(call: &mut Call) {
+    if call.arg_bool(0) {
+        screen_space(&call.this(), true);
+    }
+}
+fn quickhack_nameplate(call: &mut Call) {
+    if call.arg_bool(0) {
+        screen_space(&call.this(), false);
+    }
+}
+fn digit_projection(call: &mut Call) {
+    let this = call.this();
+    let root = rt::field(&this, "m_rootWidget").map(|v| v.handle()).unwrap_or_else(Handle::null);
+    projection(&root, &call.arg_handle(0));
+}
+fn chatter_projection(call: &mut Call) {
+    let this = call.this();
+    let p = rt::field(&this, "m_projection").map(|v| v.handle()).unwrap_or_else(Handle::null);
+    if !p.is_null() {
+        let root = rt::field(&this, "m_rootWidget").map(|v| v.handle()).unwrap_or_else(Handle::null);
+        projection(&root, &p);
+    }
+}
+/// VRBreachGeometry: the breach canvas's scale and size, and its anchor (empty without the canvas).
+#[allow(dead_code)]
+pub(super) fn breach_geometry() -> Vec<[f32; 4]> {
+    let b = BREACH.lock().unwrap_or_else(|p| p.into_inner());
+    let Some(c) = b.canvas.as_ref().map(WeakHandle::lock).filter(|h| !h.is_null()) else { return Vec::new() };
+    let v2 = |f: &str| super::belt::m::<[f32; 2]>(&c, f, &[]).unwrap_or([0.0; 2]);
+    let (s, z) = (v2("GetScale"), v2("GetSize"));
+    vec![[s[0], s[1], z[0], z[1]], b.anchor]
+}
+
+/// gameCameraSystem.ProjectPoint (after). Under the engine's stereo the HUD canvas is laid out for one eye through
+/// that eye's narrowed camera, while ProjectPoint answers through the plain one: half the angle across. The game's
+/// scripts never call it; mods do, to place HUD widgets -- NightCoop's player markers among them, which slid off
+/// their partner as the head turned. The point the UI's own camera gives the canvas (VRWorldMarkerScreenPoint, y
+/// down) is answered instead, in ProjectPoint's terms (y up, its depth kept). Without a fresh UI camera, or for a
+/// point the plain camera cannot project (w 0), the game's answer stays.
+fn project_point(call: &mut Call) {
+    let Some((arg, _)) = call.arg(0) else { return };
+    // SAFETY: the Vector4 argument.
+    let world = unsafe { *(arg as *const [f32; 4]) };
+    let Some((out, _)) = call.result() else { return };
+    // SAFETY: the Vector4 result.
+    let mut point = unsafe { *(out as *const [f32; 4]) };
+    if point[3] <= 0.5 {
+        return;
+    }
+    let ui = native_v4("VRWorldMarkerScreenPoint", [world[0], world[1], world[2], 1.0]);
+    if ui[3] <= 0.5 {
+        return;
+    }
+    point[0] = ui[0];
+    point[1] = -ui[1];
+    call.set_result_from(point.as_ptr().cast());
+}
+
+/// NightCoop's player markers, found in the HUD window: (the marker canvas, its partner's nickname).
+struct CoopMarkers {
+    markers: Vec<(WeakHandle, String)>,
+    scanned: Option<std::time::Instant>,
+}
+// SAFETY: the weak handles are used on the game's main thread only.
+unsafe impl Send for CoopMarkers {}
+static COOP_MARKERS: Mutex<CoopMarkers> = Mutex::new(CoopMarkers { markers: Vec::new(), scanned: None });
+/// How high over a partner's body its marker is anchored, m: the depth the marker is lifted to (the marker stays where
+/// NightCoop's projection puts it on the canvas; only its distance comes from here).
+const COOP_MARKER_HEIGHT: f32 = 2.0;
+
+/// A partner of the session: (nickname, the point its marker is anchored at).
+fn coop_partners() -> Vec<(String, [f32; 4])> {
+    let Some(peers) = rt::static_call("NightCoopSdk", "Peers", &[]) else { return Vec::new() };
+    let peers = rt::Val::of(&peers);
+    let mut out = Vec::new();
+    for i in 0..peers.len() {
+        let Some(peer) = peers.at(i).and_then(|v| v.num()) else { continue };
+        let name = rt::static_call("NightCoopSdk", "PeerName", &[A::N(peer)]).map(|o| rt::Val::of(&o).text()).unwrap_or_default();
+        let Some(body) = rt::static_call("NightCoopSdk", "PartnerBody", &[A::N(peer)]) else { continue };
+        // SAFETY: an EntityID result: its hash first.
+        let id = unsafe { *(body.as_ptr() as *const u64) };
+        if name.is_empty() || id == 0 {
+            continue;
+        }
+        let Ok(entity) = super::find_entity(id) else { continue };
+        if entity.is_null() {
+            continue;
+        }
+        let Some(p) = rt::call(&entity, "GetWorldPosition", &[]) else { continue };
+        // SAFETY: a Vector4 result.
+        let p = unsafe { *(p.as_ptr() as *const [f32; 4]) };
+        out.push((name, [p[0], p[1], p[2] + COOP_MARKER_HEIGHT, 1.0]));
+    }
+    out
+}
+/// The HUD window (the top of a HUD controller's root).
+fn hud_window() -> Handle {
+    let layer = crate::engine_objects::layer_wrapper(red4ext_abi::cname::CName::hashed("inkHUDLayer").0);
+    if layer.is_null() {
+        return Handle::null();
+    }
+    let Ok(controllers) = super::hud_panel::game_controllers(&layer) else { return Handle::null() };
+    for c in controllers.iter().filter(|c| !c.is_null()) {
+        let mut w = rt::obj(c, "GetRootWidget", &[]);
+        for _ in 0..32 {
+            if w.is_null() {
+                break;
+            }
+            let parent = rt::obj(&w, "GetParentWidget", &[]);
+            if parent.is_null() {
+                return w;
+            }
+            w = parent;
+        }
+    }
+    Handle::null()
+}
+fn children(w: &Handle) -> Vec<Handle> {
+    // SAFETY: the widget, held.
+    if w.is_null() || unsafe { crate::script_call::find_function(w.instance, "GetNumChildren", 0) }.is_none() {
+        return Vec::new();
+    }
+    let n = rt::num(w, "GetNumChildren", &[]).unwrap_or(0.0) as i32;
+    (0..n).map(|i| rt::obj(w, "GetWidgetByIndex", &[A::N(f64::from(i))])).filter(|c| !c.is_null()).collect()
+}
+/// NightCoop's markers under the HUD window: a nickname text's parent, in a child of the window other than the HUD's
+/// own Root, two levels down at most.
+fn scan_coop_markers(names: &[&str]) -> Vec<(WeakHandle, String)> {
+    let window = hud_window();
+    let mut found = Vec::new();
+    for layer in children(&window) {
+        if rt::call(&layer, "GetName", &[]).map(|o| rt::Val::of(&o).text()).as_deref() == Some("Root") {
+            continue;
+        }
+        for marker in children(&layer) {
+            for part in children(&marker) {
+                if rt::call(&part, "GetClassName", &[]).map(|o| rt::Val::of(&o).text()).as_deref() != Some("inkTextWidget") {
+                    continue;
+                }
+                let text = rt::call(&part, "GetText", &[]).map(|o| rt::Val::of(&o).text()).unwrap_or_default();
+                if let Some(name) = names.iter().find(|n| **n == text) {
+                    found.push((WeakHandle::from_handle(&marker), (*name).to_string()));
+                }
+            }
+        }
+    }
+    found
+}
+/// Every frame in a NightCoop session: each partner's marker anchored at its partner (VRWorldMarkerAnchor), as the
+/// breach marker is -- the port lifts it to that depth in each eye instead of leaving it on the flat HUD in one place
+/// for both. A partner off the canvas or behind has no marker (NightCoop's edge marker is not drawn).
+pub(super) fn coop_markers_tick() {
+    if !cvr_rig::vrik::nightcoop::loaded() || rt::static_num("NightCoopSdk", "InSession", &[]).is_none_or(|v| v == 0.0) {
+        return;
+    }
+    let partners = coop_partners();
+    let mut s = COOP_MARKERS.lock().unwrap_or_else(|p| p.into_inner());
+    let stale = s.scanned.is_none_or(|t| t.elapsed().as_secs_f64() > 1.0)
+        || s.markers.iter().any(|(m, _)| m.lock().is_null())
+        || s.markers.len() < partners.len();
+    if stale {
+        let names: Vec<&str> = partners.iter().map(|(n, _)| n.as_str()).collect();
+        s.markers = scan_coop_markers(&names);
+        s.scanned = Some(std::time::Instant::now());
+    }
+    let mut anchored = 0usize;
+    for (marker, name) in &s.markers {
+        let marker = marker.lock();
+        let Some((_, point)) = partners.iter().find(|(n, _)| n == name) else { continue };
+        if marker.is_null() {
+            continue;
+        }
+        let screen = native_v4("VRWorldMarkerScreenPoint", *point);
+        let on_canvas = screen[3] > 0.5 && screen[0].abs() <= 1.0 && screen[1].abs() <= 1.0;
+        // off the canvas or behind: not drawn (NightCoop holds it at the screen's edge, which in the headset is a
+        // marker on the HUD that points nowhere)
+        let anchor = [point[0], point[1], point[2], if on_canvas { 1.0 } else { -1.0 }];
+        super::belt::native::<()>("VRWorldMarkerAnchor", &[Value::Handle(&marker), Value::Ptr(anchor.as_ptr().cast())]);
+        anchored += on_canvas as usize;
+    }
+    // a line each time what is found changes (partners, markers in the HUD window, anchored on the canvas)
+    let seen = (partners.len(), s.markers.len(), anchored.min(1));
+    static SAID: Mutex<Option<(usize, usize, usize)>> = Mutex::new(None);
+    let mut said = SAID.lock().unwrap_or_else(|p| p.into_inner());
+    if *said != Some(seen) {
+        *said = Some(seen);
+        cvr_host::log!("[world-markers] NightCoop: {} partner(s), {} marker(s) in the HUD window, {} anchored at a partner\n", seen.0, seen.1, anchored);
+    }
+}
+
+// ---- Smart-Link stereo target lock-on markers (no HUD square crosshair, yes 3D stereo target markers)
+struct SmartTarget {
+    widget: WeakHandle,
+    root: WeakHandle,
+    entity_id: u64,
+    bone_name: u64,
+}
+// SAFETY: weak handles are created, locked, and dropped exclusively on the game's main thread.
+unsafe impl Send for SmartTarget {}
+static SMART_TARGETS: Mutex<Vec<SmartTarget>> = Mutex::new(Vec::new());
+
+/// Widget ref field names on CrosshairGameController_Smart_Rifl belonging to the flat HUD reticle box / fluff.
+/// `m_targetHolder` and `m_lockHolder` are deliberately NOT listed so target lock-on markers remain visible.
+const SMART_RETICLE_REFS: &[&str] = &[
+    "targetingFrame",
+    "m_targetingFrame",
+    "reticleFrame",
+    "m_reticleFrame",
+    "bufferFrame",
+    "m_bufferFrame",
+    "smartLinkDot",
+    "m_smartLinkDot",
+    "smartLinkFrame",
+    "m_smartLinkFrame",
+    "smartLinkFluff",
+    "m_smartLinkFluff",
+    "smartLinkFirmwareOnline",
+    "m_smartLinkFirmwareOnline",
+    "smartLinkFirmwareOffline",
+    "m_smartLinkFirmwareOffline",
+    "leftPart",
+    "m_leftPart",
+    "rightPart",
+    "m_rightPart",
+    "leftPartExtra",
+    "m_leftPartExtra",
+    "rightPartExtra",
+    "m_rightPartExtra",
+    "topPart",
+    "m_topPart",
+    "bottomPart",
+    "m_bottomPart",
+    "horiPart",
+    "m_horiPart",
+    "vertPart",
+    "m_vertPart",
+    "reloadIndicator",
+    "m_reloadIndicator",
+    "reloadIndicatorInv",
+    "m_reloadIndicatorInv",
+    "txtAccuracy",
+    "m_txtAccuracy",
+    "txtTargetsCount",
+    "m_txtTargetsCount",
+    "txtFluffStatus",
+    "m_txtFluffStatus",
+    "deadEyeWidget",
+    "m_deadEyeWidget",
+];
+
+fn hide_smart_reticle_controller(ctrl: &Handle) {
+    if ctrl.is_null() {
+        return;
+    }
+    for &field in SMART_RETICLE_REFS {
+        if let Ok(w) = super::world_touch::widget_ref(ctrl, field) {
+            if !w.is_null() {
+                rt::call(&w, "SetVisible", &[A::B(false)]);
+            }
+        }
+    }
+    let root = rt::obj(ctrl, "GetRootWidget", &[]);
+    if !root.is_null() {
+        hide_smart_reticle_tree(&root);
+    }
+}
+
+/// Hide flat HUD smart-reticle box/fluff widgets inside the active crosshair widget tree while keeping
+/// `targetHolder` / `lockHolder` (and their target bucket markers) visible.
+pub(super) fn hide_smart_reticle_tree(widget: &Handle) {
+    if widget.is_null() {
+        return;
+    }
+    // If the active widget has a CrosshairGameController_Smart_Rifl controller, hide its exact refs first.
+    let ctrl = rt::obj(widget, "GetController", &[]);
+    if !ctrl.is_null() && r::is_a(&ctrl, "CrosshairGameController_Smart_Rifl") {
+        for &field in SMART_RETICLE_REFS {
+            if let Ok(w) = super::world_touch::widget_ref(&ctrl, field) {
+                if !w.is_null() {
+                    rt::call(&w, "SetVisible", &[A::B(false)]);
+                }
+            }
+        }
+    }
+    hide_smart_reticle_walk(widget, 0);
+}
+
+fn hide_smart_reticle_walk(w: &Handle, depth: u32) {
+    if w.is_null() || depth > 5 {
+        return;
+    }
+    for child in children(w) {
+        let name = rt::call(&child, "GetName", &[]).map(|o| rt::Val::of(&o).text()).unwrap_or_default();
+        let lower = name.to_ascii_lowercase();
+        // Keep the marker holders and their bucket children visible!
+        if lower.contains("targetholder") || lower.contains("lockholder") || lower.contains("bucket") {
+            continue;
+        }
+        let hide_me = lower.contains("reticle")
+            || lower.contains("targetingframe")
+            || lower.contains("bufferframe")
+            || lower.contains("smartlink")
+            || lower.contains("fluff")
+            || lower.contains("firmware")
+            || lower.contains("reload")
+            || lower.contains("deadeye")
+            || lower == "left"
+            || lower == "right"
+            || lower == "top"
+            || lower == "bottom"
+            || lower.contains("leftpart")
+            || lower.contains("rightpart")
+            || lower.contains("toppart")
+            || lower.contains("bottompart")
+            || lower.contains("horipart")
+            || lower.contains("vertpart")
+            || lower == "frame"
+            || lower == "dot";
+        if hide_me {
+            rt::call(&child, "SetVisible", &[A::B(false)]);
+        } else {
+            hide_smart_reticle_walk(&child, depth + 1);
+        }
+    }
+}
+
+fn resolve_smart_target_world(entity_id: u64, bone_name: u64) -> Option<[f32; 3]> {
+    if entity_id == 0 {
+        return None;
+    }
+    let ent = super::find_entity(entity_id).ok().filter(|e| !e.is_null())?;
+    // Prefer the exact bone slot Smart-Link locked onto (attachedBoneName), then Head / Chest, then origin + 1.35m.
+    for comp_name in ["slots", "TargetingSlot"] {
+        let comp = rt::call(&ent, "FindComponentByName", &[A::Name(red4ext_abi::cname::CName::hashed(comp_name).0)])
+            .map(|o| rt::Val::of(&o).handle())
+            .unwrap_or_else(Handle::null);
+        if comp.is_null() {
+            continue;
+        }
+        let mut try_bones: Vec<u64> = Vec::with_capacity(3);
+        if bone_name != 0 {
+            try_bones.push(bone_name);
+        }
+        try_bones.push(red4ext_abi::cname::CName::hashed("Head").0);
+        try_bones.push(red4ext_abi::cname::CName::hashed("Chest").0);
+        for bn in try_bones {
+            let mut xf = [0u32; 8];
+            let ok = super::belt::m::<bool>(
+                &comp,
+                "GetSlotTransform",
+                &[Value::U64(bn), Value::Ptr(xf.as_mut_ptr().cast())],
+            )
+            .unwrap_or(false);
+            if ok {
+                let p = super::weapon::muzzle_words_position(&xf);
+                if p.iter().all(|v| v.is_finite()) && (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]) > 1.0 {
+                    return Some(p);
+                }
+            }
+        }
+    }
+    let po = rt::call(&ent, "GetWorldPosition", &[])?;
+    // SAFETY: a Vector4 result.
+    let p = unsafe { *(po.as_ptr() as *const [f32; 4]) };
+    if p[0].is_finite() && p[1].is_finite() && p[2].is_finite() {
+        Some([p[0], p[1], p[2] + 1.35])
+    } else {
+        None
+    }
+}
+
+fn smart_gun_params(call: &mut Call) {
+    let this = call.this();
+    hide_smart_reticle_controller(&this);
+    let root = rt::obj(&this, "GetRootWidget", &[]);
+    let Some(targets_val) = rt::field(&this, "m_targets") else {
+        return;
+    };
+    let mut active = Vec::new();
+    for item in r::items(&targets_val) {
+        let w = item.handle();
+        if w.is_null() {
+            continue;
+        }
+        let ctrl = rt::obj(&w, "GetController", &[]);
+        if ctrl.is_null() {
+            continue;
+        }
+        let Some(data) = rt::field(&ctrl, "m_data") else {
+            continue;
+        };
+        let entity_id = data.f("entityID").map_or(0u64, |v| {
+            // SAFETY: EntityID begins with u64 hash.
+            unsafe { *(v.ptr as *const u64) }
+        });
+        let bone_name = data.f("attachedBoneName").map_or(0u64, |v| {
+            // SAFETY: CName is u64 hash.
+            unsafe { *(v.ptr as *const u64) }
+        });
+        if entity_id != 0 {
+            active.push(SmartTarget {
+                widget: WeakHandle::from_handle(&w),
+                root: WeakHandle::from_handle(&root),
+                entity_id,
+                bone_name,
+            });
+        }
+    }
+    *SMART_TARGETS.lock().unwrap_or_else(|p| p.into_inner()) = active;
+    smart_markers_tick();
+}
+
+fn smart_return_all(call: &mut Call) {
+    let this = call.this();
+    hide_smart_reticle_controller(&this);
+    // Clear anchors on any widgets being returned to pool so stale markers never linger.
+    let prev = std::mem::take(&mut *SMART_TARGETS.lock().unwrap_or_else(|p| p.into_inner()));
+    let zero = [0.0f32; 4];
+    for t in prev {
+        let w = t.widget.lock();
+        if !w.is_null() {
+            super::belt::native::<()>("VRWorldMarkerAnchor", &[Value::Handle(&w), Value::Ptr(zero.as_ptr().cast())]);
+        }
+    }
+}
+
+fn smart_state_change(call: &mut Call) {
+    hide_smart_reticle_controller(&call.this());
+}
+
+/// Every frame: position & anchor active Smart-Link lock-on target markers in 3D stereo space so both eyes see
+/// crisp target lock-on brackets directly over each locked enemy (with no flat HUD square reticle box).
+pub(super) fn smart_markers_tick() {
+    let mut list = SMART_TARGETS.lock().unwrap_or_else(|p| p.into_inner());
+    if list.is_empty() {
+        return;
+    }
+    list.retain(|t| !t.widget.alive_instance().is_null());
+    for t in list.iter() {
+        let w = t.widget.lock();
+        if w.is_null() {
+            continue;
+        }
+        let Some(p) = resolve_smart_target_world(t.entity_id, t.bone_name) else {
+            continue;
+        };
+        let world = [p[0], p[1], p[2], 1.0];
+        let screen = native_v4("VRWorldMarkerScreenPoint", world);
+        if screen[3] > 0.5 {
+            let root = t.root.lock();
+            let size = if !root.is_null() {
+                super::belt::m::<[f32; 2]>(&root, "GetSize", &[]).unwrap_or([3840.0, 2160.0])
+            } else {
+                [3840.0, 2160.0]
+            };
+            let (rw, rh) = if size[0] > 10.0 && size[1] > 10.0 {
+                (size[0], size[1])
+            } else {
+                (3840.0, 2160.0)
+            };
+            let zero_margin = [0.0f32; 4];
+            let _ = super::belt::m::<()>(&w, "SetMargin", &[Value::Ptr(zero_margin.as_ptr().cast())]);
+            super::lobby_ink::v2(&w, "SetTranslation", f64::from(screen[0] * rw * 0.5), f64::from(screen[1] * rh * 0.5));
+            super::belt::native::<()>("VRWorldMarkerAnchor", &[Value::Handle(&w), Value::Ptr(world.as_ptr().cast())]);
+        } else {
+            // Never pass w = -1.0 when UI projection is temporarily unavailable — leave visible where game placed it.
+            let flat = [p[0], p[1], p[2], 0.0];
+            super::belt::native::<()>("VRWorldMarkerAnchor", &[Value::Handle(&w), Value::Ptr(flat.as_ptr().cast())]);
+        }
+    }
+}
+
+pub(super) const HOOKS: [(&str, &str, Kind, HookFn); 14] = [
+    ("gameCameraSystem", "ProjectPoint", Kind::After, project_point),
+    ("gameaiCyberwareBreachGameController", "OnBreachDataChanged", Kind::After, breach_changed),
+    ("NpcNameplateGameController", "OnScreenProjectionUpdate", Kind::After, nameplate),
+    ("BaseMappinBaseController", "GetWidgetForNameplateSlot", Kind::Override, no_nameplate_slot),
+    ("StealthMappinController", "GetWidgetForNameplateSlot", Kind::Override, no_nameplate_slot),
+    ("StealthMappinController", "OnNameplate", Kind::After, stealth_nameplate),
+    ("QuestMappinController", "OnNameplate", Kind::After, quest_nameplate),
+    ("QuickHackMappinController", "OnNameplate", Kind::After, quickhack_nameplate),
+    ("DamageDigitLogicController", "OnScreenProjectionUpdate", Kind::After, digit_projection),
+    ("AccumulatedDamageDigitLogicController", "OnScreenProjectionUpdate", Kind::After, digit_projection),
+    ("ChatterLineLogicController", "UpdateProjection", Kind::After, chatter_projection),
+    ("CrosshairGameController_Smart_Rifl", "OnSmartGunParams", Kind::After, smart_gun_params),
+    ("CrosshairGameController_Smart_Rifl", "ReturnAllTargetsToPool", Kind::After, smart_return_all),
+    ("CrosshairGameController_Smart_Rifl", "OnCrosshairStateChange", Kind::After, smart_state_change),
+];

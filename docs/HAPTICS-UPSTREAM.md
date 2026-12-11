@@ -25,28 +25,27 @@ controller physically vibrated.
 
 ## Feedback and F10 controls
 
-- Firing uses a profile per weapon class (handgun, rifle, shotgun, sniper,
-  belt-fed). A single weapon held with both hands plays the same
-  profile in the support hand, more weakly. Dual-wield impacts use the
-  firing-hand event without adding support-hand vibration.
-- Seating a magazine and chambering a round (the slide or the pump coming home)
-  are short taps in both hands. The slide-release button taps only the gun hand.
+- Firing strength follows the weapon recoil kick. A genuinely supported,
+  single weapon can vibrate the support hand more weakly. Dual-wield impacts
+  use the firing-hand event without adding support-hand vibration.
 - Separate hand queues prevent rapid left/right Toolkit impacts from overwriting
   each other in the bridge mailbox. Existing block/parry priorities are retained.
 - Physical melee swings receive feedback through the included CET script/native
   pulse hook. Existing interaction event profiles remain available.
-- Main OpenXR pulse gain and driving engine strength are independently adjustable.
+- Main OpenXR pulse gain and driving feedback strength are independently adjustable.
+  Setting driving strength to zero disables the port's road feedback.
+- Driving channels can use stereo, the stronger channel on both hands (default),
+  left on both, or right on both. An optional per-hand grip gate restricts feedback
+  to hands holding the vehicle controls. These road controls work with either output.
 - Toolkit full-game audio enable/strength edits the existing PSVR2 Haptics companion
   settings. If the companion is absent or invalid, those controls explain why they
   are unavailable. They do not silently install external software.
 
-Driving engine haptics are off by default (**F10 → Controls → Driving engine
-haptics**). When on, only a hand holding the wheel or handlebar (wheel grab)
-vibrates. The feedback is a train of short beats that follows the engine revs
-from the vehicle's rev counter: sparse and faint at idle, denser and stronger
-on the throttle, dipping at gear changes. No audio is captured. Shots and melee
-always take precedence. The engine feedback is separate from Toolkit full-game
-audio, so full-game sound vibration can stay off while engine feedback is on.
+Road feedback extracts 28–320 Hz energy from the Windows default audio output
+and applies it only while driving. It is not an isolated engine-audio stream:
+other applications and music can contribute. Stale capture samples expire.
+The port's road feedback is separate from Toolkit full-game audio, so full-game
+sound vibration can stay off while road feedback remains enabled.
 
 The port handles dual-hand impact pulses; Toolkit single-gun recoil and adaptive
 trigger profiles remain owned by Enhanced DualSense Support. This PR does not
@@ -92,7 +91,9 @@ v0.3.2 Toolkit release or this port change.
 | --- | --- |
 | `xr_psvr2_haptic_backend` | 0 OpenXR, 1 prefer Toolkit, 2 Auto; restart required |
 | `xr_openxr_haptic_gain` | Main native pulse gain |
-| `xr_vehicle_engine_haptics` | Driving engine strength; 0 (default) disables |
+| `xr_openxr_vehicle_haptic_gain` | Road strength; 0 disables |
+| `xr_vehicle_audio_channels` | 0 stereo, 1 stronger on both, 2 left on both, 3 right on both |
+| `xr_vehicle_audio_require_grip` | Require the corresponding hand to hold a vehicle control |
 
 These use the normal F10 save path, alongside existing `xr_haptics` and
 `xr_haptic_scale`. Full-game Toolkit audio uses the separate companion

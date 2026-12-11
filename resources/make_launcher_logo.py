@@ -1,4 +1,5 @@
-# Builds resources/launcher_logo.png, the launcher's header picture (src/Overlay/LauncherLogo.rc), from
+# Builds resources/launcher_logo.png, the launcher's header picture (embedded by
+# rust/crates/cvr-settings/src/launcher_dialog.rs), from
 # images/cp2077Logo.png: the game's logo cropped to its letters and scaled to 1092 px, with a red "VR" in the logo's
 # manner -- leaning like its strokes, over an offset cyan copy, a few horizontal cuts and shifted slices -- set in the
 # free space under the C, kept clear of the logo's strokes by a margin.

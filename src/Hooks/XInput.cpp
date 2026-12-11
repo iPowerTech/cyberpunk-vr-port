@@ -12,6 +12,7 @@
 #include "Anim/HandGestures.hpp"
 #include "Anim/HeadAimWeapon.hpp"
 #include "Anim/VrikState.hpp"   // g_VRLocomotionState, for the sprint crouch gate
+#include "Anim/CharacterRig.hpp"  // VRIK_ClockMs / VRIK_ClockQpc
 #include "Core/VrCoreShared.hpp"
 #include "Camera/CameraState.hpp"   // DeviceCamActive -- the stick belongs to the camera, not the player
 #include "Core/LiveControls.hpp"
@@ -31,15 +32,11 @@
 #include "Hooks/ScannerGesture.hpp"
 #include "Hooks/Handedness.hpp"
 #include "Hooks/KeypadInput.hpp"
-#include "Hooks/PromptButtons.hpp"
-#include "Hooks/WalkDiag.hpp"
 #include "Hooks/CyberwareChord.hpp"
 #include "Hooks/WeaponWheelHold.hpp"
 #include "Natives/Reach.hpp"
 #include "Natives/VrMenu.hpp"
 #include "Quest/StoryAttention.hpp"
-#include "Hooks/HandInteract.hpp"
-#include "Runtimes/Haptics.hpp"
 #include "Runtimes/OpenXRManager.hpp"
 #include "Utils/AobScanner.hpp"
 #include "Utils/MemorySafe.hpp"
@@ -50,38 +47,44 @@
 #include <cstdint>
 #include <cstddef>
 #include <Xinput.h>
-#include "Natives/PhysHands.hpp"
-
-// The right grip's published flag (shared[49]) and why it is what it is, logged when that changes (physhands trace=1):
-// 0 released, 1 a ladder, 2 the cyberware, 3 held, 4 a VR UI capture, 5 a menu or braindance, 6 the VR menu's capture.
-static int s_rightGripWhy = -1;
-static void NoteRightGrip(int why, float raw) {
-    if (why == s_rightGripWhy) return;
-    if (cvr::physhands::Tracing())
-        Log("[xinput] right grip published %s (%d, the controller's %.2f)\n", why == 3 ? "held" : "off", why, raw);
-    s_rightGripWhy = why;
-}
 #include <mutex>
 
+#if !CVR_RUST_VRIK
 extern "C" int CyberpunkVR_WeaponClass;
 extern HWND g_gameHwnd;
+#endif
+// SendInput through src/Hooks/InputServices.cpp, which tools/vrik_tests records instead of typing; the clocks are the solve's
+// (VRIK_ClockMs, VRIK_ClockQpc), which the tests set.
+#if !CVR_RUST_VRIK
+extern "C" uint32_t cvr_cpp_send_input(uint32_t count, const void* inputs, int size);
+#endif
+#if CVR_RUST_VRIK
+// THE MERGE IS RUST'S (rust/crates/cvr-rig/src/vrik/xinput.rs): the scanner's state and the trigger's switch it publishes.
+extern "C" { void cvr_input_publish_scanner_vision(int state); int cvr_input_scanner_vision(); bool cvr_input_weapon_trigger_enabled(); }
+#if !CVR_RUST_VRIK || CVR_RUST_TEST_FACADES   // the plugin does not call it; the Rust test variants do
+void cvr::input::PublishScannerVision(int state) { cvr_input_publish_scanner_vision(state); }
+int cvr::input::ScannerVision() { return cvr_input_scanner_vision(); }
+bool cvr::input::WeaponTriggerEnabled() { return cvr_input_weapon_trigger_enabled(); }
+#endif
+#else
 namespace {
     std::atomic<bool> s_weaponTriggerEnabled{false};
     std::atomic<uint64_t> s_weaponTriggerStamp{0};
     std::atomic<uint64_t> s_scannerVision{0};
 }
 void cvr::input::PublishScannerVision(int state) {
-    scannerHandPhysics.Publish(state);
-    s_scannerVision.store((GetTickCount64()<<1)|(state==1?1:0),std::memory_order_release);
+    s_scannerVision.store((VRIK_ClockMs()<<1)|(state==1?1:0),std::memory_order_release);
 }
 int cvr::input::ScannerVision() {
-    const auto sample=s_scannerVision.load(std::memory_order_acquire),stamp=sample>>1,now=GetTickCount64();
+    const auto sample=s_scannerVision.load(std::memory_order_acquire),stamp=sample>>1,now=VRIK_ClockMs();
     return stamp && now>=stamp && now-stamp<=350 ? int(sample&1) : -1;
 }
 bool cvr::input::WeaponTriggerEnabled() {
     return s_weaponTriggerEnabled.load(std::memory_order_relaxed) &&
-        GetTickCount64()-s_weaponTriggerStamp.load(std::memory_order_relaxed)<250;
+        VRIK_ClockMs()-s_weaponTriggerStamp.load(std::memory_order_relaxed)<250;
 }
+
+#endif
 
 // DASH on the right stick pushed fully UP. 1 = on. A knob rather than a hardcoded gesture like
 // sprint and crouch, because this one claims half of an axis that a player who turns "Disable Mouse Y"
@@ -102,16 +105,23 @@ bool cvr::input::WeaponTriggerEnabled() {
 // buttons stand in for those two shoulders so the UI remains navigable with Virtual Desktop gamepad
 // emulation off, and the braindance has its editor (LB) and its layers (RB). This is a hardware
 // translation, not a gameplay remap; gameplay grips remain reserved for VR actions.
+#if CVR_RUST_VRIK
+// Defined in Rust: rust/crates/cvr-render/src/used_moved_exports_rest.rs.
+#else
 extern "C" __declspec(dllexport) int32_t CyberpunkVR_InputDefaultInUi = 1;
 // How long the magazine drop stays blocked after a UI overlay closes. Spamming the close button is what
 // this is for: the popup goes away on the first press and the next one would land in gameplay, where B
 // drops the magazine.
 extern "C" __declspec(dllexport) int32_t CyberpunkVR_PopupMagBlockMs = 1000;
+#endif
 // TEST INPUT: XInput button bits (0x4000 X, 0x2000 B, 0x0080 R3, ...) OR'ed into the VR controller state as if
 // the controllers pressed them, so a harness can drive the whole input path -- shared slots, the merge, the
 // game's own actions. The OpenXR simulator does not map the port's boolean actions; written by a test process
 // only, and 0 in normal play. Bits 16/17 hold the left/right grip fully: the simulator's pose command has no
 // grip, and the monowire deploys and swings only while one is held.
+#if CVR_RUST_VRIK
+// Defined in Rust: rust/crates/cvr-render/src/input_exports.rs.
+#else
 extern "C" __declspec(dllexport) volatile int32_t CyberpunkVR_TestPadButtons = 0;
 extern "C" __declspec(dllexport) int32_t CyberpunkVR_MoveTiers = 1;
 // HOW LONG THE STICK MUST STAY AT THE STOP BEFORE IT SPRINTS, milliseconds. It used to be instant, and
@@ -124,12 +134,18 @@ extern "C" __declspec(dllexport) int32_t CyberpunkVR_SprintHoldMs = 200;
 // That is the opposite of what a crouching player wants, so the block is the honest default. 1 asks
 // anyway, for a build or a cyberware where the game answers differently.
 extern "C" __declspec(dllexport) int32_t CyberpunkVR_SprintFromCrouch = 0;
+#endif
 // The left stick's clicks, counted by the OpenXR loop (Runtimes/OpenXRFrameLoop.cpp): the sprint-on-click mode.
+#if !CVR_RUST_VRIK
 extern "C" volatile long CyberpunkVR_LeftStickClicks;
+#endif
 // THE RE-ENTRY BLIP. Sprint is a HOLD -- measured: ten press/release pulses never entered the sprint
 // state once, while a held button always has. But a game that has LEFT the sprint (a dash, a jump, ADS)
 // will not re-enter on a button that is already down, so the hold is briefly RELEASED to make the next
 // hold an edge. Held for SprintPulseMs at a minimum between blips, released for SprintGapMs.
+#if CVR_RUST_VRIK
+// Defined in Rust: rust/crates/cvr-render/src/input_exports.rs.
+#else
 extern "C" __declspec(dllexport) int32_t CyberpunkVR_SprintPulseMs = 240;
 extern "C" __declspec(dllexport) int32_t CyberpunkVR_SprintGapMs   = 60;
 // After this long without reaching the sprint, stop blipping and just HOLD. Holding is the behaviour
@@ -154,14 +170,6 @@ extern "C" __declspec(dllexport) volatile uint64_t CyberpunkVR_LeftTriggerBlockU
 // whole remap off, and the press delay is how long a new squeeze keeps the fire action released so the
 // script's hand routing reaches the right gun before the press does.
 extern "C" __declspec(dllexport) volatile uint64_t CyberpunkVR_DualWieldUntil = 0;
-// THE JUMP GESTURE'S A: a GetTickCount64 deadline set by SetVRJump (the Jump CET module), see the merge.
-extern "C" __declspec(dllexport) volatile uint64_t CyberpunkVR_JumpPressUntil = 0;
-// THE HAND INTERACTION'S X: a GetTickCount64 deadline set by SetVRInteract (the Interact CET module), see the merge.
-extern "C" __declspec(dllexport) volatile uint64_t CyberpunkVR_InteractPressUntil = 0;
-// Fork: THE GAME SHOWS SOMETHING TO TAKE WITH X (SetVRInteractionShown, the Interact CET module, each frame): an
-// interaction's choices or a dialogue's. The X/A swap's mode 2 swaps only then (SwapXAActive).
-extern "C" __declspec(dllexport) volatile int32_t CyberpunkVR_InteractionShown = 0;
-extern "C" __declspec(dllexport) volatile uint64_t CyberpunkVR_InteractionShownAt = 0;
 extern "C" __declspec(dllexport) int32_t CyberpunkVR_DualWieldInput = 1;
 extern "C" __declspec(dllexport) int32_t CyberpunkVR_DualWieldPressDelayMs = 40;
 // How long Y has to be held before it is the game's Y again while two guns are in hand; shorter is a tap,
@@ -190,8 +198,7 @@ extern "C" __declspec(dllexport) int32_t CyberpunkVR_ScannerExitMs  = 250;
 // latch and the port keeps LB asserted itself: squeeze at the ear to open, squeeze at the ear again
 // to close, hand free in between. 0 restores the original hold.
 extern "C" __declspec(dllexport) int32_t CyberpunkVR_ScannerToggle = 1;
-// 1 = a button bound to LB toggles the scanner as well (press opens, press closes); 0 = the game's raw hold.
-extern "C" __declspec(dllexport) int32_t CyberpunkVR_ScannerButtonToggle = 1;
+#endif
 // THE HACK LIST ON THE LEFT STICK, up and down, at the threshold every other gesture in this file
 // fires at. It REPLACES the face buttons for paging -- X and Y sat under the thumb of the hand that is
 // already squeezing a grip at the ear, which is the reach the one-handed scanner exists to avoid, so X
@@ -200,7 +207,14 @@ extern "C" __declspec(dllexport) int32_t CyberpunkVR_ScannerButtonToggle = 1;
 // 1 = while MOUNTED, A also emits X so a dialogue line can be confirmed. X is the vehicle exit
 // there and is held out of the merge, which left nothing able to confirm at all. The handbrake on
 // A keeps working -- the mirror is added, not substituted. 0 restores the previous behaviour.
+#if CVR_RUST_VRIK
+// Defined in Rust: rust/crates/cvr-render/src/used_moved_exports_rest.rs.
+#else
 extern "C" __declspec(dllexport) int32_t CyberpunkVR_VehicleDialogConfirmOnA = 1;
+#endif
+#if CVR_RUST_VRIK
+// Defined in Rust: rust/crates/cvr-render/src/input_exports.rs.
+#else
 extern "C" __declspec(dllexport) int32_t CyberpunkVR_ScannerStickNav      = 1;
 extern "C" __declspec(dllexport) float   CyberpunkVR_ScannerStickNavFire  = 0.90f;
 extern "C" __declspec(dllexport) float   CyberpunkVR_ScannerStickNavRearm = 0.50f;
@@ -211,8 +225,14 @@ extern "C" __declspec(dllexport) float   CyberpunkVR_ScannerStickNavRearm = 0.50
 // read out of. Each is separately switchable because each takes a button away from gameplay.
 extern "C" __declspec(dllexport) int32_t CyberpunkVR_ScannerFaceNav     = 1;   // left Y up, left X down / apply
 extern "C" __declspec(dllexport) int32_t CyberpunkVR_ScannerTriggerTag  = 1;   // right trigger tags, and does not fire
+#endif
 // Raised by the weapon module while the weapon is carried in the LEFT hand (see TwoHandGrip.cpp).
+#if !CVR_RUST_VRIK
 extern "C" __declspec(dllexport) extern int CyberpunkVR_CarryLeft;
+#endif
+#if CVR_RUST_VRIK
+// Defined in Rust: rust/crates/cvr-render/src/input_exports.rs.
+#else
 extern "C" __declspec(dllexport) int32_t CyberpunkVR_ScannerStickTab    = 1;   // right stick click changes the tab
 // THE SCANNER'S ZOOM: hold the LEFT trigger and the right stick zooms, in the game's own steps.
 // The right stick is busy -- crouch, dash, pitch, snap turn -- so the trigger is the modifier that
@@ -231,40 +251,40 @@ extern "C" __declspec(dllexport) int32_t CyberpunkVR_ScannerApplyHoldMs = 350;
 // only has to outlast one XInput poll -- it is not a repeat rate.
 extern "C" __declspec(dllexport) int32_t CyberpunkVR_ScannerPulseMs     = 90;
 
-// HOW LONG B MUST BE HELD TO LEAVE A CAR, milliseconds. Not zero, and that is the whole point:
+// HOW LONG X MUST BE HELD TO LEAVE A CAR, milliseconds. Not zero, and that is the whole point:
 // ExitVehicle_Button has no hold in the game's own mappings, so the vehicle state machine acts on
-// the first frame it sees -- and at speed that means jumping out. Passed straight through, B ejected
-// the player the moment it was brushed while driving, which reads as a physics bug rather than as a
-// button. 400 ms is the timeout the game uses for its own hold bindings.
+// the first frame it sees -- and at speed that means jumping out. Level-mirroring X ejected the
+// player the moment the button was brushed while driving, which reads as a physics bug rather than
+// as a button. 400 ms is the timeout the game uses for its own hold bindings.
 extern "C" __declspec(dllexport) int32_t CyberpunkVR_VehicleExitHoldMs = 400;
-// HOW LONG THE SYNTHETIC AUTODRIVE PRESS LASTS, milliseconds (the R3 autopilot below). A pulse, not a
-// level press: Vehicle_Autodrive is a toggle the game acts on per press, and 100 ms is long enough for
-// any poll rate to catch the edge.
-extern "C" __declspec(dllexport) int32_t CyberpunkVR_VehicleClickPulseMs = 100;
 extern "C" __declspec(dllexport) int32_t CyberpunkVR_DashStickUp = 1;
-// SPRINT ON THE RIGHT STICK (xr_sprint_mode=2): each first push of the right stick to the stop forward, counted where
-// the dash reads that push; the sprint gesture reads the count as mode 1 reads the clicks. A second push within this
-// many milliseconds of the first is the dash instead.
-static long s_rightStickSprintPushes = 0;
-extern "C" __declspec(dllexport) int32_t CyberpunkVR_SprintDashDoubleMs = 400;
-// Raw horizontal travel, not the deadzoned camera axis. Requiring >0.90 after
-// deadzone meant >0.918 raw travel and missed slightly diagonal flicks. Keep
-// a deliberate push with a wide hysteresis band, without requiring the stop.
-// The "Snap fires at" slider sets the fire point; the re-arm follows it (SetSnapTurnStickFire).
-extern "C" __declspec(dllexport) float CyberpunkVR_SnapTurnStickFire  = cvr::input::kSnapTurnStickFire;
-extern "C" __declspec(dllexport) float CyberpunkVR_SnapTurnStickRearm = cvr::input::kSnapTurnStickRearm;
+// HOW FAR THE RIGHT STICK MUST GO TO SNAP-TURN, and how far back before it can snap again. 0.90 puts
+// the snap where every other gesture in this file already is (sprint, crouch, dash) -- a deliberate
+// push to the stop, not the half-deflection it used to be, which is where a thumb rests and where a
+// wrist drifts while walking. The re-arm is not back at centre on purpose: 90 degrees is three snaps,
+// and a full return between each makes that slow; 0.90/0.50 is a 0.40 band no jitter crosses.
+extern "C" __declspec(dllexport) float CyberpunkVR_SnapTurnStickFire  = 0.90f;
+extern "C" __declspec(dllexport) float CyberpunkVR_SnapTurnStickRearm = 0.50f;
 // How long the synthetic dodge press is held, milliseconds. A dodge is a button PRESS, so the pulse
 // only has to be long enough for the game to see an edge; held level it would dodge over and over.
 extern "C" __declspec(dllexport) int32_t CyberpunkVR_DashPulseMs = 100;
-// How long the synthetic R3 of the crouch gesture is held, milliseconds: short enough to stay a tap.
-extern "C" __declspec(dllexport) int32_t CyberpunkVR_CrouchPulseMs = 100;
+#endif
 
 // The left trigger is claimed by the lighter gesture while it is armed; the gate says so.
+#if !CVR_RUST_VRIK
 extern "C" __declspec(dllexport) int CyberpunkVR_LtLighterGate;
+#endif
 // How many times the wheel-hub horn gesture fired while it had no button to press. Non-zero here
 // with xr_wheel_horn on means the gesture still works and only the binding is missing.
+#if CVR_RUST_VRIK
+// Defined in Rust: rust/crates/cvr-render/src/input_exports.rs.
+#else
 extern "C" __declspec(dllexport) uint64_t CyberpunkVR_DebugWheelHornGestures = 0;
+#endif
 
+#if CVR_RUST_VRIK
+// The hook registers from rust/crates/cvr-render/src/hook_table.rs (its want: the live controls' xrXInputInstall).
+#else
 namespace { volatile bool g_sprintInputActive = false; }  // private to this hook
 
 // XInput merge: hook XInputGetState in the loaded XInput1_*.dll and OR the VR
@@ -316,7 +336,7 @@ static void SendZoomKey(bool zoomIn) {
     in[0].ki.dwFlags = KEYEVENTF_EXTENDEDKEY;
     in[1] = in[0];
     in[1].ki.dwFlags = KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP;
-    SendInput(2, in, sizeof(INPUT));
+    cvr_cpp_send_input(2, in, sizeof(INPUT));
 }
 
 // THE HACK LIST, AS A KEY, and for the same reason the zoom above is one: the pad button the game binds
@@ -339,7 +359,7 @@ static void SendListKey(bool up) {
     in[0].ki.dwFlags = KEYEVENTF_EXTENDEDKEY;
     in[1] = in[0];
     in[1].ki.dwFlags = KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP;
-    SendInput(2, in, sizeof(INPUT));
+    cvr_cpp_send_input(2, in, sizeof(INPUT));
 }
 
 static float ApplyStickDeadzone(float v, float dz) {
@@ -353,39 +373,16 @@ static void PublishMergedPacket(XINPUT_STATE* state) {
     static std::mutex mutex;
     static cvr::input::InputPacketSequence<XINPUT_GAMEPAD> packets;
     std::lock_guard lock(mutex);
-    cvr::walkdiag::NoteStick(state->Gamepad.sThumbLX / 32767.0f, state->Gamepad.sThumbLY / 32767.0f);
     // Axes matter too: a swimming glide must publish its final zero, even
     // when no buttons/triggers changed and the real pad packet stayed fixed.
     state->dwPacketNumber=packets.Publish(state->Gamepad);
-}
-
-// The X/A swap's one condition (Hooks/PromptButtons.hpp): gameplay screen (no menu, no keypad), on foot, no braindance.
-// Fork: xr_swap_x_a 1 swaps there always; 2 (the default) only while the game shows an interaction's or a dialogue's
-// choices (CyberpunkVR_InteractionShown), so with nothing to take A is the game's A, Jump, and X is its X, Reload.
-// Unheard from the script for half a second (the module off, the Lua host gone) mode 2 swaps as mode 1 does: A never
-// stays a Jump that cannot interact.
-// Fork: IN A VEHICLE nothing is swapped (A and X are the driving's), except while a dialogue's choices are shown
-// (CyberpunkVR_InteractionShown 2, heard within half a second): then A confirms as on foot (user, 2026-11-23: in a car
-// the dialogue took X).
-static bool DialogueInVehicle() {
-    return g_isInVehicle && CyberpunkVR_InteractionShown == 2 && GetTickCount64() - CyberpunkVR_InteractionShownAt <= 500;
-}
-static bool SwapXABase() {
-    return g_liveControls.xrSwapXA != 0 && g_menuModeValue == 0 && !cvr::input::KeypadInputActive() &&
-           (!g_isInVehicle || DialogueInVehicle()) && g_bdActive.load(std::memory_order_relaxed) == 0;
-}
-bool cvr::input::SwapXAActive() {
-    if (!SwapXABase()) return false;
-    if (g_isInVehicle || g_liveControls.xrSwapXA != 2) return true;
-    const bool heard = GetTickCount64() - CyberpunkVR_InteractionShownAt <= 500;
-    return !heard || CyberpunkVR_InteractionShown != 0;
 }
 
 static uint16_t SenseSystemEvent(bool pressed, bool available) {
     static std::mutex mutex;
     static cvr::input::SenseSystemButton button;
     std::lock_guard lock(mutex);
-    const auto event = button.Update(pressed, GetTickCount64(), available);
+    const auto event = button.Update(pressed, VRIK_ClockMs(), available);
     static uint16_t logged = 0;
     if (event && !(logged & event)) {
         logged |= event;
@@ -394,10 +391,10 @@ static uint16_t SenseSystemEvent(bool pressed, bool available) {
     return event;
 }
 
-DWORD WINAPI HookedXInputGetState(DWORD dwUserIndex, XINPUT_STATE* pState) {
-    DWORD r = ERROR_DEVICE_NOT_CONNECTED;
-    if (g_realXInputGetState) r = g_realXInputGetState(dwUserIndex, pState);
-
+// The merge, given what the real XInputGetState returned: C linkage, so tools/vrik_tests calls the same name in both
+// builds (rust/crates/cvr-rig/src/vrik/xinput.rs).
+extern "C" DWORD cvr_xinput_merge(DWORD dwUserIndex, XINPUT_STATE* pState, DWORD realResult) {
+    DWORD r = realResult;
     if (!pState) return r;
     if (dwUserIndex != 0) return r;
     if (g_liveControls.xrXInputHook == 0) { SenseSystemEvent(false,false);cvr::quest::SuspendManualClueInput();cvr::swimming::ResetInput();cvr::ladder::ResetInput();return r; }
@@ -418,8 +415,7 @@ DWORD WINAPI HookedXInputGetState(DWORD dwUserIndex, XINPUT_STATE* pState) {
     if (leftHanded) vr = cvr::input::Mirrored(vr, g_liveControls.xrLeftHandedBindings);
     const int supportHand = leftHanded ? 1 : 0;
     // The hand's grip on what it reaches for presses the interaction button (Natives/Reach.hpp).
-    const bool reachUse = cvr::reach::UseHeld();
-    if (reachUse) vr.buttons |= 0x4000;
+    if (cvr::reach::UseHeld()) vr.buttons |= 0x4000;
     cvr::input::DispatchCyberwareChord();
 
     if (r != ERROR_SUCCESS) {
@@ -446,7 +442,6 @@ DWORD WINAPI HookedXInputGetState(DWORD dwUserIndex, XINPUT_STATE* pState) {
         cvr::swimming::ResetInput();cvr::ladder::ResetInput();
         for(int slot:{30,49,vrshared::kRightSecondaryBtn,vrshared::kLeftSecondaryBtn,vrshared::kRightStickClick,vrshared::kLeftGripPressed,vrshared::kRightTriggerAnalog,vrshared::kLeftTriggerAnalog})
             OpenXRManager::Get().SetSharedSlot(slot,0);
-        NoteRightGrip(4,physical.rightGrip);
         PublishMergedPacket(pState);return r;
     }
     // THE VR MENU holds the triggers, grips and face buttons while it is open (Natives/VrMenu.cpp reads them
@@ -458,16 +453,14 @@ DWORD WINAPI HookedXInputGetState(DWORD dwUserIndex, XINPUT_STATE* pState) {
     // Keep this snapshot before masking grips/buttons so a dropdown never forces an open hand.
     const VRControllerState handInput=physical;
     const bool menuCapture=cvr::vrmenu::CapturesButtons();
-    // The left-stick tab chord's LB/RB (vr.chordButtons) is a deliberate press and goes through.
-    const uint16_t menuKeep=static_cast<uint16_t>(0x00FF|vr.chordButtons);
     if(menuCapture){
-        vr.buttons&=menuKeep;vr.leftGrip=vr.rightGrip=0;
+        vr.buttons&=static_cast<uint16_t>(0x00FF);vr.leftGrip=vr.rightGrip=0;
         physical.buttons&=static_cast<uint16_t>(0x00FF);physical.leftGrip=physical.rightGrip=0;
     }
     auto menuMask=[&]{
         if(!menuCapture)return;
         pState->Gamepad.bLeftTrigger=pState->Gamepad.bRightTrigger=0;
-        pState->Gamepad.wButtons&=menuKeep;
+        pState->Gamepad.wButtons&=static_cast<uint16_t>(0x00FF);
     };
     const auto swim=cvr::swimming::UpdateInput(vr,vr.leftThumbY<-.2f || pState->Gamepad.sThumbLY<-6553);
     const bool inWater=cvr::swimming::Active();
@@ -493,8 +486,11 @@ DWORD WINAPI HookedXInputGetState(DWORD dwUserIndex, XINPUT_STATE* pState) {
     //   to get out of a vehicle at all. A magazine drop only exists while a gameplay screen is up, so
     //   that is the only place the port needs the button.
     //
-    //   IN A VEHICLE B IS THE EXIT, ON A HOLD. Vehicle_Horn is X and ExitVehicle_Button is B, so X is
-    //   left to the game and B is taken here and re-emitted further down once held (VehicleButtonPolicy).
+    //   IN A VEHICLE X IS THE EXIT, not the horn. Vehicle_Horn is X and ExitVehicle_Button is B, so
+    //   the mask above had removed the only pad exit while leaving the horn -- exactly backwards for
+    //   a seated player. X is taken here and re-emitted as B further down; B itself is left alone in a
+    //   vehicle, both because it is the vanilla exit and because there is no physical reload in a car
+    //   for the mask to protect.
     // B ONLY WHILE A WEAPON IS IN HAND, and that is a correction. The mask exists to protect the
     // physical reload's magazine drop -- and a magazine drop cannot happen with nothing to drop it
     // from. Taken on every gameplay screen instead, it also swallowed B where B is Exit_Button, so
@@ -512,10 +508,10 @@ DWORD WINAPI HookedXInputGetState(DWORD dwUserIndex, XINPUT_STATE* pState) {
     const bool uiPopupOpen = g_uiPopupOpen.load(std::memory_order_relaxed) != 0;
     const uint16_t kPortOwnedButtons =
         static_cast<uint16_t>(0x0080 | ((g_hasWeaponEquipped && !uiPopupOpen) ? 0x2000 : 0x0000));
-    // B IS OWNED IN A CAR: letting the raw B through looked more forgiving and was the opposite.
-    // B is ExitVehicle_Button, so a stray press ejects the player from a moving car -- which reads
-    // as being thrown across the street, not as a button. Exit is a deliberate B hold, re-emitted
-    // below; nothing else can eject.
+    // X AND B BOTH, and B is the correction: letting the raw B through in a car looked more
+    // forgiving and was the opposite. B is ExitVehicle_Button, so a stray press ejects the
+    // player from a moving car -- which reads as being thrown across the street, not as a
+    // button. Exit is a deliberate X press now, translated below; nothing else can eject.
     const bool keypadInput = cvr::input::KeypadInputActive();
     const bool gameplayScreen = (g_menuModeValue == 0) && !keypadInput;
     // The fingers follow grip, trigger and thumb in play, and in the lobby too: the main menu is a menu to the port,
@@ -529,57 +525,8 @@ DWORD WINAPI HookedXInputGetState(DWORD dwUserIndex, XINPUT_STATE* pState) {
     const auto vehicleButtons=cvr::input::VehicleButtonPolicy(mounted,vehicleState);
     uint16_t ownedNow = 0;
     if (gameplayScreen) ownedNow = vehicleButtons.owned ? vehicleButtons.owned : kPortOwnedButtons;
-    // ---- X AND A SWAPPED, SO THE MOVING THUMB NEVER HAS TO LEAVE THE STICK -----------------------
-    //
-    // X is Interact AND Reload, and on the left controller -- the same hand as the movement stick. So
-    // every reload in a firefight and every prompt taken while walking costs the player their
-    // locomotion for as long as the thumb is away. A is Jump, on the right, under a thumb whose stick
-    // only turns, which makes the right thumb the cheaper one to borrow. The cost is Jump, which moves
-    // to the left hand.
-    //
-    // WHAT IT DELIBERATELY DOES NOT TOUCH:
-    //   * MENUS and BRAINDANCES. A is Confirm in every dialog the game shows, and the UI path below ORs
-    //     the raw buttons in again, so a swapped copy there would press X and A at once.
-    //   * VEHICLES. X is Vehicle_Horn there and VehicleButtonPolicy has its own rules.
-    //   * THE SYNTHETIC PRESSES. Only the PHYSICAL bits are swapped, here, at the merge; what the
-    //     gestures emit further down stays what it is. The scanner, the manual clue and the dual-wield
-    //     Y keep reading vr.buttons, so they still see the physical buttons as their own.
-    uint16_t physicalButtons = vr.buttons;
-    // THE REACH'S X IS NOT A THUMB'S (Natives/Reach.hpp, set above): the game's interaction button, so it stays X.
-    if (reachUse) physicalButtons &= static_cast<uint16_t>(~0x4000);
-    // Fork: EACH PRESS KEEPS THE WAY IT STARTED until it is let go (mode 2 changes with what the game shows): a held
-    // interaction does not turn into a jump when its prompt goes, nor a jump into an interaction when one appears.
-    // Out of play (a menu, a car, a braindance, the keypad) nothing is swapped, and a press made there stays as it is
-    // until let go: a dialogue appearing in a car (SwapXABase) must not turn an A held for the driving into its confirm.
-    {
-        static bool aHeld = false, aSwapped = false, xHeld = false, xSwapped = false;
-        const bool aDown = (physicalButtons & 0x1000) != 0;   // right controller
-        const bool xDown = (physicalButtons & 0x4000) != 0;   // left controller
-        if (!SwapXABase()) {
-            aHeld = aDown;
-            xHeld = xDown;
-            aSwapped = xSwapped = false;
-        } else {
-            const bool swapNow = cvr::input::SwapXAActive();
-            if (aDown && !aHeld) aSwapped = swapNow;
-            if (xDown && !xHeld) xSwapped = swapNow;
-            // Fork: each press, how it went (F10 > Diagnostics "Verbose log"): the mode, what the Interact module last
-            // said and how long ago, and the way the press was sent.
-            if (g_verboseLog && ((aDown && !aHeld) || (xDown && !xHeld)))
-                Log("[swap-xa] %s pressed: mode=%d shown=%d heard %llu ms ago -> %s\n", (aDown && !aHeld) ? "A" : "X",
-                    g_liveControls.xrSwapXA, CyberpunkVR_InteractionShown,
-                    static_cast<unsigned long long>(GetTickCount64() - CyberpunkVR_InteractionShownAt),
-                    swapNow ? "swapped" : "as is");
-            aHeld = aDown;
-            xHeld = xDown;
-            physicalButtons &= static_cast<uint16_t>(~(0x1000 | 0x4000));
-            if (aDown) physicalButtons |= aSwapped ? 0x4000 : 0x1000;   // right A -> the game's X (interact, reload) or A (jump)
-            if (xDown) physicalButtons |= xSwapped ? 0x1000 : 0x4000;   // left  X -> the game's A (jump) or X (reload)
-        }
-    }
-    if (reachUse) physicalButtons |= 0x4000;
     pState->Gamepad.wButtons |=
-        (physicalButtons & static_cast<uint16_t>(~ownedNow));
+        (vr.buttons & static_cast<uint16_t>(~ownedNow));
 
     // MENU-ONLY: the grips stand in for the shoulders (LB/RB page a menu's tabs). Never in gameplay -- there the
     // right grip is the hand-to-holster equip and the D-pad modifier, the left one takes the magazine, and RB/LB
@@ -668,7 +615,7 @@ DWORD WINAPI HookedXInputGetState(DWORD dwUserIndex, XINPUT_STATE* pState) {
         if (cvr::lobby::WorldShown()) {
             pState->Gamepad.bLeftTrigger = 0;
             pState->Gamepad.bRightTrigger = 0;
-            if (cvr::lobby::Curtain() > 0.0f || cvr::lobby::intro::Latest() != nullptr) {
+            if (cvr::lobby::Curtain() > 0.0f || cvr::lobby::intro::Running()) {
                 pState->Gamepad.sThumbLX = pState->Gamepad.sThumbLY = 0;
                 pState->Gamepad.sThumbRX = pState->Gamepad.sThumbRY = 0;
                 g_lookStickX.store(0.0f, std::memory_order_relaxed);
@@ -683,7 +630,6 @@ DWORD WINAPI HookedXInputGetState(DWORD dwUserIndex, XINPUT_STATE* pState) {
         // finger curl is drawn from them and a menu is no reason for a fist.
         OpenXRManager::Get().SetSharedSlot(30, 0.0f);
         OpenXRManager::Get().SetSharedSlot(49, 0.0f);
-        NoteRightGrip(5, physical.rightGrip);
         OpenXRManager::Get().SetSharedSlot(vrshared::kRightSecondaryBtn, 0.0f);
         OpenXRManager::Get().SetSharedSlot(vrshared::kLeftSecondaryBtn, 0.0f);
         OpenXRManager::Get().SetSharedSlot(vrshared::kRightStickClick, 0.0f);
@@ -711,18 +657,16 @@ DWORD WINAPI HookedXInputGetState(DWORD dwUserIndex, XINPUT_STATE* pState) {
     // The weapon test alone was too wide and cost the brake: no weapon is equipped while driving,
     // so LT did nothing at all in a vehicle -- LT did not work, and rightly so.
     // The lighter is not in anyone's hand behind a steering wheel, so the vehicle flag we already
-    // maintain for VRIK settles it. CyberpunkVR_LtLighterGate=0 (an export, no ini key) drops the gate.
-    // NOT WHILE A DEVICE CAMERA IS TAKEN OVER: V holds no weapon of her own in a camera or the q303
-    // SniperNest, so the gate read "empty hands" and swallowed the nest's zoom (LT), 2026-11-12.
-    const bool deviceTakeover = DeviceCamActive();
+    // maintain for VRIK settles it. xr_lt_needs_weapon=0 drops the gate entirely for anyone who
+    // does not use the smoking mod and would rather have vanilla LT everywhere.
     const bool ltClaimedByLighter =
-        CyberpunkVR_LtLighterGate != 0 && !g_hasWeaponEquipped && !g_isInVehicle && !deviceTakeover;
+        CyberpunkVR_LtLighterGate != 0 && !g_hasWeaponEquipped && !g_isInVehicle;
     if (!ltClaimedByLighter && lt > pState->Gamepad.bLeftTrigger)  pState->Gamepad.bLeftTrigger  = lt;
     // ...and not while that trigger is working a pump's fore-end: grip + trigger on the fore-end is the rack, and
     // the same squeeze reaching the game would aim down the sights halfway through it. The reload mod holds the
     // deadline up for as long as the hand is on the fore-end (SetVRLeftTriggerBlock); the raw value above is
     // still published, which is what it reads.
-    if (GetTickCount64() < CyberpunkVR_LeftTriggerBlockUntil) pState->Gamepad.bLeftTrigger = 0;
+    if (VRIK_ClockMs() < CyberpunkVR_LeftTriggerBlockUntil) pState->Gamepad.bLeftTrigger = 0;
 
     // ---- SCANNER: left hand to the left ear + left grip -----------------------------------------
     //
@@ -742,7 +686,7 @@ DWORD WINAPI HookedXInputGetState(DWORD dwUserIndex, XINPUT_STATE* pState) {
     const bool fireHeld=weaponTrigger.Update(firearmTrigger,vr.rightTrigger);
     if(firearmTrigger)rt=fireHeld?255:0;
     s_weaponTriggerEnabled.store(firearmTrigger,std::memory_order_relaxed);
-    s_weaponTriggerStamp.store(GetTickCount64(),std::memory_order_relaxed);
+    s_weaponTriggerStamp.store(VRIK_ClockMs(),std::memory_order_relaxed);
     cvr::cyberware::PublishGrips(wireOwnsGrip && physical.leftGrip>.5f,wireOwnsGrip && physical.rightGrip>.5f);
     bool scannerHold = false;
     const int scannerVision=cvr::input::ScannerVision();
@@ -758,8 +702,8 @@ DWORD WINAPI HookedXInputGetState(DWORD dwUserIndex, XINPUT_STATE* pState) {
         static LARGE_INTEGER s_qpc = {};
 
         LARGE_INTEGER now, freq;
-        QueryPerformanceCounter(&now);
-        QueryPerformanceFrequency(&freq);
+        now.QuadPart = VRIK_ClockQpc();
+        freq.QuadPart = static_cast<LONGLONG>(VRIK_ClockQpcFrequency());
         double dtMs = 0.0;
         if (s_qpc.QuadPart != 0 && freq.QuadPart > 0) {
             dtMs = static_cast<double>(now.QuadPart - s_qpc.QuadPart) * 1000.0
@@ -788,7 +732,7 @@ DWORD WINAPI HookedXInputGetState(DWORD dwUserIndex, XINPUT_STATE* pState) {
                 CyberpunkVR_ScannerEarZ,CyberpunkVR_ScannerEarRadius,CyberpunkVR_ScannerEarMargin};
             if(scanValid)inZone=zone.Contains(scanX,scanHand.posY,scanHand.posZ,s_earArmed);
             if(cvr::RuntimeDiagnosticsEnabled()) {
-                static uint64_t lastLog=0;const auto tick=GetTickCount64();
+                static uint64_t lastLog=0;const auto tick=VRIK_ClockMs();
                 if(tick-lastLog>=500 && (vr.leftGrip>.1f || inZone)) {
                     lastLog=tick;
                     Log("[scanner-gesture] valid=%d raw=(%.3f,%.3f,%.3f) grip=%.3f zone=%d armed=%d menu=%d\n",
@@ -839,42 +783,11 @@ DWORD WINAPI HookedXInputGetState(DWORD dwUserIndex, XINPUT_STATE* pState) {
             if (s_gesture && !s_pressUsed) {s_latch = !s_latch;s_pressUsed=true;}
             if (g_menuModeValue != 0) s_latch = false;   // a menu owns LB; never leave it stuck
             static cvr::input::ScannerRequest request;
-            request.Update(s_latch,scannerVision,GetTickCount64());
+            request.Update(s_latch,scannerVision,VRIK_ClockMs());
             scannerHold = s_latch;
         } else {
             s_latch = false;
             scannerHold = s_gesture;
-        }
-    }
-
-    // ---- SCANNER ON THE LB BUTTON, AS A TOGGLE ---------------------------------------------------
-    //
-    // The game's LB is Vision_Hold_Button, a HOLD. The ear gesture above has always been a toggle; a
-    // button bound to LB (here the Frame bumper action, which a SteamVR binding can put on an Index
-    // trackpad) went straight through as the raw hold. 2026-11-12, the user: the scanner should toggle.
-    // One press opens, the next closes. The raw LB is taken out of the merge and asserted from the latch.
-    // On foot the same request check as the gesture's releases a press the game did not take; in a
-    // device takeover (the q303 SniperNest) PlayerStateMachine.Vision is not trusted to report the
-    // device's scanner, so only a second press or leaving the takeover ends it.
-    // Not in a vehicle and not in menus/braindance (those keep the vanilla LB; the latter never reach here).
-    // Nor an LB that pages tabs: the left-stick chord's (vr.chordButtons, OpenXRFrameLoop.cpp) and the left
-    // grip's on a world map that raised no menu flag (gripShoulders, shared [81]), merged above.
-    {
-        static bool s_lbWas = false, s_btnLatch = false, s_wasTakeover = false;
-        static cvr::input::ScannerRequest s_btnRequest;
-        const bool eligible = CyberpunkVR_ScannerButtonToggle != 0 && gameplayScreen && !uiPopupOpen &&
-            !g_isInVehicle && g_menuModeValue == 0 && !cvr::lobby::WorldShown() &&
-            !menuOpenForGripShoulders && (vr.chordButtons & 0x0100) == 0;
-        const bool lb = (vr.buttons & 0x0100) != 0;
-        if (!eligible || deviceTakeover != s_wasTakeover) s_btnLatch = false;
-        else if (lb && !s_lbWas) s_btnLatch = !s_btnLatch;
-        s_lbWas = lb;
-        s_wasTakeover = deviceTakeover;
-        if (!deviceTakeover) s_btnRequest.Update(s_btnLatch, scannerVision, GetTickCount64());
-        else { bool none = false; s_btnRequest.Update(none, 0, 0); }
-        if (eligible) {
-            pState->Gamepad.wButtons &= static_cast<uint16_t>(~0x0100);
-            scannerHold = scannerHold || s_btnLatch;
         }
     }
 
@@ -922,7 +835,7 @@ DWORD WINAPI HookedXInputGetState(DWORD dwUserIndex, XINPUT_STATE* pState) {
         static uint64_t s_upUntilMs = 0, s_downUntilMs = 0, s_applyUntilMs = 0,
                         s_tagUntilMs = 0, s_tabUntilMs = 0;
 
-        const uint64_t now = GetTickCount64();
+        const uint64_t now = VRIK_ClockMs();
         const uint64_t pulseMs = (CyberpunkVR_ScannerPulseMs > 0)
                                      ? static_cast<uint64_t>(CyberpunkVR_ScannerPulseMs) : 90;
         // CyberpunkVR_ScannerApplyHoldMs is no longer read: the tap/hold split it timed existed only
@@ -994,8 +907,6 @@ DWORD WINAPI HookedXInputGetState(DWORD dwUserIndex, XINPUT_STATE* pState) {
     // publishes from the live FK pose to decide whether reaching for a visual holster + a grip
     // press should equip / unequip the corresponding weapon.
     OpenXRManager::Get().SetSharedSlot(49, !onLadder && !wireOwnsGrip && physical.rightGrip > 0.5f ? 1.0f : 0.0f);
-    NoteRightGrip(menuCapture && handInput.rightGrip > 0.5f ? 6 : physical.rightGrip <= 0.5f ? 0 : onLadder ? 1 : wireOwnsGrip ? 2 : 3,
-                  handInput.rightGrip);
     // LEFT hand, for the smoking mod: the lighter is ignited by the left trigger and the cigarette
     // is taken to and from the mouth with either grip, so it needs all three. Only the right grip
     // was ever published; the left pair had no channel at all, and the CET bridge was reading [67]
@@ -1018,7 +929,7 @@ DWORD WINAPI HookedXInputGetState(DWORD dwUserIndex, XINPUT_STATE* pState) {
         const unsigned long long closedMs = g_uiPopupClosedMs.load(std::memory_order_relaxed);
         const int32_t blockMs = (CyberpunkVR_PopupMagBlockMs > 0) ? CyberpunkVR_PopupMagBlockMs : 0;
         const bool justClosed = closedMs != 0ull &&
-                                (GetTickCount64() - closedMs) < static_cast<unsigned long long>(blockMs);
+                                (VRIK_ClockMs() - closedMs) < static_cast<unsigned long long>(blockMs);
         const bool magBlocked = uiPopupOpen || justClosed;
         OpenXRManager::Get().SetSharedSlot(vrshared::kRightSecondaryBtn,
                                            (!magBlocked && (vr.buttons & 0x2000)) ? 1.0f : 0.0f);
@@ -1034,15 +945,6 @@ DWORD WINAPI HookedXInputGetState(DWORD dwUserIndex, XINPUT_STATE* pState) {
     // chatter; republishing it here lets the CET bridges obey it too, live, without each of them
     // growing a setting of its own that nobody remembers to turn off.
     OpenXRManager::Get().SetSharedSlot(vrshared::kDebugLog, g_verboseLog ? 1.0f : 0.0f);
-    // The jump gesture's switch and arrival height, for the Jump CET module (it measures either way and presses
-    // only when switched on). A 0 height (never written) leaves the Lua on its own -0.30 fallback.
-    OpenXRManager::Get().SetSharedSlot(vrshared::kJumpGestureOn, g_liveControls.xrJumpGesture ? 1.0f : 0.0f);
-    OpenXRManager::Get().SetSharedSlot(vrshared::kJumpGestureHeight,
-                                       g_liveControls.xrJumpGestureHeight < -0.001f ? g_liveControls.xrJumpGestureHeight : -0.30f);
-    OpenXRManager::Get().SetSharedSlot(vrshared::kJumpGestureSpeed, g_liveControls.xrJumpGestureSpeed);
-    // Which hand the look-at ray leaves (Hooks/HandInteract.cpp), for the Interact module; 2 = the feature is off.
-    OpenXRManager::Get().SetSharedSlot(vrshared::kPointingHand,
-                                       g_liveControls.xrHandInteract ? static_cast<float>(cvr::interact::PointingHand()) : 2.0f);
     // Melee RT IMPULSE (shared[29] = a frame countdown the CET mod raises on a detected VR swing): tap RT
     // so the game enters its NATIVE melee-attack state (full native damage/combo/numbers/markers), then
     // count it down. Otherwise merge the physical trigger into RT normally (guns shooting / held attack).
@@ -1071,13 +973,11 @@ DWORD WINAPI HookedXInputGetState(DWORD dwUserIndex, XINPUT_STATE* pState) {
     // launch a vanilla melee animation/attack from the same held trigger.
     // The selected left-arm launcher uses LT to enter its native firing state.
     // Publish raw RT above for free-hand gestures; it must not fire the launcher.
-    // NONE OF THE THREE WHILE A DEVICE CAMERA IS TAKEN OVER: V's own hands hold nothing there, and the
-    // q303 SniperNest fires its rifle on RT and zooms on LT (2026-11-12: RT never reached the game).
-    if(physicalCyberware && !deviceTakeover)pState->Gamepad.bRightTrigger=0;
-    if(cyberwareKind==4 && gameplayScreen && !g_isInVehicle && !deviceTakeover) {
+    if(physicalCyberware)pState->Gamepad.bRightTrigger=0;
+    if(cyberwareKind==4 && gameplayScreen && !g_isInVehicle) {
         pState->Gamepad.bRightTrigger=FloatToBYTE(vr.leftTrigger);
         pState->Gamepad.bLeftTrigger=0;
-    } else if(g_VRBind==4 && gameplayScreen && !g_isInVehicle && !g_hasWeaponEquipped && !deviceTakeover) {
+    } else if(g_VRBind==4 && gameplayScreen && !g_isInVehicle && !g_hasWeaponEquipped) {
         // Empty-hand RT is a finger gesture, never the game's draw-weapon action.
         pState->Gamepad.bRightTrigger=0;
     }
@@ -1099,7 +999,7 @@ DWORD WINAPI HookedXInputGetState(DWORD dwUserIndex, XINPUT_STATE* pState) {
     // A NEW SQUEEZE HOLDS THE ACTION RELEASED FOR A MOMENT. The routing has to reach the other gun before the
     // press edge does: a semi-automatic fires on the edge, and the gun that sees it while the other hand still
     // owns the shot never fires. With the other trigger already held there would be no edge at all.
-    const bool dualWield = CyberpunkVR_DualWieldInput != 0 && GetTickCount64() < CyberpunkVR_DualWieldUntil &&
+    const bool dualWield = CyberpunkVR_DualWieldInput != 0 && VRIK_ClockMs() < CyberpunkVR_DualWieldUntil &&
         gameplayScreen && !uiPopupOpen && !g_isInVehicle && g_hasWeaponEquipped && !menuCapture && !scannerActive;
     {
         static bool s_dualLeft = false, s_dualRight = false;
@@ -1108,13 +1008,13 @@ DWORD WINAPI HookedXInputGetState(DWORD dwUserIndex, XINPUT_STATE* pState) {
         const bool left = s_dualBreak[0].Update(dualWield, physical.leftTrigger);
         const bool right = s_dualBreak[1].Update(dualWield, physical.rightTrigger);
         if ((left && !s_dualLeft) || (right && !s_dualRight))
-            s_dualHoldUntil = GetTickCount64() + static_cast<uint64_t>((std::max)(0, CyberpunkVR_DualWieldPressDelayMs));
+            s_dualHoldUntil = VRIK_ClockMs() + static_cast<uint64_t>((std::max)(0, CyberpunkVR_DualWieldPressDelayMs));
         s_dualLeft = left;
         s_dualRight = right;
         if (dualWield) {
             pState->Gamepad.bLeftTrigger = 0;
             const BYTE fire = (left || right) ? BYTE{255} : pState->Gamepad.bRightTrigger;
-            pState->Gamepad.bRightTrigger = GetTickCount64() < s_dualHoldUntil ? 0 : fire;
+            pState->Gamepad.bRightTrigger = VRIK_ClockMs() < s_dualHoldUntil ? 0 : fire;
         }
         OpenXRManager::Get().SetSharedSlot(vrshared::kDualWieldActive,
             dualWield ? static_cast<float>(1 | (left ? vrshared::kDualWieldLeftFires : 0) | (right ? vrshared::kDualWieldRightFires : 0)) : 0.0f);
@@ -1242,14 +1142,6 @@ DWORD WINAPI HookedXInputGetState(DWORD dwUserIndex, XINPUT_STATE* pState) {
             if (steer < -1.0f) steer = -1.0f;
             pState->Gamepad.sThumbLX = FloatToSHORT(cvr::anim::WheelGamepadSteer(steer));
         }
-        // A MOTORCYCLE'S TWIST GRIP: the right hand on the bars rolled back opens the throttle (RT, Acceleration_Axis).
-        // max(), not assignment: the trigger still accelerates. Asked every poll, so letting go resets its zero; it is
-        // 0 off a bike. Before the gun-out block below, which latches whatever RT is when a weapon comes out.
-        const float twist = cvr::anim::WheelBikeThrottle();
-        if (twist > 0.0f) {
-            const BYTE t = FloatToBYTE(twist);
-            if (t > pState->Gamepad.bRightTrigger) pState->Gamepad.bRightTrigger = t;
-        }
     }
 
     // HORN. A hand laid on the middle of the wheel = pad X, which is what the game's own Vehicle_Horn
@@ -1259,27 +1151,15 @@ DWORD WINAPI HookedXInputGetState(DWORD dwUserIndex, XINPUT_STATE* pState) {
     // Gated on g_isDriving here as well as in the pose hook: the mask is only rewritten inside a fresh
     // VRIK solve, and a mask left raised by a solve that stopped must not press X on foot, where the
     // same button is a gameplay action (reload).
-    // X IS THE HORN AGAIN, because the exit is not X: ExitVehicle_Button is IK_F + IK_Pad_B_CIRCLE,
-    // and the hold that keeps a stray press from ejecting the player sits on B itself now (see
-    // VehicleButtonPolicy). Pressed below, once synthButtons exists.
-    bool hornPress = false;
+    // THE HORN HAS NO BUTTON ANY MORE, and that is deliberate rather than a regression. Vehicle_Horn
+    // is X, and X is now how the player gets out of the car -- so a hand resting on the wheel hub
+    // would eject them. The gesture and its mask stay wired and measured; what is missing is a button
+    // that is free while seated, and there is not one. xr_wheel_horn therefore defaults off, and this
+    // block is where a replacement goes if one is found.
     if (g_isDriving.load(std::memory_order_relaxed) && g_liveControls.xrWheelHorn != 0) {
         if (cvr::anim::g_wheelHornMask.load(std::memory_order_relaxed) != 0) {
-            hornPress = true;
-            CVR_DIAGNOSTIC(++CyberpunkVR_DebugWheelHornGestures);
+            CVR_DIAGNOSTIC(++CyberpunkVR_DebugWheelHornGestures);   // counted, not pressed
         }
-    }
-    // A TAP ON THE HAND THAT SOUNDED IT, on the edge only: the horn is level-triggered and a pulse on
-    // the level would run the motor for the whole blast. In a noisy street the tap is what says the
-    // gesture was read before the sound comes back.
-    {
-        static int s_wasHorn = 0;
-        const int hornMask = hornPress ? cvr::anim::g_wheelHornMask.load(std::memory_order_relaxed) : 0;
-        if (hornMask != 0 && s_wasHorn == 0) {
-            cvr::haptics::Play(cvr::haptics::kWheelHorn,
-                (hornMask & vrshared::kWheelArmedRightBit) ? cvr::haptics::kRight : cvr::haptics::kLeft);
-        }
-        s_wasHorn = hornMask;
     }
 
     // DRIVING WITH A GUN OUT. Vanilla puts the throttle and the trigger finger on the same hand: the
@@ -1310,8 +1190,8 @@ DWORD WINAPI HookedXInputGetState(DWORD dwUserIndex, XINPUT_STATE* pState) {
                       && g_liveControls.xrVehicleGunTrigger != 0);
         if (vehGunMode) {
             LARGE_INTEGER now, freq;
-            QueryPerformanceCounter(&now);
-            QueryPerformanceFrequency(&freq);
+            now.QuadPart = VRIK_ClockQpc();
+            freq.QuadPart = static_cast<LONGLONG>(VRIK_ClockQpcFrequency());
             float dt = 0.0f;
             if (s_vehGunPrev && s_vehGunQpc.QuadPart != 0 && freq.QuadPart > 0) {
                 dt = static_cast<float>(static_cast<double>(now.QuadPart - s_vehGunQpc.QuadPart)
@@ -1374,8 +1254,8 @@ DWORD WINAPI HookedXInputGetState(DWORD dwUserIndex, XINPUT_STATE* pState) {
         static bool   s_gaveUp = false;
         static LARGE_INTEGER s_sprintQpc = {};
         LARGE_INTEGER nowS, freqS;
-        QueryPerformanceCounter(&nowS);
-        QueryPerformanceFrequency(&freqS);
+        nowS.QuadPart = VRIK_ClockQpc();
+        freqS.QuadPart = static_cast<LONGLONG>(VRIK_ClockQpcFrequency());
         double dtMs = 0.0;
         if (s_sprintQpc.QuadPart != 0 && freqS.QuadPart > 0) {
             dtMs = static_cast<double>(nowS.QuadPart - s_sprintQpc.QuadPart) * 1000.0
@@ -1402,29 +1282,24 @@ DWORD WINAPI HookedXInputGetState(DWORD dwUserIndex, XINPUT_STATE* pState) {
         const double holdMs = (CyberpunkVR_SprintHoldMs >= 0) ? CyberpunkVR_SprintHoldMs : 200;
         bool want = detent && (s_detentMs >= holdMs);
 
-        // SPRINT ON A CLICK (xr_sprint_mode=1, beside the stick held at the stop): a click of the
+        // SPRINT ON A CLICK (xr_sprint_mode=1, players asked for it beside the stick held at the stop): a click of the
         // left stick starts the sprint and it lasts until the stick is let go -- the game's own toggle on a pad (its L3
         // is ToggleSprint: a second press does not end a sprint, only the stick coming back does), only kept: after a
         // dash or a jump it comes back by itself, through the same hold below. A click made standing still waits
         // CLICK_WAIT_MS for the push; once pushed, the stick at rest for CLICK_REST_MS ends it. The clicks are COUNTED
         // by the OpenXR loop (CyberpunkVR_LeftStickClicks): its one-frame L3 press can fall between two polls of this
         // hook. That press still reaches the game as it always did. In a vehicle the click is the autopilot's.
-        // SPRINT ON THE RIGHT STICK (xr_sprint_mode=2) is the same, with the right stick pushed to the stop forward
-        // in place of the click (s_rightStickSprintPushes): the right stick back crouches, forward sprints.
         {
             constexpr double CLICK_WAIT_MS = 600.0;
             constexpr double CLICK_REST_MS = 100.0;
             static long s_clicksSeen = -1;
-            static int s_clickMode = -1;
             static bool s_clickSprint = false;
             static bool s_pushedSinceClick = false;
             static double s_restMs = 0.0;
-            const int sprintMode = g_liveControls.xrSprintMode;
-            if (sprintMode != s_clickMode) { s_clickMode = sprintMode; s_clicksSeen = -1; }   // a new count to follow
-            const long clicks = sprintMode == 2 ? s_rightStickSprintPushes : CyberpunkVR_LeftStickClicks;
+            const long clicks = CyberpunkVR_LeftStickClicks;
             const bool clicked = s_clicksSeen >= 0 && clicks != s_clicksSeen;
             s_clicksSeen = clicks;
-            if (sprintMode == 1 || sprintMode == 2) {
+            if (g_liveControls.xrSprintMode == 1) {
                 // pushed as far as the game sprints from: any push in fixed speed (it reaches the game at full
                 // magnitude), the stop in analog movement (the game wants 0.9 of travel)
                 const bool pushed = analogMovement ? fullForward : (lx * lx + ly * ly) > 1e-4f;
@@ -1520,11 +1395,10 @@ DWORD WINAPI HookedXInputGetState(DWORD dwUserIndex, XINPUT_STATE* pState) {
     const float legacyRy=ApplyStickDeadzone(vr.rightThumbY,.18f);
     float rx=analogMovement?cvr::input::AnalogAxis(vr.rightThumbX,g_liveControls.xrRightStickDeadzone,fullInput):legacyRx;
     float ry=analogMovement?cvr::input::AnalogAxis(vr.rightThumbY,g_liveControls.xrRightStickDeadzone,fullInput):legacyRy;
-    float snapStickX=vr.rightThumbX;
 
     // Right stick pushed near FULL down => CROUCH. Same bind as the right-stick click
-    // (R3, ToggleCrouch in the Alternative scheme the preset selects); each push taps R3 once
-    // and the downward Y is consumed while held so it doesn't also drive camera pitch. Detected here, before the snap
+    // (R3) used today; we assert R3 while the stick is held fully down and consume the
+    // downward Y so it doesn't also drive camera pitch. Detected here, before the snap
     // turn block may zero ry, so it works regardless of the turn mode.
     // CROUCH IS THIS, AND ONLY THIS, since the click became the slide release: the stick past 0.90 down.
     // ON FOOT ONLY, for the same reason the dash below is: crouching means nothing in a car, and
@@ -1557,7 +1431,7 @@ DWORD WINAPI HookedXInputGetState(DWORD dwUserIndex, XINPUT_STATE* pState) {
     {
         static bool     s_ltZoomWas   = false;
         static uint64_t s_nextStepMs  = 0;
-        const uint64_t now = GetTickCount64();
+        const uint64_t now = VRIK_ClockMs();
         // Hysteresis on the trigger for the same reason the tag has it: one squeeze is one gesture,
         // and a finger resting at the break point is not a stream of them.
         const bool ltDown = s_ltZoomWas ? (vr.leftTrigger > 0.35f) : (vr.leftTrigger > 0.60f);
@@ -1579,7 +1453,6 @@ DWORD WINAPI HookedXInputGetState(DWORD dwUserIndex, XINPUT_STATE* pState) {
             }
             rx = 0.0f;
             ry = 0.0f;
-            snapStickX = 0.0f; // Scanner zoom owns raw snap travel too.
         } else {
             s_nextStepMs = 0;
         }
@@ -1587,15 +1460,9 @@ DWORD WINAPI HookedXInputGetState(DWORD dwUserIndex, XINPUT_STATE* pState) {
 
     const bool fullDown=cvr::input::AtFullTravel(analogMovement?vr.rightThumbY:ry,analogMovement,fullInput,true);
     const bool fullUp=cvr::input::AtFullTravel(analogMovement?vr.rightThumbY:ry,analogMovement,fullInput);
-    const bool crouchAllowed = !inWater && !g_isInVehicle && !deviceScreen && !scannerActive
-                               && !DeviceCamActive();   // in a camera the stick aims the camera
-    const bool wantCrouch = fullDown && crouchAllowed;
+    const bool wantCrouch = fullDown && !inWater && !g_isInVehicle && !deviceScreen && !scannerActive
+                            && !DeviceCamActive();   // in a camera the stick aims the camera
     if (wantCrouch) ry = 0.0f;
-    // R3 is a tap per push, not a level: ToggleCrouch only reacts to a tap, so a held stick stood still.
-    static cvr::input::StickPulse s_crouchPulse;
-    const bool crouchPulse = s_crouchPulse.Update(fullDown, analogMovement ? -vr.rightThumbY : -legacyRy,
-        GetTickCount64(), static_cast<uint32_t>(CyberpunkVR_CrouchPulseMs > 0 ? CyberpunkVR_CrouchPulseMs : 100),
-        crouchAllowed);
 
     // Right stick pushed near FULL UP => DASH (the game's Dodge_Button, pad B). The mirror image of
     // the crouch gesture above, in every respect: same 0.90 threshold, detected here BEFORE the pitch
@@ -1610,17 +1477,11 @@ DWORD WINAPI HookedXInputGetState(DWORD dwUserIndex, XINPUT_STATE* pState) {
     // EDGE-TRIGGERED, with the same re-arm rule the snap turn uses: the stick must come back before
     // another dash can fire, so holding it up dodges exactly once. The direction is the LEFT stick's,
     // as it is on a pad -- B plus a held direction, nothing to invent.
-    // WITH THE SPRINT ON THIS STICK (xr_sprint_mode=2) the same push, under the same rules, is counted for the sprint
-    // gesture (s_rightStickSprintPushes): the sprint starts on the first push, with no wait. A second push within
-    // CyberpunkVR_SprintDashDoubleMs of the first dashes (from the sprint just started); the push after a dash is a
-    // first push again.
     bool dashPulse = false;
     {
         static int      s_dashArmedDir = 0;   // 1 = fired on this push, waiting for the stick to return
         static uint64_t s_dashUntilMs  = 0;
-        static uint64_t s_firstPushMs  = 0;   // xr_sprint_mode=2: when the push that may be the first of two came
-        const bool sprintPush = g_liveControls.xrSprintMode == 2;
-        const bool allowDash = (CyberpunkVR_DashStickUp != 0 || sprintPush)
+        const bool allowDash = (CyberpunkVR_DashStickUp != 0)
                                && !inWater
                                && !scannerActive        // the scanner owns this stick
                                && !deviceScreen         // the stick is scrolling a screen
@@ -1628,22 +1489,12 @@ DWORD WINAPI HookedXInputGetState(DWORD dwUserIndex, XINPUT_STATE* pState) {
                                && !g_isInVehicle            // in a car the right stick is free look
                                && (g_menuModeValue == 0);    // in menus it navigates
         if (allowDash) {
-            const uint64_t now = GetTickCount64();
+            const uint64_t now = VRIK_ClockMs();
             if (fullUp) {
                 if (s_dashArmedDir == 0) {
                     s_dashArmedDir = 1;
                     const int ms = (CyberpunkVR_DashPulseMs > 0) ? CyberpunkVR_DashPulseMs : 100;
-                    const uint64_t doubleMs = CyberpunkVR_SprintDashDoubleMs > 0
-                                                  ? static_cast<uint64_t>(CyberpunkVR_SprintDashDoubleMs) : 400;
-                    if (!sprintPush) {
-                        s_dashUntilMs = now + static_cast<uint64_t>(ms);
-                    } else if (s_firstPushMs && now - s_firstPushMs <= doubleMs) {
-                        s_firstPushMs = 0;   // the second push: the dash, if the dash is on
-                        if (CyberpunkVR_DashStickUp != 0) s_dashUntilMs = now + static_cast<uint64_t>(ms);
-                    } else {
-                        s_firstPushMs = now;   // a first push: the sprint
-                        ++s_rightStickSprintPushes;
-                    }
+                    s_dashUntilMs = now + static_cast<uint64_t>(ms);
                 }
             } else if (legacyRy < 0.50f) {
                 s_dashArmedDir = 0;
@@ -1652,7 +1503,6 @@ DWORD WINAPI HookedXInputGetState(DWORD dwUserIndex, XINPUT_STATE* pState) {
         } else {
             s_dashArmedDir = 0;
             s_dashUntilMs = 0;
-            s_firstPushMs = 0;
         }
     }
     if (fullUp && !deviceScreen) ry = 0.0f;   // consumed, exactly as the crouch half is
@@ -1676,7 +1526,7 @@ DWORD WINAPI HookedXInputGetState(DWORD dwUserIndex, XINPUT_STATE* pState) {
     const bool snapEnabled=g_liveControls.xrSnapTurn != 0 && !DeviceCamActive() &&
         !SceneStickYawArmed() && !cvr::input::NativeOwnsTurn(
             g_isInVehicle,g_vehicleState.load(std::memory_order_relaxed),cvr::ladder::Active());
-    const auto turn=cvr::input::RouteControllerTurn(snapStickX,rx,snapEnabled,g_xinputSnapArmedDir,
+    const auto turn=cvr::input::RouteTurn(rx,snapEnabled,g_xinputSnapArmedDir,
         g_liveControls.xrSnapTurnAngleDeg,CyberpunkVR_SnapTurnStickFire,CyberpunkVR_SnapTurnStickRearm);
     if (turn.clearPending) InterlockedExchange(&g_pendingSnapYawDeltaBits,0);
     else if (turn.snapDegrees!=0) {
@@ -1697,7 +1547,7 @@ DWORD WINAPI HookedXInputGetState(DWORD dwUserIndex, XINPUT_STATE* pState) {
     // stick => crouch (R3). OR'd in on top of any physical / VR button press.
     uint16_t synthButtons = 0;
     if (wantSprint) synthButtons |= XINPUT_GAMEPAD_LEFT_THUMB;
-    if (crouchPulse) synthButtons |= XINPUT_GAMEPAD_RIGHT_THUMB;
+    if (wantCrouch) synthButtons |= XINPUT_GAMEPAD_RIGHT_THUMB;
     // The dash, as the B the game's Dodge_Button listens for. Emitted HERE rather than merged with the
     // controller's own buttons, because the physical B is the port's now (the magazine drop) and is
     // masked out of that merge -- so this pulse is the only thing in the process that can dodge.
@@ -1712,9 +1562,7 @@ DWORD WINAPI HookedXInputGetState(DWORD dwUserIndex, XINPUT_STATE* pState) {
     if (scanApply)    synthButtons |= 0x4000;   // X             -> UI_ApplyAndClose
     if (scanTag)      synthButtons |= 0x0080;   // RIGHT_THUMB   -> Tag_Button
     if (scanTab)      synthButtons |= 0x0200;   // RIGHT_SHOULDER-> DescriptionChange
-    // A CONFIRMS A DIALOGUE LINE WHILE MOUNTED, because X cannot -- WHEN X IS THE EXIT. It is not any
-    // more: VehicleButtonPolicy leaves X to the game in a car (horn, and Choice1/DialogConfirm by
-    // itself), so confirmOnA is off and this block stands down. Kept for a policy that takes X again.
+    // A CONFIRMS A DIALOGUE LINE WHILE MOUNTED, because X cannot.
     //
     // Read out of the game's merged r6\cache\inputUserMappings.xml rather than assumed:
     //
@@ -1742,54 +1590,25 @@ DWORD WINAPI HookedXInputGetState(DWORD dwUserIndex, XINPUT_STATE* pState) {
         s_aWas = aDown;
     }
 
-    if (hornPress) synthButtons |= 0x4000;   // XINPUT_GAMEPAD_X = Vehicle_Horn, level: as long as the hand stays
-
-    // THE JUMP GESTURE'S A (SetVRJump), on foot: in a car A is not Jump. Not affected by the X/A swap, which swaps
-    // the PHYSICAL buttons only, so a gesture that means jump still emits the jump the game listens for.
-    if (!mounted && gameplayScreen && GetTickCount64() < CyberpunkVR_JumpPressUntil)
-        synthButtons |= 0x1000;   // XINPUT_GAMEPAD_A = Jump
-    // THE HAND INTERACTION'S X (SetVRInteract), on foot. A level, held for as long as the module asks: half the
-    // game's interactions are HOLD bindings. Past the X/A swap too, which moves the physical buttons only.
-    if (!mounted && gameplayScreen && GetTickCount64() < CyberpunkVR_InteractPressUntil)
-        synthButtons |= 0x4000;   // XINPUT_GAMEPAD_X = Choice1 / interact
-
-    // B GETS YOU OUT OF THE CAR, HELD -- the game's own exit button (ExitVehicle_Button = IK_F +
-    // IK_Pad_B_CIRCLE), on a delay. B is held out of the merge above while mounted and re-emitted here.
+    // X GETS YOU OUT OF THE CAR, HELD. The game has no pad binding for the exit except B
+    // (ExitVehicle_Button = IK_F + IK_Pad_B_CIRCLE), so the press is translated rather than rebound:
+    // X is held out of the merge above while mounted, and mirrored to B here.
     //
-    // A HOLD, not a level pass-through. ExitVehicle_Button carries no <hold> and no acceptedEvents in the
-    // game's mappings, so the vehicle state machine acts on the first frame it sees the action -- and at
-    // speed acting on it means throwing the player out of the car. Passed straight through, brushing it
-    // while driving ejected them into a ragdoll, which reads as a physics bug and not as a button at all.
-    // Held, a stray tap costs nothing.
+    // A HOLD, not a level mirror, and that is a correction rather than a refinement. ExitVehicle_Button
+    // carries no <hold> and no acceptedEvents in the game's mappings, so the vehicle state machine acts
+    // on the first frame it sees the action -- and at speed acting on it means throwing the player out
+    // of the car. Mirrored level, brushing X while driving ejected them into a ragdoll, which reads as
+    // a collision or physics bug and not as a button at all. Held, a stray tap costs nothing.
     {
         static cvr::input::VehicleExitHold exitHold;
         const uint64_t need=CyberpunkVR_VehicleExitHoldMs>0 ? uint64_t(CyberpunkVR_VehicleExitHoldMs) : 400;
-        if(exitHold.Update(vehicleButtons.exitHold!=0 && gameplayScreen,(vr.buttons&vehicleButtons.exitHold)!=0,
-                           GetTickCount64(),need))
+        if(exitHold.Update(vehicleButtons.exitOnX && gameplayScreen,(vr.buttons&0x4000)!=0,VRIK_ClockMs(),need))
             synthButtons |= 0x2000;   // XINPUT_GAMEPAD_B = ExitVehicle_Button
-    }
-
-    // AUTODRIVE ON THE RIGHT STICK CLICK. The game puts Vehicle_Autodrive on L3, which in this port is the
-    // D-pad modifier and the radio chord's other half, so every one of those ended a hair away from handing
-    // the car to the autopilot; the frame loop emits no L3 while mounted, and the button is made here from
-    // R3 instead. R3 is the look-back camera in flat, which in a headset is a head turn.
-    // EDGE, NOT LEVEL: Vehicle_Autodrive toggles per press, so a held stick must not flip it back and forth.
-    {
-        static bool     s_r3WasDown        = false;
-        static uint64_t s_autodriveUntilMs = 0;
-        const uint64_t now    = GetTickCount64();
-        const bool     r3Down = vehicleButtons.autodriveOnR3 && gameplayScreen && (vr.buttons & 0x0080) != 0;
-        if (r3Down && !s_r3WasDown) {
-            const uint64_t pulse = CyberpunkVR_VehicleClickPulseMs > 0 ? uint64_t(CyberpunkVR_VehicleClickPulseMs) : 100;
-            s_autodriveUntilMs = now + pulse;
-        }
-        s_r3WasDown = r3Down;
-        if (now < s_autodriveUntilMs) synthButtons |= 0x0040;   // LEFT_THUMB = Vehicle_Autodrive
     }
     pState->Gamepad.wButtons |= synthButtons;
     if(cvr::RuntimeDiagnosticsEnabled()) {
         static uint64_t lastScanOutput=0;static bool lastHold=false;
-        const auto tick=GetTickCount64();
+        const auto tick=VRIK_ClockMs();
         if(scannerHold!=lastHold || (scannerHold && tick-lastScanOutput>=250)) {
             lastScanOutput=tick;lastHold=scannerHold;
             Log("[scanner-output] requested=%d vision=%d buttons=%04X grip=%.3f foreground=%d\n",
@@ -1808,7 +1627,7 @@ DWORD WINAPI HookedXInputGetState(DWORD dwUserIndex, XINPUT_STATE* pState) {
         static bool s_yPass = false;
         static float s_yTaps = 0.0f;
         const bool yDown = (vr.buttons & 0x8000) != 0;
-        const uint64_t now = GetTickCount64();
+        const uint64_t now = VRIK_ClockMs();
         if (dualWield && yDown) {
             if (s_yDownAt == 0) s_yDownAt = now;
             const int32_t holdMs = (std::max)(0, CyberpunkVR_DualWieldYHoldMs);
@@ -1831,7 +1650,7 @@ DWORD WINAPI HookedXInputGetState(DWORD dwUserIndex, XINPUT_STATE* pState) {
     // capture, scanner or braindance: everywhere else Y means something else.
     {
         static cvr::input::WheelHold s_wheelHold;
-        const uint64_t now = GetTickCount64();
+        const uint64_t now = VRIK_ClockMs();
         const bool armed = cvr::vrmenu::WheelArmed(now) && gameplayScreen && !uiPopupOpen && !menuCapture &&
                            !scannerActive && g_bdActive.load(std::memory_order_relaxed) == 0;
         const auto wheel = s_wheelHold.Step((pState->Gamepad.wButtons & 0x8000) != 0, armed, now);
@@ -1843,6 +1662,12 @@ DWORD WINAPI HookedXInputGetState(DWORD dwUserIndex, XINPUT_STATE* pState) {
     menuMask();
     PublishMergedPacket(pState);
     return r;
+}
+
+DWORD WINAPI HookedXInputGetState(DWORD dwUserIndex, XINPUT_STATE* pState) {
+    DWORD r = ERROR_DEVICE_NOT_CONNECTED;
+    if (g_realXInputGetState) r = g_realXInputGetState(dwUserIndex, pState);
+    return cvr_xinput_merge(dwUserIndex, pState, r);
 }
 
 static int PatchXInputIat(HMODULE mod, void* newFunc, void** outOrig) {
@@ -1930,3 +1755,4 @@ bool InstallXInputHook() {
 namespace { bool XInputWanted() { return g_liveControls.xrXInputInstall != 0; } }
 
 CVR_HOOK_IF("XInput", ::cvr::hooks::Stage::Boot, 100, InstallXInputHook, XInputWanted);
+#endif

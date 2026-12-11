@@ -1,0 +1,203 @@
+//! The hidden-area shader twins' creators (formerly the .cpp's runtime lambdas; registered by pso_hooks.rs): each owns
+//! a Rust copy of the engine's pipeline description -- its stream or description and every part it points at -- and
+//! builds the twin pipeline from the patched stage's bytes when the registry asks (at registration or at a first bind).
+
+use crate::pipeline_stream::{OwnedGraphics, OwnedStream};
+use core::ffi::c_void;
+use windows::core::{Interface, GUID, HRESULT};
+use windows::Win32::Graphics::Direct3D12::*;
+
+type Bytecode = D3D12_SHADER_BYTECODE;
+type Desc = D3D12_PIPELINE_STATE_STREAM_DESC;
+type Graphics = D3D12_GRAPHICS_PIPELINE_STATE_DESC;
+pub type CreateStream = unsafe extern "system" fn(device: *mut c_void, desc: *const Desc, riid: *const GUID, out: *mut *mut c_void) -> HRESULT;
+pub type CreateGraphics = unsafe extern "system" fn(device: *mut c_void, desc: *const Graphics, riid: *const GUID, out: *mut *mut c_void) -> HRESULT;
+
+/// A twin's creator: the closure builds the twin pipeline from the patched stage's bytes.
+pub(crate) type TwinFn = Box<dyn Fn(&[u8]) -> *mut c_void>;
+/// hidden_area::shaders::FixedVertexTwin: the vertex shader's fixed twin, empty for none.
+fn fixed_vertex_twin(code: &Bytecode) -> Bytecode {
+    let (mut out, mut size) = (core::ptr::null(), 0usize);
+    // SAFETY: the shader's bytes into local outputs.
+    if unsafe { crate::shader_patches::cvr_shader_patches_fixed_vertex_twin(code.pShaderBytecode, code.BytecodeLength, &mut out, &mut size) } {
+        Bytecode { pShaderBytecode: out, BytecodeLength: size }
+    } else {
+        Bytecode::default()
+    }
+}
+pub(crate) fn twin_made(hr: HRESULT, made: *mut c_void) -> *mut c_void {
+    crate::shader_patches::note_twin_hr(hr);
+    if hr.is_ok() {
+        made
+    } else {
+        core::ptr::null_mut()
+    }
+}
+/// Writes a shader at an offset of a stream copy (when it fits).
+fn put_code(copy: &mut [u8], at: usize, code: &Bytecode) {
+    if at != usize::MAX && at + core::mem::size_of::<Bytecode>() <= copy.len() {
+        // SAFETY: inside the copy.
+        unsafe { core::ptr::write_unaligned(copy.as_mut_ptr().add(at).cast::<Bytecode>(), *code) };
+    }
+}
+/// The stream twin's creator. It owns the whole copy, `parts` included: a closure reading only `owned.stream` would
+/// capture just that field (Rust 2021's disjoint closure captures) and drop the shaders, input layout, semantic names
+/// and root signature the stream points at when the registering function returns -- a twin created later, at its first
+/// bind, then read freed memory.
+pub(crate) fn stream_creator(original: *const usize, device: usize, owned: OwnedStream, stage: usize, vertex_patch: bool) -> TwinFn {
+    let original = original as usize;
+    Box::new(move |code: &[u8]| {
+        let owned = &owned; // the whole copy (see above)
+        let offsets = owned.offsets;
+        let mut copy = owned.stream.clone();
+        put_code(&mut copy, stage, &Bytecode { pShaderBytecode: code.as_ptr().cast(), BytecodeLength: code.len() });
+        if !vertex_patch && stage == offsets.ps && offsets.vs != usize::MAX && offsets.vs + core::mem::size_of::<Bytecode>() <= copy.len() {
+            // SAFETY: inside the copy.
+            let twin_vs = unsafe { core::ptr::read_unaligned(copy.as_ptr().add(offsets.vs).cast::<Bytecode>()) };
+            let fixed = fixed_vertex_twin(&twin_vs);
+            if !fixed.pShaderBytecode.is_null() {
+                put_code(&mut copy, offsets.vs, &fixed);
+            }
+        }
+        let twin = Desc { SizeInBytes: copy.len(), pPipelineStateSubobjectStream: copy.as_mut_ptr().cast() };
+        let mut out = core::ptr::null_mut();
+        // SAFETY: the original over the twin's description (the device outlives its pipelines; `original` names the
+        // .cpp's process-lifetime slot).
+        let hr = unsafe { (core::mem::transmute::<usize, CreateStream>(*(original as *const usize)))(device as *mut c_void, &twin, &ID3D12PipelineState::IID, &mut out) };
+        twin_made(hr, out)
+    })
+}
+/// The graphics twin's creator. It owns the whole description, `parts` included: a closure reading only `owned.desc`
+/// would capture just that field (Rust 2021's disjoint closure captures) and drop the shaders, input layout, semantic
+/// names and root signature the description points at when the registering function returns -- a twin created later,
+/// at its first bind, then read freed memory (D3D12Core faulted on a reused input layout's first SemanticName).
+pub(crate) fn graphics_creator(original: *const usize, device: usize, pixel: bool, owned: OwnedGraphics) -> TwinFn {
+    let original = original as usize;
+    Box::new(move |code: &[u8]| {
+        let owned = &owned; // the whole description (see above)
+        // SAFETY: a bitwise copy (the root signature reference stays the parts').
+        let mut twin = unsafe { core::ptr::read(&owned.desc) };
+        let code = Bytecode { pShaderBytecode: code.as_ptr().cast(), BytecodeLength: code.len() };
+        if pixel {
+            twin.PS = code;
+            let vs = fixed_vertex_twin(&twin.VS);
+            if !vs.pShaderBytecode.is_null() {
+                twin.VS = vs;
+            }
+        } else {
+            twin.VS = code;
+        }
+        let mut out = core::ptr::null_mut();
+        // SAFETY: the original over the twin's description (`original` names the .cpp's process-lifetime slot).
+        let hr = unsafe { (core::mem::transmute::<usize, CreateGraphics>(*(original as *const usize)))(device as *mut c_void, &twin, &ID3D12PipelineState::IID, &mut out) };
+        twin_made(hr, out)
+    })
+}
+#[cfg(test)]
+mod twin_tests {
+    use super::*;
+    use crate::pipeline_stream::own_graphics;
+
+    use std::sync::Mutex;
+
+    static SEEN: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    /// A stand-in for the device's CreateGraphicsPipelineState: records the twin's input layout and vertex shader.
+    unsafe extern "system" fn fake_graphics(_: *mut c_void, desc: *const Graphics, _: *const GUID, out: *mut *mut c_void) -> HRESULT {
+        // SAFETY: the creator's description and its parts.
+        unsafe {
+            let d = &*desc;
+            let elements = core::slice::from_raw_parts(d.InputLayout.pInputElementDescs, d.InputLayout.NumElements as usize);
+            let mut seen = SEEN.lock().unwrap();
+            for e in elements {
+                seen.push(core::ffi::CStr::from_ptr(e.SemanticName.0.cast()).to_string_lossy().into_owned());
+            }
+            seen.push(format!("vs {}", d.VS.BytecodeLength));
+            *out = 0x1234 as *mut c_void;
+        }
+        HRESULT(0)
+    }
+    fn slot(f: usize) -> *const usize {
+        Box::leak(Box::new(f))
+    }
+
+    #[test]
+    fn creators_own_the_whole_description() {
+        // A closure that read only `owned.desc` / `owned.stream` captured just that field and dropped the parts.
+        let graphics = graphics_creator(core::ptr::null(), 0, false, OwnedGraphics { desc: Graphics::default(), parts: Default::default() });
+        assert!(core::mem::size_of_val(&*graphics) >= core::mem::size_of::<OwnedGraphics>());
+        let stream = stream_creator(core::ptr::null(), 0, OwnedStream::default(), 0, true);
+        assert!(core::mem::size_of_val(&*stream) >= core::mem::size_of::<OwnedStream>());
+    }
+
+    #[test]
+    fn graphics_twin_reads_its_own_input_layout() {
+        let mut names = [*b"POSITION\0", *b"TEXCOORD\0"];
+        let elements = [
+            D3D12_INPUT_ELEMENT_DESC { SemanticName: windows::core::PCSTR(names[0].as_ptr()), ..Default::default() },
+            D3D12_INPUT_ELEMENT_DESC { SemanticName: windows::core::PCSTR(names[1].as_ptr()), AlignedByteOffset: 12, ..Default::default() },
+        ];
+        let vs = [7u8; 24];
+        let desc = Graphics {
+            VS: Bytecode { pShaderBytecode: vs.as_ptr().cast(), BytecodeLength: vs.len() },
+            InputLayout: D3D12_INPUT_LAYOUT_DESC { pInputElementDescs: elements.as_ptr(), NumElements: 2 },
+            ..Default::default()
+        };
+        // SAFETY: a description whose parts are alive for the call.
+        let owned = unsafe { own_graphics(&desc) };
+        let creator = graphics_creator(slot(fake_graphics as *const () as usize), 0, false, owned);
+        names[0].copy_from_slice(b"XXXXXXXX\0"); // the caller's memory changes after the registration
+        SEEN.lock().unwrap().clear();
+        assert_eq!(creator(&[1, 2, 3, 4]), 0x1234 as *mut c_void);
+        assert_eq!(*SEEN.lock().unwrap(), ["POSITION", "TEXCOORD", "vs 4"]);
+    }
+}
+
+// ---- pipeline libraries
+
+/// ID3D12Device1::CreatePipelineLibrary, refused the way a driver without library support refuses it. Where the
+/// driver supports libraries (Radeon) the engine loads its pipelines from GamePipelineLibrary.cache, and a loaded
+/// pipeline never reaches the creation hooks: no shader twin, substitution or consumer would see it. The engine then
+/// creates every pipeline, as it does where libraries are unsupported; pso_cache.rs keeps the compiled pipelines.
+///
+/// # Safety
+/// The device call's arguments.
+pub unsafe extern "system" fn refuse_pipeline_library(_device: *mut c_void, _blob: *const c_void, _size: usize, _riid: *const GUID, out: *mut *mut c_void) -> HRESULT {
+    if !out.is_null() {
+        // SAFETY: the caller's out-pointer.
+        unsafe { *out = core::ptr::null_mut() };
+    }
+    static LOGGED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+    if !LOGGED.swap(true, core::sync::atomic::Ordering::Relaxed) {
+        cvr_host::log!("[pso] the engine's pipeline library refused: its pipelines go through the creation hooks\n");
+    }
+    windows::Win32::Graphics::Dxgi::DXGI_ERROR_UNSUPPORTED
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::mem::{offset_of, size_of};
+
+    fn slot(offset: usize) -> usize {
+        offset / size_of::<usize>()
+    }
+    #[test]
+    fn the_hooked_device_slots_match_the_d3d12_vtables() {
+        assert_eq!(slot(offset_of!(ID3D12Device_Vtbl, CreateGraphicsPipelineState)), 10);
+        assert_eq!(slot(offset_of!(ID3D12Device_Vtbl, CreateComputePipelineState)), 11);
+        assert_eq!(slot(offset_of!(ID3D12Device1_Vtbl, CreatePipelineLibrary)), 44);
+        assert_eq!(slot(offset_of!(ID3D12Device2_Vtbl, CreatePipelineState)), 47);
+        assert_eq!(slot(offset_of!(ID3D12Device5_Vtbl, CreateStateObject)), 62);
+    }
+    #[test]
+    fn the_pipeline_library_is_refused_as_unsupported_with_no_object() {
+        let mut out = 1usize as *mut c_void;
+        // SAFETY: only the out-pointer is used.
+        let hr = unsafe { refuse_pipeline_library(core::ptr::null_mut(), core::ptr::null(), 0, &ID3D12PipelineLibrary::IID, &mut out) };
+        assert_eq!(hr, windows::Win32::Graphics::Dxgi::DXGI_ERROR_UNSUPPORTED);
+        assert!(out.is_null());
+        // SAFETY: a null out-pointer is allowed.
+        let hr = unsafe { refuse_pipeline_library(core::ptr::null_mut(), core::ptr::null(), 0, &ID3D12PipelineLibrary::IID, core::ptr::null_mut()) };
+        assert_eq!(hr, windows::Win32::Graphics::Dxgi::DXGI_ERROR_UNSUPPORTED);
+    }
+}

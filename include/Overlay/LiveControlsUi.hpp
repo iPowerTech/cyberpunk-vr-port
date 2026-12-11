@@ -2,7 +2,6 @@
 #include "Render/SharpenPolicy.hpp"
 #include "Runtimes/HudLayout.hpp"
 #include "Framegen/Framegen.hpp"
-#include "Framegen/Fsr3.hpp"
 #include "Overlay/VrOverlay.hpp"
 #include "Hooks/ReflexOptions.hpp"
 #include "Render/FoveatedDlss.hpp"
@@ -26,12 +25,11 @@ struct LiveControlsUiState {
     int xrHudPanel = 1;
     float xrHudFollowDeg = 60.0f;
     int xrInteractionPanel = 1;
-    int xrDialogWrist = 1;   // fork
     float xrInteractionFollowDeg = 0.0f;
     float xrLootFollowDeg = 0.0f;
     float xrInteractionDistance = 2.0f;
     float xrInteractionFov = 75.0f;
-    float xrHudFov = 65.4f;
+    float xrHudFov = 70.0f;
     float xrHudDistance = 1.5f;
     int xrHudFollowMode = 0;
     int xrHudStereoDepth = 1;
@@ -42,14 +40,13 @@ struct LiveControlsUiState {
     int xrInteractionAnchor = 0;     // xr_interaction_anchor: the prompt at the depth of its object
     float xrHudBrightness = 1.0f;
     float xrHudShadow = 1.0f;
-    float xrHudGlow = 1.0f;
-    int xrFingerBones = 0;           // xr_finger_bones: finger tracking, V's fingers follow the tracked ones (on: next start)
+    float xrHudGlow = 0.0f;
+    int xrFingerBones = 0;           // xr_finger_bones: finger tracking, V's fingers follow the tracked ones (live)
     int xrGripFromFingers = 0;       // xr_grip_from_fingers: with it, the grip input from the fingers' position
     int xrFingerSpreadOn = 1;        // xr_finger_spread_enabled: the fingers also spread sideways (off: they only bend)
     float xrFingerSpread = 1.0f;     // xr_finger_spread: how far the fingers spread sideways, 0 = off
     cvr::hud::LayoutSettings hudElements{};
     cvr::framegen::Settings framegen{};
-    cvr::fsr3::Settings fsr3{};
     cvr::foveated::Settings foveated{};
     cvr::vrs::Settings vrs{};
     cvr::hidden_area::Settings hiddenArea{};
@@ -62,7 +59,6 @@ struct LiveControlsUiState {
     int fpsCap=1;            // xr_fps_cap: the game held to the headset's refresh rate (Framegen/Framegen.hpp)
     int lobby=1;             // xr_lobby: the main menu shown in its world (Lobby/MenuLobby.hpp)
     int lobbyAmbient=1;      // xr_lobby_ambient: the lobby's ambience plays (Lobby/MenuLobby.hpp)
-    int dlssHistoryTest=0;   // xr_dlss_history_test: TEST, DLSS history dropped (Stereo/EngineStereoDlss.hpp)
     cvr::vrui::Settings overlay{};
     int xr3DofMovement;
     int xrFirstLaunch;      // not a control -- carried so a UI save does not drop the key
@@ -93,26 +89,13 @@ struct LiveControlsUiState {
     int xrXInputHook;
     int xrSnapTurn;
     float xrSnapTurnAngleDeg;
-    // Right-stick deflection (after the deadzone) that fires a snap pulse; the re-arm point is
-    // derived from it (CyberpunkVR_SnapTurnStickFire / Rearm in Hooks/XInput.cpp).
-    float xrSnapTurnStickFire;
-    // How far a braindance recording must move before the held viewpoint follows it, metres
-    // (CyberpunkVR_BdHoldRadiusM in Core/VrCore.cpp); 0 = the viewpoint follows the recording.
-    float xrBdHoldRadius;
-    int xrSwapXA;
-    int xrJumpGesture;
-    float xrJumpGestureHeight;
-    float xrJumpGestureSpeed;
-    int xrHandInteract;
-    int xrHandInteractAxis;
-    int xrHandTargetHoldMs;
     // Locomotion direction source extension. xrMovementControl is the legacy 0/1
     // (Game/HMD) value and stays for back-compat; xrMovementSource is the new
     // 0..3 enum (0=Game, 1=HMD, 2=LeftHand, 3=RightHand). The overlay edits the
     // latter and the proxy mirrors it back into the legacy field.
     int xrMovementSource;
     int xrMovementSpeedMode = 0;
-    int xrSprintMode = 0;
+    int xrSprintMode = 1;
     float xrLeftStickDeadzone = .15f;
     float xrRightStickDeadzone = .15f;
     float xrMaxInputThreshold = .90f;
@@ -150,7 +133,9 @@ struct LiveControlsUiState {
     int xrAsymProjection = 1; // 1 = each eye renders its own off-centre lens window (CyberpunkVR_AsymProjection)
     int xrPsvr2HapticBackend = 2; // 0 OpenXR, 1 prefer Toolkit, 2 auto; startup detection
     float xrOpenXrHapticGain = 1.25f;
-    float xrVehicleEngineHaptics = 0.0f;   // the engine in a hand on the wheel; 0 = off
+    float xrOpenXrVehicleHapticGain = 0.0f;  // driving rumble is opt-in (it follows all output audio)
+    int xrVehicleAudioChannels = 0;
+    bool xrVehicleAudioRequireGrip = false;
     int xrHaptics = 1;        // controller vibration (Runtimes/Haptics.cpp)
     float xrHapticScale = 1.0f;
     // Cutscene VRIK suspend (PR #40). The minimum GameplayTier at which the plugin fully suspends
@@ -163,6 +148,7 @@ struct LiveControlsUiState {
     float xrVehHeadOffsetX;
     float xrVehHeadOffsetY;
     float xrVehHeadOffsetZ;
+    // The same on a motorcycle, used instead of the car's trio while a bike is mounted; zero by default.
     float xrBikeHeadOffsetX;
     float xrBikeHeadOffsetY;
     float xrBikeHeadOffsetZ;
@@ -176,21 +162,20 @@ struct LiveControlsUiState {
     // The VR menu's grip swipe (1 = on); L3 + R3 always opens it.
     int xrMenuGesture = 1;
     int xrVrInterface = 1;
-    int xrHandPhysics = 0;   // fork: off by default
+    int xrHandPhysics = 1;
+    // The port's weapon wheel on a held Y (1 = on); off, the game's own.
+    int xrVrWeaponWheel = 1;
     // Hands and arms stop at the body, each other and the world (1 = on); and in a vehicle.
     int xrHandCollision = 1;
     int xrHandCollisionVehicle = 1;
     // An empty hand shoves loose objects (1 = on).
     int xrHandPush = 1;
+    int xrFingerContact = 0;   // unused, see LiveControls.hpp
     int xrPropGrab = 1;
     int xrDebugView = 0;
     int xrCarryPicture = 1;
     float xrCarryLead = 0.03f;
     float xrContactMargin = 0.01f;
-    float xrContactHapticSpeed = 0.05f;
-    // The port's weapon wheel on a held Y (1 = on); off, the game's own.
-    int xrVrWeaponWheel = 1;
-    // Steering wheel grabbing in a car: 0 fixed hand location, 1 natural grab (default).
     int xrWheelAnywhere = 1;
     // Controller tilt that means full lock, degrees. 90 (default) = hands vertical, the 1:1 reading of
     // a real wheel; lower = the same wrist movement steers more. The deadzone is the tilt around
@@ -198,9 +183,6 @@ struct LiveControlsUiState {
     float xrWheelSteerMaxDeg;
     float xrBikeBarLockDeg;
     float xrBikeBodyLean;
-    // The twist grip on a motorcycle (1 = on) and the roll that is full throttle, degrees.
-    int xrBikeTwistThrottle = 1;
-    float xrBikeThrottleFullDeg = 30.0f;
     float xrWheelSteerDeadDeg;
     int xrWheelPrediction;
     float xrWheelPredictionMs;

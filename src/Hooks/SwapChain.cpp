@@ -10,7 +10,6 @@
 #include "Render/GpuQueueTimeline.hpp"
 #include "Render/SceneGpuProfile.hpp"
 #include "Render/MonoCascades.hpp"
-#include "Render/NeuralRender.hpp"
 #include "Render/SinglePassTrace.hpp"
 #include "Render/NativePreparation.hpp"
 #include "Render/NativeRetainedGeometry.hpp"
@@ -27,9 +26,6 @@
 #include "Camera/ImagePoseIdentity.hpp"
 #include "Lobby/MenuLobby.hpp"
 #include "Audio/PortSound.hpp"
-#include "Hooks/RenderWaits.hpp"
-#include "Hooks/ThreadCpu.hpp"
-#include <dxgi1_3.h>
 #include <cstdint>
 #include <cstdio>
 #include <unordered_map>
@@ -41,40 +37,63 @@
 
 // Defined in Stereo/CommandListCensus.cpp: hooks the game-facing command-list vtable so the port markers
 // land above a capture layer. Declared here because this is where the game-facing device is in hand.
+#if !CVR_RUST_VRIK
 extern "C" void RegisterGameFacingListVtable(ID3D12Device* device);
 extern "C" void CyberpunkVR_RegisterRtvSwapchain(IDXGISwapChain* swapChain);
+#endif
 
+#if !CVR_RUST_VRIK
 extern void Log(const char* fmt, ...);
 extern volatile int g_verboseLog; // gate per-frame spam (ClipCursor / depth-diag)
 extern "C" void PrepareStartupLiveControls();
+#endif
 // View identity from the render-graph dispatcher (vr_core.cpp): which view is recording
 // on this thread. Used to pick MAIN's depth-stencil without relying on resolution.
+#if !CVR_RUST_VRIK
 extern "C" int CyberpunkVR_IsMainViewRecording();
 extern "C" int CyberpunkVR_ViewKeyHookActive();
+#endif
 // Stereo per-node profiler (stereo/sync_stereo.cpp): ends the accounting frame, see the call
 // site in the Present path.
+#if !CVR_RUST_VRIK
 extern "C" void CyberpunkVR_ProfPublish();
+#endif
 // Applies a script-written node-cut rule (Stereo/Profiler.cpp) once per Present.
+#if !CVR_RUST_VRIK
 extern "C" void CyberpunkVR_NodeCutPoll();
+#endif
 // Where each game Present's time goes, as QPC tick sums (read as deltas over a window by
 // tools/single_pass_tests/control_ab.py): 0 presents, 1 interval since the previous present,
 // 2 GPU-frame finish, 3 inline XR pump (xrWaitFrame/begin/locate/end),
-// 4 the original DXGI Present, 5 the whole hook, 6 QPC frequency, 7 unused. A change that removes CPU
+// 4 the original DXGI Present, 5 the whole hook, 6 QPC frequency, 7 post-publish FG pacing. A change that removes CPU
 // work while the frame stays paced elsewhere shows here as wait time grown, not as FPS.
 // (City roof, 2560x2560 per eye: 12.5 ms intervals with < 0.3 ms of waits inside the hook while
 // the GPU was 96% busy -- the frame was GPU-bound, not paced by the desktop present. A tearing
 // present was tried and measured no different, run 825.)
+#if CVR_RUST_VRIK
+// Defined in Rust: rust/crates/cvr-render/src/used_moved_exports_rest.rs.
+#else
 extern "C" __declspec(dllexport) std::atomic<uint64_t> CyberpunkVR_PresentTiming[8]{};
+#endif
 // The rest of the hook, in QPC ticks summed over presents: [0] the per-frame polls before the
 // overlay, [1] OverlayRender, [2] OpenXRManager::OnPresent (HUD + mono capture), [3] rate report and
 // desktop overlay, [4] DesktopMirrorRender, [5] after the DXGI Present. The Present is the last node of
 // the render chain, so every tick here is a tick of frame time in a CPU-bound scene.
+#if CVR_RUST_VRIK
+// Defined in Rust: rust/crates/cvr-render/src/render_moved_exports.rs.
+#else
 extern "C" __declspec(dllexport) std::atomic<uint64_t> CyberpunkVR_PresentSections[8]{};
+#endif
 // Single-pass stage replay census window and hook installation (Render/StageReplay.cpp).
+#if !CVR_RUST_VRIK
 extern "C" void CyberpunkVR_StageReplayPoll();
+#endif
 // The node timeline (Stereo/Profiler.cpp) also records each Present as a span.
+#if !CVR_RUST_VRIK
 extern "C" int32_t CyberpunkVR_NodeTimeline;
+#endif
 namespace cvr::detail { void prof_timeline_add(int64_t start, int64_t end, uint32_t rva, uint32_t kind, uint32_t extra = 0); }
+#if !CVR_RUST_VRIK
 extern "C" UINT GetForcedSwapchainWidth();
 extern "C" UINT GetForcedSwapchainHeight();
 extern "C" UINT GetForcedDisplayModeWidth();
@@ -82,6 +101,7 @@ extern "C" UINT GetForcedDisplayModeHeight();
 extern "C" UINT GetForcedWindowWidth();
 extern "C" UINT GetForcedWindowHeight();
 extern "C" int GetMenuMode();
+#endif
 // Nothing in this file may re-derive a size: the swapchain gets the launcher's pick verbatim.
 // The helper that used to do it is gone entirely -- see HookedResizeBuffers.
 
@@ -92,22 +112,68 @@ extern "C" int GetMenuMode();
 // the same wall that kept SyncStereo.cpp a single 13,000-line file until its anonymous namespace
 // was named. Only what Hooks/SwapChainInternal.hpp declares was lifted out; the rest stays private.
 
+#if CVR_RUST_VRIK
+// The vtable slot registry is rust/crates/cvr-engine/src/vtable.rs; the A/B switch stays exported from here.
+#if CVR_RUST_VRIK
+// Defined in Rust: rust/crates/cvr-render/src/declared_moved_exports.rs.
+#else
+extern "C" __declspec(dllexport) std::atomic<uint32_t> CyberpunkVR_FastOriginalLookup{1};
+#endif
+extern "C" void cvr_vtable_attach(std::atomic<uint32_t>* fastOriginalLookup);
+// The scene depth's pick (rust/crates/cvr-gpu/src/depth_capture.rs).
+extern "C" uint32_t cvr_depth_format();
+#if !CVR_RUST_VRIK || CVR_RUST_TEST_FACADES   // the plugin attaches it in rust/crates/cvr-render/src/engine_detours.rs cvr_static_registrations
+namespace { const bool vtableRegistryAttached = (cvr_vtable_attach(&CyberpunkVR_FastOriginalLookup), true); }
+#endif
+#else
 std::unordered_map<uintptr_t, void*> g_originalVtableMethods;
 cvr::hooks::OriginalMethodTable<> g_originalMethodTable;
 extern "C" __declspec(dllexport) std::atomic<uint32_t> CyberpunkVR_FastOriginalLookup{1};
 std::mutex g_vtableMutex;
+#endif
+#if !CVR_RUST_VRIK || CVR_RUST_TEST_FACADES   // Dred.cpp's (the C++ build's)
 std::mutex g_dredMutex;
 Microsoft::WRL::ComPtr<ID3D12Device> g_dredDevice;
+#endif
+#if CVR_RUST_VRIK
+#else
 bool g_dredDumped = false;
+#endif
+#if CVR_RUST_VRIK
+#else
 bool g_cursorClipped = false;
+#endif
+#if CVR_RUST_VRIK
+#else
 std::atomic<void*> g_presentQueue{nullptr};
+#endif
+#if CVR_RUST_VRIK
+#else
 std::atomic<uint64_t> g_eclTotalCalls{0};
+#endif
+#if CVR_RUST_VRIK
+#else
 std::atomic<uint64_t> g_eclTotalLists{0};
+#endif
+#if CVR_RUST_VRIK
+#else
 std::atomic<uint64_t> g_eclPresentCalls{0};
+#endif
+#if CVR_RUST_VRIK
+#else
 std::atomic<uint64_t> g_eclPresentLists{0};
+#endif
+#if CVR_RUST_VRIK
+#else
 std::atomic<uint32_t> g_eclDistinctQueues{0};
+#endif
+#if !CVR_RUST_VRIK || CVR_RUST_TEST_FACADES   // the plugin's is rust/crates/cvr-render/src/moved_globals.rs'
 std::atomic<void*> g_eclSeenQueues[16];
+#endif
 
+#if CVR_RUST_VRIK
+// THE HELPERS ARE RUST'S (rust/crates/cvr-render/src/swapchain.rs).
+#else
 const char* WideToUtf8(const wchar_t* value, char* buffer, size_t bufferSize) {
 if (!value) {
     return "<unnamed>";
@@ -146,7 +212,14 @@ if (ansiName && ansiName[0] != '\0') {
 }
 return WideToUtf8(wideName, buffer, bufferSize);
 }
+#endif
 
+#if CVR_RUST_VRIK
+// THE SWAPCHAIN'S HOOKS (Present, the frame's hub; SetFullscreenState; ResizeBuffers/1) AND THE PLUGIN'S BOOTSTRAP ARE
+// RUST'S (rust/crates/cvr-render/src/swapchain.rs). The state other files read and the timing exports stay here; the
+// subsystems the hub calls are handed over below, in the hub's order.
+// The hub's table is Rust's (swapchain.rs).
+#else
 namespace {
 using PresentFn = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain*, UINT, UINT);
 using EnumOutputsFn = HRESULT(STDMETHODCALLTYPE*)(IDXGIAdapter*, UINT, IDXGIOutput**);
@@ -193,163 +266,6 @@ static bool IsOurOwnWindow(HWND hwnd) {
 
 static uint64_t PresentTicks() { LARGE_INTEGER t{}; QueryPerformanceCounter(&t); return uint64_t(t.QuadPart); }
 
-extern "C" int CyberpunkVR_XrRateLog;   // Runtimes/OpenXRFrameLoop.cpp: the frame-path reports
-
-// The game's swapchain as the [present] line sees it: its buffers, flags and frame latency, the Present's sync
-// interval and flags, and the refresh of the monitor its window is on -- logged when first seen and whenever the
-// Present's interval or flags change. The swapchain's frame-latency waitable goes to RenderWaits, so the game's
-// waits on it are told apart from its other waits.
-static void DescribeSwapChain(IDXGISwapChain* swapChain, UINT syncInterval, UINT flags) {
-    static IDXGISwapChain* described = nullptr;
-    static UINT lastSync = ~0u, lastFlags = ~0u;
-    if (swapChain == described && syncInterval == lastSync && flags == lastFlags) return;
-    const bool fresh = swapChain != described;
-    described = swapChain;
-    lastSync = syncInterval;
-    lastFlags = flags;
-    Microsoft::WRL::ComPtr<IDXGISwapChain1> one;
-    DXGI_SWAP_CHAIN_DESC1 d{};
-    if (FAILED(swapChain->QueryInterface(IID_PPV_ARGS(&one))) || FAILED(one->GetDesc1(&d))) return;
-    UINT latency = 0;
-    if (fresh && (d.Flags & DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT)) {
-        Microsoft::WRL::ComPtr<IDXGISwapChain2> two;
-        if (SUCCEEDED(swapChain->QueryInterface(IID_PPV_ARGS(&two)))) {
-            two->GetMaximumFrameLatency(&latency);
-            cvr::render_waits::SetLatencyObject(two->GetFrameLatencyWaitableObject());
-        }
-    }
-    HWND window = nullptr;
-    one->GetHwnd(&window);
-    DWORD hz = 0;
-    MONITORINFOEXW monitor{};
-    monitor.cbSize = sizeof monitor;
-    if (HMONITOR m = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST); m && GetMonitorInfoW(m, &monitor)) {
-        DEVMODEW mode{};
-        mode.dmSize = sizeof mode;
-        if (EnumDisplaySettingsW(monitor.szDevice, ENUM_CURRENT_SETTINGS, &mode)) hz = mode.dmDisplayFrequency;
-    }
-    Log("[present] game swapchain %p: %ux%u format %u, %u buffers, swap effect %u, flags 0x%X (latency waitable %d, "
-        "tearing %d)%s%u | Present sync interval %u, flags 0x%X | its window's monitor %lu Hz\n",
-        swapChain, d.Width, d.Height, unsigned(d.Format), d.BufferCount, unsigned(d.SwapEffect), d.Flags,
-        (d.Flags & DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT) ? 1 : 0,
-        (d.Flags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING) ? 1 : 0, fresh ? ", max frame latency " : ", latency seen before ",
-        latency, syncInterval, flags, hz);
-}
-
-// [present] (with the XR frame-path report, once a second): where the time from one of the game's Presents to the
-// next goes -- the game's own part, from this hook's return to its next entry, and inside the hook the XR pump,
-// DXGI's own Present and the refresh cap. In one scene the game's own part is 6-11 ms a frame for a stretch and
-// 14-22 ms for the next (2026-11-03, 72 Hz, GPU 55-65% busy), so the game's own part is split further: what its
-// Present thread waited on (Hooks/RenderWaits.hpp) and the GPU span of its frames (Framegen/GpuTimer.hpp).
-static void NotePresentSplit(IDXGISwapChain* swapChain, UINT syncInterval, UINT presentFlags, uint64_t hookStart,
-                             uint64_t hookEnd, uint64_t pump, uint64_t dxgi, uint64_t pace) {
-    if (!CyberpunkVR_XrRateLog) return;
-    cvr::render_waits::ArmPresentThread();
-    DescribeSwapChain(swapChain, syncInterval, presentFlags);
-    struct Part {
-        double sum = 0, max = 0;
-        unsigned count = 0;
-        void Add(double v) { sum += v; if (v > max) max = v; ++count; }
-    };
-    static uint64_t lastEnd = 0, windowStart = 0, presents = 0, processCpuStart = 0;
-    static Part interval, own, hook, pumpPart, dxgiPart, pacePart, latency, object, condition, address, sleep, waited,
-        threadCpu;
-    static unsigned n = 0, fast = 0;
-    static char ownSeq[512], waitSeq[512];
-    static size_t ownUsed = 0, waitUsed = 0;
-    // The threads the game presents from this window: its waits and CPU time are each thread's own since that thread
-    // last presented, spread over the frames in between (a job system hands Present to whichever thread is free).
-    static DWORD threads[16];
-    static unsigned threadCount = 0;
-    thread_local uint64_t t_lastPresent = 0, t_lastCpu = 0;
-    LARGE_INTEGER frequency{};
-    QueryPerformanceFrequency(&frequency);
-    const double toMs = 1000.0 / double(frequency.QuadPart);
-    auto cpuOf = [](HANDLE h, bool process) {
-        FILETIME created, exited, kernel, user;
-        const BOOL ok = process ? GetProcessTimes(h, &created, &exited, &kernel, &user)
-                                : GetThreadTimes(h, &created, &exited, &kernel, &user);
-        if (!ok) return uint64_t(0);
-        return (uint64_t(kernel.dwHighDateTime) << 32 | kernel.dwLowDateTime) +
-               (uint64_t(user.dwHighDateTime) << 32 | user.dwLowDateTime);   // 100 ns units
-    };
-    ++presents;
-    const DWORD self = GetCurrentThreadId();
-    bool known = false;
-    for (unsigned i = 0; i < threadCount && !known; ++i) known = threads[i] == self;
-    if (!known && threadCount < 16) threads[threadCount++] = self;
-    const uint64_t cpuNow = cpuOf(GetCurrentThread(), false);
-    const uint64_t framesSince = t_lastPresent ? presents - t_lastPresent : 0;
-    const double cpuPerFrame = framesSince ? double(cpuNow - t_lastCpu) * 1e-4 / double(framesSince) : -1.0;
-    t_lastPresent = presents;
-    t_lastCpu = cpuNow;
-    cvr::render_waits::Waits w = cvr::render_waits::Take();
-    if (framesSince > 1) {
-        const double share = 1.0 / double(framesSince);
-        w.latencyMs *= share; w.objectMs *= share; w.conditionMs *= share; w.addressMs *= share; w.sleepMs *= share;
-    }
-    if (!processCpuStart) processCpuStart = cpuOf(GetCurrentProcess(), true);
-    if (lastEnd && framesSince) {
-        const double ownMs = double(hookStart - lastEnd) * toMs;
-        const double hookMs = double(hookEnd - hookStart) * toMs;
-        const double waitMs = w.latencyMs + w.objectMs + w.conditionMs + w.addressMs + w.sleepMs;
-        if (cpuPerFrame >= 0) threadCpu.Add(cpuPerFrame);
-        own.Add(ownMs);
-        hook.Add(hookMs);
-        interval.Add(ownMs + hookMs);
-        pumpPart.Add(double(pump) * toMs);
-        dxgiPart.Add(double(dxgi) * toMs);
-        pacePart.Add(double(pace) * toMs);
-        latency.Add(w.latencyMs);
-        object.Add(w.objectMs);
-        condition.Add(w.conditionMs);
-        address.Add(w.addressMs);
-        sleep.Add(w.sleepMs);
-        waited.Add(waitMs);
-        if (ownMs + hookMs < 14.2) ++fast;
-        ++n;
-        if (ownUsed < sizeof ownSeq - 8) {
-            const int c = snprintf(ownSeq + ownUsed, sizeof ownSeq - ownUsed, " %.1f", ownMs);
-            if (c > 0) ownUsed += size_t(c);
-        }
-        if (waitUsed < sizeof waitSeq - 8) {
-            const int c = snprintf(waitSeq + waitUsed, sizeof waitSeq - waitUsed, " %.1f", waitMs);
-            if (c > 0) waitUsed += size_t(c);
-        }
-    }
-    lastEnd = hookEnd;
-    if (!windowStart) windowStart = hookEnd;
-    if (double(hookEnd - windowStart) * toMs < 1000.0) return;
-    double gpuSum = 0, gpuMax = 0;
-    unsigned gpuCount = 0;
-    cvr::framegen::TakeGpuSpans(&gpuSum, &gpuMax, &gpuCount);
-    const uint64_t processCpu = cpuOf(GetCurrentProcess(), true);
-    const double windowMs = double(hookEnd - windowStart) * toMs;
-    const double processCpuMs = double(processCpu - processCpuStart) * 1e-4;
-    cvr::threadcpu::Report(windowMs);
-    if (n) {
-        Log("[present] %u frames, %u under 14.2 ms | Present to Present %.2f ms mean, %.2f max | the game's own %.2f mean, "
-            "%.2f max | presenting threads %u: CPU per frame on the presenting thread %.2f ms (max %.2f), its waits per "
-            "frame %.2f (max %.2f): frame-latency waitable %.2f, other objects %.2f (max %.2f), condition variables %.2f "
-            "(max %.2f), WaitOnAddress %.2f, Sleep %.2f | the process: %.2f cores busy, %.1f ms of CPU per frame | GPU span "
-            "%.2f mean, %.2f max (%u) | in the hook %.2f mean, %.2f max: XR pump %.2f (max %.2f), DXGI Present %.2f (max "
-            "%.2f), refresh cap %.2f (max %.2f) | the game's own, frame by frame:%s | presenting thread's waits:%s\n",
-            n, fast, interval.sum / n, interval.max, own.sum / n, own.max, threadCount, threadCpu.count ? threadCpu.sum / threadCpu.count : 0.0,
-            threadCpu.max, waited.sum / n, waited.max, latency.sum / n, object.sum / n, object.max, condition.sum / n,
-            condition.max, address.sum / n, sleep.sum / n, windowMs > 0 ? processCpuMs / windowMs : 0.0,
-            processCpuMs / double(n), gpuCount ? gpuSum / gpuCount : 0.0, gpuMax, gpuCount, hook.sum / n, hook.max,
-            pumpPart.sum / n, pumpPart.max, dxgiPart.sum / n, dxgiPart.max, pacePart.sum / n, pacePart.max, ownSeq, waitSeq);
-    }
-    interval = own = hook = pumpPart = dxgiPart = pacePart = latency = object = condition = address = sleep = waited =
-        threadCpu = Part{};
-    threadCount = 0;
-    processCpuStart = processCpu;
-    n = fast = 0;
-    ownUsed = waitUsed = 0;
-    ownSeq[0] = waitSeq[0] = 0;
-    windowStart = hookEnd;
-}
-
 HRESULT STDMETHODCALLTYPE HookedPresent(IDXGISwapChain* swapChain, UINT syncInterval, UINT flags) {
     const uint64_t hookStart = PresentTicks();
     RememberDredDeviceFromSwapChain(swapChain);
@@ -376,8 +292,6 @@ HRESULT STDMETHODCALLTYPE HookedPresent(IDXGISwapChain* swapChain, UINT syncInte
         }
     }
     cvr::gpu::queue_timeline::Present();
-    // From here to the hook's return the waits are the port's own (RenderWaits leaves them out of the game's).
-    cvr::render_waits::EnterHook();
 
     {
         static uint64_t lastPresent = 0;
@@ -401,7 +315,6 @@ HRESULT STDMETHODCALLTYPE HookedPresent(IDXGISwapChain* swapChain, UINT syncInte
     cvr::gpu::scene_profile::Poll();
     cvr::stereo::pair_probe::Poll();
     cvr::cascades::Poll();
-    cvr::neural_render::OnPresent();
     if(CyberpunkVR_PreparationRequest.load() &&
        (CyberpunkVR_EarlyDepthRequest.load() || cvr::stereo::retained_geometry::Active()) &&
        CyberpunkVR_NativeStereoProbeState.load()!=1){
@@ -459,6 +372,13 @@ HRESULT STDMETHODCALLTYPE HookedPresent(IDXGISwapChain* swapChain, UINT syncInte
 
     // Publish the presented size for the scene-depth picker and re-open the choice for the
     // next frame: the pick must be per-frame, not a session maximum (see the OM hook).
+#if CVR_RUST_VRIK
+    {
+        DXGI_SWAP_CHAIN_DESC scd{};
+        const bool known = swapChain && SUCCEEDED(swapChain->GetDesc(&scd));
+        cvr_depth_present(scd.BufferDesc.Width, scd.BufferDesc.Height, known);   // rust/crates/cvr-gpu/src/depth_capture.rs
+    }
+#else
     if (swapChain) {
         DXGI_SWAP_CHAIN_DESC scd{};
         if (SUCCEEDED(swapChain->GetDesc(&scd))) {
@@ -474,6 +394,8 @@ HRESULT STDMETHODCALLTYPE HookedPresent(IDXGISwapChain* swapChain, UINT syncInte
         g_sceneDepthMissFrames.store(0, std::memory_order_relaxed);
         g_sceneDepthArea.store(0, std::memory_order_relaxed);
     }
+#endif
+
 
     section(0);
     cvr::engine_stereo::NotePresent();
@@ -489,8 +411,7 @@ HRESULT STDMETHODCALLTYPE HookedPresent(IDXGISwapChain* swapChain, UINT syncInte
     // cross-thread submit drift while keeping the rest of the pipeline at HEAD.
     const uint64_t pumpStart = PresentTicks();
     OpenXRManager::Get().PumpInlineFrame();
-    const uint64_t pumpTicks = PresentTicks() - pumpStart;
-    CyberpunkVR_PresentTiming[3].fetch_add(pumpTicks, std::memory_order_relaxed);
+    CyberpunkVR_PresentTiming[3].fetch_add(PresentTicks() - pumpStart, std::memory_order_relaxed);
     sectionStart = PresentTicks();
     // AFTER the pump, so an inline cycle is complete when its numbers are read and the
     // wait/begin/end totals are allowed to be exactly equal. Once a second; see the definition.
@@ -506,8 +427,7 @@ HRESULT STDMETHODCALLTYPE HookedPresent(IDXGISwapChain* swapChain, UINT syncInte
     const uint64_t dxgiStart = PresentTicks();
     const HRESULT hr = originalFn ? originalFn(swapChain, syncInterval, flags) : DXGI_ERROR_INVALID_CALL;
     sectionStart = PresentTicks();
-    const uint64_t dxgiTicks = sectionStart - dxgiStart;
-    CyberpunkVR_PresentTiming[4].fetch_add(dxgiTicks, std::memory_order_relaxed);
+    CyberpunkVR_PresentTiming[4].fetch_add(sectionStart - dxgiStart, std::memory_order_relaxed);
     if (FAILED(hr)) {
         Log("[DRED] Present failure observed. hr=0x%08X removed=%d swapChain=%p\n",
             static_cast<unsigned>(hr),
@@ -519,7 +439,7 @@ HRESULT STDMETHODCALLTYPE HookedPresent(IDXGISwapChain* swapChain, UINT syncInte
     }
 
     static uint64_t presentLogCounter = 0;
-    if (hr != S_OK || (g_verboseLog && (++presentLogCounter % 600) == 1)) {
+    if (hr != S_OK || ((++presentLogCounter % 600) == 1)) {
         HWND foreground = GetForegroundWindow();
         RECT clientRect{};
         RECT windowRect{};
@@ -554,15 +474,12 @@ HRESULT STDMETHODCALLTYPE HookedPresent(IDXGISwapChain* swapChain, UINT syncInte
             g_eclDistinctQueues.load(std::memory_order_relaxed));
     }
     section(5);
-    // This frame is already published to the XR consumer (OnPresent above): only now is the producer held, when the
-    // refresh cap says it would outrun the headset (upstream 0.2.0, Framegen/Framegen.hpp PaceRenderedFrame).
+    // This frame is already rendered. Publish/copy it and notify the XR consumer before throttling
+    // the producer for its next frame. Waiting before OnPresent hid usable pixels from reprojection.
     const uint64_t paceStart = PresentTicks();
     cvr::framegen::PaceRenderedFrame();
-    const uint64_t hookEnd = PresentTicks();
-    CyberpunkVR_PresentTiming[7].fetch_add(hookEnd - paceStart, std::memory_order_relaxed);
-    CyberpunkVR_PresentTiming[5].fetch_add(hookEnd - hookStart, std::memory_order_relaxed);
-    NotePresentSplit(swapChain, syncInterval, flags, hookStart, hookEnd, pumpTicks, dxgiTicks, hookEnd - paceStart);
-    cvr::render_waits::LeaveHook();
+    CyberpunkVR_PresentTiming[7].fetch_add(PresentTicks() - paceStart, std::memory_order_relaxed);
+    CyberpunkVR_PresentTiming[5].fetch_add(PresentTicks() - hookStart, std::memory_order_relaxed);
     if (CyberpunkVR_NodeTimeline) cvr::detail::prof_timeline_add(int64_t(hookStart), int64_t(PresentTicks()), 0, 3);
     return hr;
 }
@@ -668,14 +585,21 @@ void InstallSwapchainHooks(IDXGISwapChain* swapChain) {
     }
 }
 }
+#endif
 
 // Extern "C" forwarder so vr_core.cpp can invoke the anonymous-namespace
 // DRED initializer at each CreateDXGIFactory* entry (runs before any D3D12
 // device is created — required for breadcrumbs/page-fault data to populate).
+#if !CVR_RUST_VRIK   // the Rust build's: rust/crates/cvr-render/src/cpp_services.rs
 extern "C" void CyberpunkVRPort_EnableDredOnce() {
     EnableDredOnce();
 }
+#endif
 
+#if CVR_RUST_VRIK
+// DXGIFactoryWrapper is not built here: nothing has made one since the proxy went (0.1.0). The factory hooks and the
+// bootstrap are rust/crates/cvr-render/src/swapchain.rs.
+#else
 DXGIFactoryWrapper::DXGIFactoryWrapper(IDXGIFactory7* realFactory) : m_real(realFactory), m_refCount(1) {}
 
 HRESULT STDMETHODCALLTYPE DXGIFactoryWrapper::QueryInterface(REFIID riid, void** ppvObject) {
@@ -1190,7 +1114,11 @@ extern "C" __declspec(dllexport) void CyberpunkVRPort_PluginBootstrap() {
     HookFactoryExportsIn(L"dxgi.dll");
     HookFactoryExportsIn(L"sl.interposer.dll");
 }
+#endif
 
+#if CVR_RUST_VRIK
+// (DXGIFactoryWrapper: not built, see above.)
+#else
 HRESULT STDMETHODCALLTYPE DXGIFactoryWrapper::CreateSoftwareAdapter(HMODULE Module, IDXGIAdapter** ppAdapter) { return m_real->CreateSoftwareAdapter(Module, ppAdapter); }
 HRESULT STDMETHODCALLTYPE DXGIFactoryWrapper::EnumAdapters1(UINT Adapter, IDXGIAdapter1** ppAdapter) {
     HRESULT hr = m_real->EnumAdapters1(Adapter, ppAdapter);
@@ -1316,9 +1244,12 @@ HRESULT STDMETHODCALLTYPE DXGIFactoryWrapper::EnumAdapterByGpuPreference(UINT Ad
 }
 HRESULT STDMETHODCALLTYPE DXGIFactoryWrapper::RegisterAdaptersChangedEvent(HANDLE hEvent, DWORD* pdwCookie) { return m_real->RegisterAdaptersChangedEvent(hEvent, pdwCookie); }
 HRESULT STDMETHODCALLTYPE DXGIFactoryWrapper::UnregisterAdaptersChangedEvent(DWORD dwCookie) { return m_real->UnregisterAdaptersChangedEvent(dwCookie); }
+#endif
 
 // [DEPTH] Accessors for the submit path (openxr_manager) to snapshot the game's
 // scene depth with the correct (observed) resource state.
+#if CVR_RUST_VRIK
+#else
 extern "C" ID3D12Resource* OmoGetSceneDepthResource() { return g_sceneDepthRes.load(std::memory_order_relaxed); }
 extern "C" ID3D12Resource* OmoAcquireSceneDepthResource() {
     std::lock_guard lock(g_sceneDepthRefMutex);
@@ -1331,3 +1262,4 @@ extern "C" unsigned int OmoGetSceneDepthState() { return g_sceneDepthState.load(
 extern "C" unsigned int OmoGetSceneDepthWidth() { return g_sceneDepthW.load(std::memory_order_relaxed); }
 extern "C" unsigned int OmoGetSceneDepthHeight() { return g_sceneDepthH.load(std::memory_order_relaxed); }
 extern "C" unsigned int OmoGetSceneDepthFormat() { return g_sceneDepthFmt.load(std::memory_order_relaxed); }
+#endif

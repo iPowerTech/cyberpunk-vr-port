@@ -45,13 +45,17 @@ import telegram  # noqa: E402
 import etw_cpu  # noqa: E402
 
 GAME = Path(r'C:\Program Files (x86)\Steam\steamapps\common\Cyberpunk 2077')
-DLL = GAME / 'red4ext/plugins/cyberpunkvrport/cyberpunkvrport.dll'
+# the port's folder: at the game's root with its own loader (the Rust build), else RED4ext's plugin folder
+PORT = (Path(os.environ['CVR_PORT_DIR']) if os.environ.get('CVR_PORT_DIR')
+        else GAME / 'cyberpunkvrport' if (GAME / 'cyberpunkvrport/cyberpunkvrport.dll').exists() else GAME / 'red4ext/plugins/cyberpunkvrport')
+DLL = PORT / 'cyberpunkvrport.dll'
 EXE = GAME / 'bin/x64/Cyberpunk2077.exe'
-PLUGIN_LOG = GAME / 'red4ext/plugins/cyberpunkvrport/log'
-INI = GAME / 'red4ext/plugins/cyberpunkvrport/config/vrport.ini'
+PLUGIN_LOG = PORT / 'log'
+INI = PORT / 'config/vrport.ini'
 BUILT = ROOT / 'build/patchday/sdk25-build/bin/red4ext/plugins/cyberpunkvrport/Release/cyberpunkvrport.dll'
 SIM = Path(os.environ['LOCALAPPDATA']) / 'OpenXR-Simulator'
-SIM_DLL = Path(r'C:\Users\lone33\Desktop\OpenXR-Simulator\bin\openxr_simulator.dll')
+# the simulator built with head_trajectory.h (simulator/): CVR_SIM_DLL on a machine that keeps it elsewhere
+SIM_DLL = Path(os.environ.get('CVR_SIM_DLL') or r'C:\Users\lone33\Desktop\OpenXR-Simulator\bin\openxr_simulator.dll')
 LIVE = ROOT / 'tools/single_pass_tests/geometry_cost_live.py'
 STEREO_CHECK = HERE / 'stereo_check.exe'
 OUT_ROOT = ROOT / 'build/vr-bench'
@@ -67,7 +71,13 @@ SYMBOLS = ['CyberpunkVR_FrameRingCount', 'CyberpunkVR_FrameRingCpu', 'CyberpunkV
            'CyberpunkVR_FramegenReportSeq', 'CyberpunkVR_RuntimeDiagnostics', 'CyberpunkVR_PresentTiming',
            'CyberpunkVR_GpuTimelineRequest', 'CyberpunkVR_GpuTimelineState', 'CyberpunkVR_GpuTimelineCount',
            'CyberpunkVR_GpuTimelineCalib', 'CyberpunkVR_GpuTimelineRecords', 'CyberpunkVR_ShaderCensus',
-           'CyberpunkVR_ShaderCensusLog', 'CyberpunkVR_ShaderCensusRecording']
+           'CyberpunkVR_ShaderCensusLog', 'CyberpunkVR_ShaderCensusRecording', 'CyberpunkVR_NodeTimeline',
+           'CyberpunkVR_NodeTimelineRing', 'CyberpunkVR_NodeTimelineCursor',
+           # the frame profiler and engine single pass (absent from older builds: a wildcard finds none, no error)
+           'CyberpunkVR_FrameProfile*', 'CyberpunkVR_EngineSinglePass*']
+# cvr-render frame_profiler.rs FrameRecord: present QPC, interval, render CPU, render span, nodes, game, GPU (us),
+# engine single pass chunks once / twice
+PROFILE_RECORD, PROFILE_RING = struct.Struct('<qIIIIIIII'), 4096
 
 
 def log(text):
@@ -76,13 +86,14 @@ def log(text):
 
 # ---- the live game ------------------------------------------------------------------------------------------------
 class Game:
-    def __init__(self, pid):
+    def __init__(self, pid, *, dll=None, symbols=None):
         from live_symbols import resolve
         self.pid = pid
-        self.symbols = resolve(pid, DLL, SYMBOLS)
+        self.symbols = resolve(pid, dll or DLL, SYMBOLS if symbols is None else symbols)
         self.k = c.WinDLL('kernel32', use_last_error=True)
         self.k.OpenProcess.restype = w.HANDLE
         self.k.OpenProcess.argtypes = [w.DWORD, w.BOOL, w.DWORD]
+        self.k.CloseHandle.argtypes = [w.HANDLE]
         self.k.ReadProcessMemory.argtypes = [w.HANDLE, c.c_void_p, c.c_void_p, c.c_size_t, c.POINTER(c.c_size_t)]
         self.k.WriteProcessMemory.argtypes = self.k.ReadProcessMemory.argtypes
         self.h = self.k.OpenProcess(0x0008 | 0x0010 | 0x0020 | 0x1000, False, pid)
@@ -145,6 +156,22 @@ class Game:
             return self.seqlock('CyberpunkVR_FramegenReport', 'CyberpunkVR_FramegenReportSeq', 2048)
         except (ValueError, RuntimeError):
             return {}
+
+    # the frame profiler (cvr-render frame_profiler.rs): one record per game Present
+    def profile_count(self):
+        return self.u64('CyberpunkVR_FrameProfileCount') if 'CyberpunkVR_FrameProfileCount' in self.symbols else None
+
+    def profile(self, start, end):
+        if start is None or end is None or end <= start:
+            return []
+        start = max(start, end - PROFILE_RING)
+        raw = self.read(self.addr('CyberpunkVR_FrameProfileRing'), PROFILE_RECORD.size * PROFILE_RING)
+        out = []
+        for i in range(start, end):
+            v = PROFILE_RECORD.unpack_from(raw, (i % PROFILE_RING) * PROFILE_RECORD.size)
+            out.append(dict(interval=v[1] / 1000, renderCpu=v[2] / 1000, renderSpan=v[3] / 1000, nodes=v[4],
+                            game=v[5] / 1000, gpu=v[6] / 1000, once=v[7], twice=v[8]))
+        return out
 
     def close(self):
         if self.h:
@@ -315,6 +342,25 @@ def thread_cpu(pid, seconds, out):
                         sorted(rows, key=lambda r: -r['percentOfCore'])[:8]])
     except Exception as error:   # diagnostics only, never fail a run on them
         out['error'] = str(error)
+
+
+def profile_stats(records):
+    """The frame profiler's records of a window: per metric mean / p50 / p95 / p99 (ms), the chunks recorded once and
+    twice per frame, and what bounds the frame -- the GPU when its frame time is the frame interval, else the CPU."""
+    if not records:
+        return {}
+
+    def pct(v, p):
+        s = sorted(v)
+        return s[min(len(s) - 1, int(round(p * (len(s) - 1))))]
+    out = dict(frames=len(records))
+    for key in ('interval', 'renderCpu', 'renderSpan', 'game', 'gpu'):
+        v = [r[key] for r in records]
+        out[key] = dict(mean=statistics.mean(v), p50=pct(v, .5), p95=pct(v, .95), p99=pct(v, .99), max=max(v))
+    out['nodes'] = statistics.mean(r['nodes'] for r in records)
+    out['chunksOnce'] = statistics.mean(r['once'] for r in records)
+    out['chunksTwice'] = statistics.mean(r['twice'] for r in records)
+    return out
 
 
 def frame_stats(cpu, gpu, period_ms):
@@ -766,6 +812,61 @@ def analyze_pairs(rows):
     return out
 
 
+# ---- node / render-chain timeline (cvr-render stereo_profiler.rs ring) ----------------------------------------
+# Every top-level node of each view, the Presents and -- with the game started under CVR_CHAIN_TIMELINE=1 -- the render
+# chain's steps (game frame, world tick, scene wait, view flushes and jobs, counter waits), on the QPC clock the GPU
+# queue timeline uses: tools/hitch_tests/node_timeline.py --analyze and gpu_chain_overlay.py read the file.
+NODE_SPAN, NODE_COUNT = struct.Struct('<qqIIII'), 1 << 19
+
+
+def node_timeline_start(game, seconds=0.0):
+    """The ring holds 2^19 spans (~2.5 s with the job timeline on): `seconds` > 0 stops recording after that long, so
+    the spans kept are the window's first seconds -- the stretch the GPU queue timeline (4000 submissions) covers."""
+    game.set32('CyberpunkVR_NodeTimeline', 1)
+    cursor = game.u64('CyberpunkVR_NodeTimelineCursor')
+    if seconds > 0:
+        stop = threading.Timer(seconds, lambda: game.set32('CyberpunkVR_NodeTimeline', 0))
+        stop.daemon = True
+        stop.start()
+    return cursor
+
+
+def node_timeline_collect(game, c0, path):
+    game.set32('CyberpunkVR_NodeTimeline', 0)
+    time.sleep(0.2)
+    c1 = game.u64('CyberpunkVR_NodeTimelineCursor')
+    raw = game.read(game.addr('CyberpunkVR_NodeTimelineRing'), NODE_SPAN.size * NODE_COUNT)
+    spans = []
+    for i in range(max(c0, c1 - NODE_COUNT), c1):
+        s, e, rva, kind, tid, extra = NODE_SPAN.unpack_from(raw, (i % NODE_COUNT) * NODE_SPAN.size)
+        if e >= s > 0:
+            spans.append((s, e, rva, kind, tid, extra))
+    spans.sort()
+    freq = game.u64('CyberpunkVR_PresentTiming', 6)
+    # job spans (kinds 20/21, CVR_JOB_TIMELINE=1) carry their profiler name as an offset into the executable
+    names = {}
+    wanted = {x[5] for x in spans if x[3] in (20, 21) and x[5] != 0xFFFFFFFF}
+    if wanted:
+        sys.path.insert(0, str(ROOT / 'tools/single_pass_tests'))
+        try:
+            import thread_stack_sampler as ts
+            h = game.k.OpenProcess(0x0400 | 0x0010, False, game.pid)
+            try:
+                exe = next(m[0] for m in ts.modules(h) if m[2].lower().endswith('cyberpunk2077.exe'))
+            finally:
+                game.k.CloseHandle(h)
+            for off in wanted:
+                try:
+                    names[off] = game.read(exe + off, 96).split(bytes(1))[0].decode('utf-8', 'replace')
+                except OSError:
+                    pass
+        finally:
+            sys.path.pop(0)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(dict(freq=freq, written=c1 - c0, kept=len(spans), spans=spans, names=names)), encoding='utf-8')
+    return dict(written=c1 - c0, kept=len(spans), lost=max(0, c1 - c0 - NODE_COUNT), path=str(path))
+
+
 # ---- GPU queue timeline (src/Render/GpuQueueTimeline.cpp) ------------------------------------------------------
 def timeline_request(game, submissions=4000):
     if game.u32('CyberpunkVR_GpuTimelineState') in (1, 2):
@@ -804,7 +905,9 @@ def etw_summary(pending, pid):
     except Exception as error:   # diagnostics only
         return dict(error=str(error), trajectory=pending['trajectory'])
     finally:
-        Path(etl).unlink(missing_ok=True)
+        # CVR_KEEP_ETL=1 keeps the trace (etw_stacks.py reads its stacks)
+        if not os.environ.get('CVR_KEEP_ETL'):
+            Path(etl).unlink(missing_ok=True)
         shutil.rmtree(str(etl) + '.NGENPDB', ignore_errors=True)   # wpr's managed-code symbol folder, ~50 MB
     per = (lambda n: n / frames) if frames else (lambda n: 0.0)
     return dict(trajectory=pending['trajectory'], frames=frames, seconds=v['seconds'], samples=v['samples'],
@@ -1036,10 +1139,10 @@ def game_running():
     return bool(process_ids('Cyberpunk2077.exe'))
 
 
-def ini_values(keys):
+def ini_values(keys, path=None):
     out = {}
     try:
-        for line in INI.read_text(encoding='utf-8', errors='replace').splitlines():
+        for line in (path or INI).read_text(encoding='utf-8', errors='replace').splitlines():
             k, _, v = line.partition('=')
             if k.strip() in keys:
                 out[k.strip()] = v.strip()
@@ -1151,9 +1254,11 @@ def run(args):
             xr0 = xr_cycles(game)
             seconds = play(name, base, ident)
             c0, g0 = game.ring_counts()
+            p0 = game.profile_count()
             ft0 = etw_cpu.filetime_now()
             if name in args.timeline_on:
                 timeline_request(game)
+            nodes0 = node_timeline_start(game, args.node_timeline_seconds) if name in args.node_timeline else None
             sampler.start()
             tthread = threading.Thread(target=thread_cpu, args=(pid, max(1.0, seconds - 1.0), threads), daemon=True)
             tthread.start()
@@ -1163,11 +1268,17 @@ def run(args):
                 capture = arm_capture(game)
             wait_done(ident, seconds + 10)
             c1, g1 = game.ring_counts()
+            p1 = game.profile_count()
             ft1 = etw_cpu.filetime_now()
             xr1 = xr_cycles(game)
             report1 = game.frame_report()
             gpu_util = sampler.stop()
             tthread.join(10)
+            if nodes0 is not None:
+                try:
+                    node_row = node_timeline_collect(game, nodes0, out / 'timeline' / f'{name}.spans.json')
+                except Exception as error:   # diagnostics only
+                    node_row = dict(error=str(error))
             cpu = game.ring('CyberpunkVR_FrameRingCpu', c0, c1)
             gpu = game.ring('CyberpunkVR_FrameRingGpu', g0, g1)
             row = frame_stats(cpu, gpu, period)
@@ -1177,11 +1288,14 @@ def run(args):
                 etw_live = False
                 log('  ETW CPU sampling saved (analysed after the game closes)')
             row.update(seconds=seconds, peak=trajectories.peak_speed(name), gpuUtil=gpu_util, threads=threads)
+            row['profile'] = profile_stats(game.profile(p0, p1))
             if xr0 and xr1 and xr1[0] > xr0[0]:
                 row['displayCycles'] = xr1[0] - xr0[0]
                 row['reprojection'] = (xr1[1] - xr0[1]) / (xr1[0] - xr0[0])
             if name in args.timeline_on:
                 row['gpuTimeline'] = timeline_collect(game, raw_path=out / 'timeline' / f'{name}.json')
+            if nodes0 is not None:
+                row['nodeTimeline'] = node_row
             if not attempt and stalled(row, seconds):
                 if capture:
                     collect_capture(game, capture, out / 'stereo' / name)
@@ -1302,6 +1416,13 @@ def render_summary(result):
                      f'{fmt(r.get("low1"), 1):>6} {fmt(r.get("low01"), 1):>7} {r.get("overPeriod", "-"):>5}  '
                      f'{fmt((r.get("gpuUtil") or {}).get("utilization"), 0):>4}  {fmt(th.get("gameThread"), 0):>3}  '
                      f'{fmt(r["reprojection"] * 100 if r.get("reprojection") is not None else None, 1):>5}')
+        pr = r.get('profile') or {}
+        if pr.get('frames'):
+            q = lambda k: f'{fmt(pr[k]["p50"])}/{fmt(pr[k]["p95"])}/{fmt(pr[k]["p99"])}'
+            lines.append(f'{"":12s}   кадр по профилировщику p50/p95/p99 мс: CPU рендер-графа (сумма по воркерам) '
+                         f'{q("renderCpu")}, путь рендера (первая нода -> Present) {q("renderSpan")}, GameThread '
+                         f'{q("game")}, GPU кадр {q("gpu")}; нод {pr["nodes"]:.0f}, чанков один раз/дважды '
+                         f'{pr["chunksOnce"]:.0f}/{pr["chunksTwice"]:.0f}')
         tl = r.get('gpuTimeline') or {}
         if tl.get('frames'):
             lines.append(f'{"":12s}   GPU busy/frame p50/p95/p99/max {fmt(tl["busyP50"])}/{fmt(tl["busyP95"])}/{fmt(tl["busyP99"])}/'
@@ -1478,6 +1599,7 @@ def ab(args):
                     etw_live = True
                 seconds = play(args.traj, base, ident)
                 c0, g0 = game.ring_counts()
+                p0 = game.profile_count()
                 ft0 = etw_cpu.filetime_now()
                 counters0 = {n: game.u64(*counter_symbol(n)) for n in args.counters}
                 capture = None
@@ -1487,9 +1609,11 @@ def ab(args):
                     capture = arm_capture(game)
                 wait_done(ident, seconds + 10)
                 c1, g1 = game.ring_counts()
+                p1 = game.profile_count()
                 ft1 = etw_cpu.filetime_now()
                 row = frame_stats(game.ring('CyberpunkVR_FrameRingCpu', c0, c1),
                                   game.ring('CyberpunkVR_FrameRingGpu', g0, g1), period)
+                row['frameProfile'] = profile_stats(game.profile(p0, p1))
                 if args.etw_cpu:
                     etl = etw_cpu.stop(out / f'cpu-{len(result["rows"])}-{attempt}.etl')
                     etw_live = False
@@ -1512,9 +1636,13 @@ def ab(args):
             if capture:
                 row['stereo'] = collect_capture(game, capture, out / 'stereo' / f'{labels[i]}-{len(result["rows"])}')
             result['rows'].append(row)
+            fp = row.get('frameProfile') or {}
+            fpq = lambda k: fmt((fp.get(k) or {}).get('p50'))
             log(f'  {labels[i]:>10s}: gpu p50 {fmt(row.get("gpuP50"))} p99 {fmt(row.get("gpuP99"))}  cpu p50 '
                 f'{fmt(row.get("cpuP50"))}  fps {fmt(row.get("fps"), 1)}  nodes '
-                f'{fmt((row.get("profile") or {}).get("totals", {}).get("all"))}')
+                f'{fmt((row.get("profile") or {}).get("totals", {}).get("all"))}  | render CPU {fpq("renderCpu")} '
+                f'path {fpq("renderSpan")} GT {fpq("game")} GPU {fpq("gpu")} once/twice '
+                f'{fmt(fp.get("chunksOnce"), 0)}/{fmt(fp.get("chunksTwice"), 0)}')
         for n, v in original.items():
             game.set32(n, v)
     finally:
@@ -1567,6 +1695,17 @@ def render_ab(result):
         lo, hi = spread(per[i], 'gpuP50')
         lines.append(f'{label:10s} {fmt(mean(per[i], "gpuP50"))} ({fmt(lo)}..{fmt(hi)})   {fmt(mean(per[i], "gpuP99"))}   '
                      f'{fmt(mean(per[i], "cpuP50"))}   {fmt(mean(per[i], "fps"), 1)}')
+    framed = {i: [r['frameProfile'] for r in per[i] if (r.get('frameProfile') or {}).get('frames')] for i in per}
+    if framed and all(framed.values()):
+        lines += ['', 'профилировщик кадра (p50 мс, среднее по окнам): CPU рендер-графа (сумма по воркерам) / путь '
+                      'рендера (первая нода -> Present) / GameThread / GPU кадр / интервал; p95 CPU рендер-графа; '
+                      'чанков один раз/дважды за кадр']
+        for i, label in enumerate(labels):
+            got = framed[i]
+            m = lambda k, q='p50': statistics.mean(p[k][q] for p in got)
+            lines.append(f'{label:10s} {m("renderCpu"):6.2f} / {m("renderSpan"):5.2f} / {m("game"):5.2f} / {m("gpu"):5.2f} / '
+                         f'{m("interval"):5.2f};  p95 {m("renderCpu", "p95"):6.2f};  '
+                         f'{statistics.mean(p["chunksOnce"] for p in got):.0f}/{statistics.mean(p["chunksTwice"] for p in got):.0f}')
     profiled = {i: [r['profile'] for r in per[i] if r.get('profile', {}).get('frames')] for i in per}
     if all(profiled.values()):
         nodes = {}
@@ -1640,6 +1779,12 @@ def deploy(_args):
     if game_running():
         raise SystemExit('close the game first')
     deploy_dxc()
+    # the baked data the plugin reads from its grips folder
+    for source in sorted((ROOT / 'mods/config').glob('CyberpunkVR_*.bin')):
+        dest = DLL.parent / 'grips' / source.name
+        if not dest.exists() or sha(source) != sha(dest):
+            shutil.copy2(source, dest)
+            print(f'{source.name} -> {dest}')
     if sha(BUILT) == sha(DLL):
         print('installed DLL is the build already')
         return
@@ -1677,6 +1822,11 @@ def main():
     r.add_argument('--pairs', action='store_true', help='L/R pair probe of RenderElements on the still head (marker at start)')
     r.add_argument('--timeline-on', default='still,snap90', type=lambda s: [x for x in s.split(',') if x],
                    help='trajectories with a GPU queue timeline (busy GPU ms per frame vs the frame window)')
+    r.add_argument('--node-timeline', default='', type=lambda s: [x for x in s.split(',') if x],
+                   help='trajectories with the node / render-chain timeline (timeline/<traj>.spans.json; the chain '
+                        'steps need the game started under CVR_CHAIN_TIMELINE=1)')
+    r.add_argument('--node-timeline-seconds', type=float, default=0.0,
+                   help='stop the node timeline this long into the window (0: the whole window; the ring keeps its end)')
     r.add_argument('--profile-frames', type=int, default=4)
     r.add_argument('--profiles', type=int, default=3)
     r.add_argument('--note', default='')

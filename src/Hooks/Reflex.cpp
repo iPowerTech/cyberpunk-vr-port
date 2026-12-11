@@ -1,4 +1,11 @@
+#if !CVR_RUST_VRIK   // the Rust build registers this file's hook from rust/crates/cvr-render/src/hook_table.rs
 #include "Hooks/Reflex.hpp"
+#if CVR_RUST_VRIK
+#include "Hooks/Hook.hpp"
+// rust/crates/cvr-rig/src/vrik/reflex_hook.rs: the detour, the selected mode and the timing report.
+extern "C" bool cvr_hook_reflex_install();
+CVR_HOOK("NvidiaReflex",::cvr::hooks::Stage::Boot,89,cvr_hook_reflex_install);
+#else
 #include "Hooks/ReflexOptions.hpp"
 #include "Hooks/ReflexTiming.hpp"
 #include "Hooks/Hook.hpp"
@@ -9,8 +16,6 @@
 #include <cstring>
 #include <mutex>
 #include <sstream>
-
-extern void Log(const char* fmt, ...);
 
 namespace cvr::reflex {
 namespace {
@@ -58,11 +63,7 @@ int32_t __fastcall SetOptions(const Options* options) {
     if(known && OverrideOptions(*options,mode,OpenXRManager::Get().IsSessionRunning(),adjusted))
         submitted=&adjusted;
     const int32_t result=original(submitted);
-    if(known && result==0) {
-        // One line per change, so a test that switches Reflex in the headset can be read back from the log.
-        if(appliedMode.exchange(submitted->mode,std::memory_order_relaxed)!=submitted->mode)
-            Log("[reflex] applied mode %d (the game asked for %d, the port's setting %d)\n",submitted->mode,options->mode,mode);
-    }
+    if(known && result==0)appliedMode.store(submitted->mode,std::memory_order_relaxed);
     if(timingRequest.load(std::memory_order_acquire)==1) {
         unsigned expected=1;
         if(timingRequest.compare_exchange_strong(expected,2,std::memory_order_acq_rel)) {
@@ -98,3 +99,5 @@ std::string TimingReport(bool request) {
     return timingReport;
 }
 }
+#endif
+#endif

@@ -1,4 +1,5 @@
 #include "Framegen/Framegen.hpp"
+#include "Framegen/FramePolicy.hpp"
 #include "Render/Afw.hpp"
 #include "Utils/DebugGate.hpp"
 #include <windows.h>
@@ -8,7 +9,12 @@
 #include <cstdio>
 #include <cstring>
 #include <mutex>
+#if !CVR_RUST_VRIK
 extern "C" {
+#endif
+#if CVR_RUST_VRIK
+// Defined in Rust: rust/crates/cvr-render/src/used_moved_exports_rest.rs.
+#else
 __declspec(dllexport) char CyberpunkVR_FramegenReport[2048]{};
 __declspec(dllexport) std::atomic<uint32_t> CyberpunkVR_FramegenReportSeq{};
 // The frame cap (CapToDisplay): [0] frames held, [1] frames let through (the game at or below the refresh).
@@ -20,21 +26,50 @@ __declspec(dllexport) uint64_t CyberpunkVR_DebugFpsCap[2]{};
 __declspec(dllexport) std::atomic<uint64_t> CyberpunkVR_FrameRingCount[2]{};
 __declspec(dllexport) float CyberpunkVR_FrameRingCpu[8192]{};
 __declspec(dllexport) float CyberpunkVR_FrameRingGpu[8192]{};
+#endif
+#if !CVR_RUST_VRIK
 }
+#endif
 
+#if CVR_RUST_VRIK
+#if !CVR_RUST_VRIK || CVR_RUST_TEST_FACADES   // the plugin does not use it; the Rust test variants do
+// The Rust build's settings, statistics and pacing are rust/crates/cvr-gpu/src/framegen_core.rs; this file keeps the
+// exports above and the C++ face.
+static_assert(sizeof(cvr::framegen::Settings) == 52 && sizeof(cvr::framegen::Statistics) == 2232,
+              "Settings and Statistics are mirrored in rust/crates/cvr-gpu/src/framegen_core.rs");
+extern "C" {
+void cvr_framegen_get_settings(cvr::framegen::Settings* out);
+bool cvr_framegen_enabled();
+bool cvr_framegen_metrics_enabled();
+void cvr_framegen_set_settings(const cvr::framegen::Settings* value);
+void cvr_framegen_on_gpu_frame(double ms);
+bool cvr_framegen_parse_setting(const char* line, cvr::framegen::Settings* value);
+}
+// The table is built in rust/crates/cvr-gpu/src/framegen_core.rs.
+namespace cvr::framegen {
+Settings GetSettings() { Settings s; cvr_framegen_get_settings(&s); return s; }
+bool Enabled() { return cvr_framegen_enabled(); }
+bool MetricsEnabled() { return cvr_framegen_metrics_enabled(); }
+void SetSettings(Settings value) { cvr_framegen_set_settings(&value); }
+void OnGpuFrame(double ms) { cvr_framegen_on_gpu_frame(ms); }
+bool ParseSetting(const char* line, Settings& value) { return cvr_framegen_parse_setting(line, &value); }
+}  // namespace cvr::framegen
+#endif
+#else
 namespace cvr::framegen {
 namespace {
 std::mutex mutex;
 std::mutex settingsWriteMutex;
 Settings settings;
-std::atomic<bool> metrics{false};
-std::atomic<bool> depthCapture{false},motionCapture{false};
+std::atomic<bool> enabled{false},metrics{false};
+std::atomic<bool> depthCapture{false};
+std::atomic<bool> autoPace{true},pacingReady{false};
 std::atomic<int64_t> displayPeriod{0};
-// The panel's own period: the shortest the runtime has predicted. What the frame cap holds the game to (CapToDisplay).
-std::atomic<int64_t> panelPeriod{0};
 // When xrWaitFrame last returned (NowMs): the phase of the display cycle the frame cap aims at.
 std::atomic<double> displayCycleMs{0};
 std::atomic<bool> fpsCap{true};
+std::atomic<double> pacingIntervalMs{0};
+std::atomic<bool> resetPacing{true};
 Statistics stats;
 struct Sample {double stamp{},duration{};};
 template<size_t N> struct Window {
@@ -71,7 +106,8 @@ uint64_t lastReal{};double lastRealTime{};
 void ClearMetricsLocked() {
     real={};generated={};output={};repeats={};cpu={};gpu={};cpuHistory.Clear();gpuHistory.Clear();
     cpuSummary={};gpuSummary={};nextRefresh=nextSummary=0;started=0;lastReal=0;lastRealTime=0;
-    stats={};cached={};
+    const bool active=stats.active;char status[sizeof(stats.status)]{};std::memcpy(status,stats.status,sizeof(status));
+    stats={};stats.active=active;std::memcpy(stats.status,status,sizeof(status));cached={};
 }
 }
 double NowMs() {
@@ -79,15 +115,31 @@ double NowMs() {
     LARGE_INTEGER v{};QueryPerformanceCounter(&v);return double(v.QuadPart)*scale;
 }
 Settings GetSettings() {std::lock_guard lock(mutex);return settings;}
+namespace {std::atomic<int> activeBackend{-1};}
+const char* BackendName(Backend value) {
+    switch(value) {
+        case Backend::Nvidia:return "NVIDIA OFA + FidelityFX";
+        case Backend::DlssG:return "NVIDIA DLSS-G";
+        default:return "FidelityFX";
+    }
+}
+Backend ActiveBackend() {const int v=activeBackend.load(std::memory_order_relaxed);return v<0 ? GetSettings().backend : Backend(v);}
+void PublishActiveBackend(Backend value) {activeBackend.store(int(value),std::memory_order_relaxed);}
+// Off for an AFW launch (Render/Afw.hpp): its pairs are one drawn eye and one warped, and the other eye's frame
+// warp already stands in for a frame the engine did not draw.
+bool Enabled() {return enabled.load(std::memory_order_relaxed) && !cvr::afw::Launch();}
 bool DepthCaptureEnabled() {return depthCapture.load(std::memory_order_relaxed);}
-// AFW (Render/Afw.hpp) warps the other eye with the frame's depth and motion, so an AFW launch captures both.
-bool MotionCaptureEnabled() {return motionCapture.load(std::memory_order_relaxed) || cvr::afw::Launch();}
-bool CaptureInputsEnabled() {return DepthCaptureEnabled() || MotionCaptureEnabled();}
+// AFW (Render/Afw.hpp) warps with the frame's depth and motion.
+bool CaptureInputsEnabled() {return Enabled() || DepthCaptureEnabled() || cvr::afw::Launch();}
+bool MotionWanted() {return Enabled() || cvr::afw::Launch();}
 void SetDepthCaptureEnabled(bool value) {depthCapture.store(value,std::memory_order_relaxed);}
-void SetMotionCaptureEnabled(bool value) {motionCapture.store(value,std::memory_order_relaxed);}
 bool MetricsEnabled() {return metrics.load(std::memory_order_relaxed);}
 void SetSettings(Settings value) {
     std::lock_guard settingsLock(settingsWriteMutex);
+    value.backend=Backend(std::clamp(int(value.backend),0,2));
+    value.quality=std::clamp(value.quality,0,2);
+    // 0 = no optical flow: frame interpolation on the engine's vectors alone.
+    value.flowScale=value.flowScale==100 || value.flowScale==75 || value.flowScale==0 ? value.flowScale : 50;
     value.overlayCorner=std::clamp(value.overlayCorner,0,8);
     value.overlayLayout=std::clamp(value.overlayLayout,0,2);value.overlayFollow=value.overlayFollow!=0;
     value.historySeconds=value.historySeconds==10 || value.historySeconds==60 || value.historySeconds==120 ? value.historySeconds : 30;
@@ -98,19 +150,27 @@ void SetSettings(Settings value) {
     bool metricsChanged=false;
     {std::lock_guard lock(mutex);
     metricsChanged=value.overlay!=settings.overlay;
-    const bool disabledReportChanged=metricsChanged || !CyberpunkVR_FramegenReport[0];
+    const bool disabledReportChanged=metricsChanged || value.enabled!=settings.enabled || value.backend!=settings.backend || !CyberpunkVR_FramegenReport[0];
     if(metricsChanged)ClearMetricsLocked();
     if(value.historySeconds!=settings.historySeconds)nextRefresh=nextSummary=0;
     settings=value;
+    enabled.store(value.enabled,std::memory_order_relaxed);
     metrics.store(value.overlay,std::memory_order_relaxed);
+    autoPace.store(value.autoPace,std::memory_order_relaxed);
+    if(!value.enabled || !value.autoPace){pacingIntervalMs=0;resetPacing=true;}
+    if(!value.enabled) {pacingReady.store(false,std::memory_order_relaxed);stats.generationMs=0;}
     if(cvr::RuntimeDiagnosticsEnabled() && !value.overlay && disabledReportChanged) {
         CyberpunkVR_FramegenReportSeq.fetch_add(1,std::memory_order_acq_rel);
         std::snprintf(CyberpunkVR_FramegenReport,sizeof(CyberpunkVR_FramegenReport),
-            "{\"metrics\":0,\"status\":\"FPS telemetry disabled\"}");
+            "{\"enabled\":%d,\"backend\":%d,\"metrics\":0,\"status\":\"FPS telemetry disabled\"}",value.enabled,int(value.backend));
         CyberpunkVR_FramegenReportSeq.fetch_add(1,std::memory_order_release);
     }
     }
     if(value.overlay)WakeHardwareTelemetry();else if(metricsChanged)StopHardwareTelemetry();
+}
+RuntimeStatus GetRuntimeStatus() {
+    std::lock_guard lock(mutex);RuntimeStatus result{};result.active=stats.active;
+    std::memcpy(result.text,stats.status,sizeof(result.text));return result;
 }
 Statistics GetStatistics() {
     std::lock_guard lock(mutex);
@@ -129,27 +189,31 @@ Statistics GetStatistics() {
     result.cpuP99Ms=cpuSummary.p99;result.cpuP999Ms=cpuSummary.p999;result.gpuP99Ms=gpuSummary.p99;result.gpuP999Ms=gpuSummary.p999;
     result.cpuGraph=cpuHistory.Graph(now,settings.historySeconds);result.gpuGraph=gpuHistory.Graph(now,settings.historySeconds);
     result.hardware=GetHardwareStatistics();result.elapsedSeconds=started ? (now-started)/1000 : 0;
-    result.budgetMs=double(displayPeriod.load(std::memory_order_relaxed))*1e-6;
+    result.budgetMs=double(displayPeriod.load(std::memory_order_relaxed))*1e-6*(settings.enabled?2:1);
+    if(settings.enabled && settings.autoPace)result.budgetMs=std::max(result.budgetMs,pacingIntervalMs.load(std::memory_order_relaxed));
     if(result.budgetMs<=0)result.budgetMs=1000.0/90;
     const auto submissions=result.realSubmissions+result.generatedFrames+result.repeatedFrames;
     result.repeatPercent=submissions ? 100.0*result.repeatedFrames/submissions : 0;
     if(cvr::RuntimeDiagnosticsEnabled()) {
     CyberpunkVR_FramegenReportSeq.fetch_add(1,std::memory_order_acq_rel);
     std::snprintf(CyberpunkVR_FramegenReport,sizeof(CyberpunkVR_FramegenReport),
-        "{\"metrics\":1,\"real_fps\":%.3f,\"fg_fps\":%.3f,\"output_fps\":%.3f,\"repeats_fps\":%.3f,"
-        "\"cpu_ms\":%.3f,\"gpu_ms\":%.3f,\"generation_ms\":%.3f,\"pace_ms\":%.3f,\"real\":%llu,\"generated\":%llu,\"real_submitted\":%llu,\"repeated\":%llu,\"skipped\":%llu,\"vram_bytes\":%llu,"
+        "{\"enabled\":%d,\"active\":%d,\"backend\":%d,\"metrics\":1,\"real_fps\":%.3f,\"fg_fps\":%.3f,\"output_fps\":%.3f,\"repeats_fps\":%.3f,"
+        "\"cpu_ms\":%.3f,\"gpu_ms\":%.3f,\"generation_ms\":%.3f,\"generation_span_ms\":%.3f,\"pace_ms\":%.3f,\"real\":%llu,\"generated\":%llu,\"real_submitted\":%llu,\"repeated\":%llu,\"skipped\":%llu,\"vram_bytes\":%llu,"
         "\"inputs\":[%llu,%llu],\"average_fps\":%.3f,\"minimum_fps\":%.3f,\"maximum_fps\":%.3f,\"low1\":%.3f,\"low01\":%.3f,\"cpu_usage\":%.2f,\"gpu_usage\":%.2f,\"gpu_temp\":%.1f,"
-        "\"gpu_memory_used\":%llu,\"gpu_memory_total\":%llu,\"ram_used\":%llu,\"ram_total\":%llu}",result.realFps,result.generatedFps,
-        result.outputFps,result.repeatFps,result.cpuMs,result.gpuMs,result.generationMs,result.budgetMs,result.realFrames,result.generatedFrames,result.realSubmissions,result.repeatedFrames,result.skipped,
+        "\"gpu_memory_used\":%llu,\"gpu_memory_total\":%llu,\"ram_used\":%llu,\"ram_total\":%llu,\"status\":\"%s\"}",settings.enabled,result.active,int(settings.backend),result.realFps,result.generatedFps,
+        result.outputFps,result.repeatFps,result.cpuMs,result.gpuMs,result.generationMs,result.generationSpanMs,result.budgetMs,result.realFrames,result.generatedFrames,result.realSubmissions,result.repeatedFrames,result.skipped,
         result.vramBytes,result.inputFrames[0],result.inputFrames[1],result.averageFps,result.minimumFps,result.maximumFps,result.low1Fps,result.low01Fps,
         result.hardware.cpuUsage,result.hardware.gpuUsage,result.hardware.gpuTemperature,result.hardware.gpuMemoryUsed,result.hardware.gpuMemoryTotal,
-        result.hardware.ramUsed,result.hardware.ramTotal);
+        result.hardware.ramUsed,result.hardware.ramTotal,result.status);
     CyberpunkVR_FramegenReportSeq.fetch_add(1,std::memory_order_release);
     }
     cached=result;return result;
 }
 void ResetStatistics() {
     std::lock_guard lock(mutex);ClearMetricsLocked();
+}
+void Status(const char* text,bool active) {
+    std::lock_guard lock(mutex);stats.active=active;std::snprintf(stats.status,sizeof(stats.status),"%s",text);
 }
 void OnRealFrame(uint64_t serial,double now) {
     if(!MetricsEnabled())return;std::lock_guard lock(mutex);if(!settings.overlay || !serial || serial==lastReal)return;
@@ -172,7 +236,9 @@ void OnGpuFrame(double ms) {
     const auto n=CyberpunkVR_FrameRingCount[1].load(std::memory_order_relaxed);
     CyberpunkVR_FrameRingGpu[n%8192]=float(ms);CyberpunkVR_FrameRingCount[1].store(n+1,std::memory_order_release);
 }
-void OnGeneration(double ms) {if(!MetricsEnabled())return;std::lock_guard lock(mutex);if(settings.overlay)stats.generationMs=ms;}
+void OnGeneration(double ms,double spanMs) {
+    if(!MetricsEnabled())return;std::lock_guard lock(mutex);if(settings.overlay) {stats.generationMs=ms;stats.generationSpanMs=spanMs;}
+}
 void OnInput(unsigned eye,uint32_t w,uint32_t h) {
     if(eye>1 || !MetricsEnabled())return;std::lock_guard lock(mutex);if(!settings.overlay)return;++stats.inputFrames[eye];
     stats.renderWidth[eye]=w;stats.renderHeight[eye]=h;
@@ -183,8 +249,6 @@ void SetVram(uint64_t bytes) {if(!MetricsEnabled())return;std::lock_guard lock(m
 void DisplayPeriod(int64_t ns) {
     if(ns<4000000 || ns>40000000)return;
     displayPeriod.store(ns,std::memory_order_relaxed);displayCycleMs.store(NowMs(),std::memory_order_relaxed);
-    const int64_t panel=panelPeriod.load(std::memory_order_relaxed);
-    if(!panel || ns<panel)panelPeriod.store(ns,std::memory_order_relaxed);
 }
 bool FpsCap() {return fpsCap.load(std::memory_order_relaxed);}
 void SetFpsCap(bool on) {fpsCap.store(on,std::memory_order_relaxed);}
@@ -194,30 +258,21 @@ namespace {
 // display cycle and the cycle after repeats one. So the producer is held after its Present until the instant that
 // puts its NEXT Present in the middle of a display cycle, the farthest point from where the XR thread takes the
 // newest frame (xrWaitFrame's return, DisplayPeriod). A game that cannot reach the refresh is never held.
-// THE REFRESH IS THE PANEL'S, NOT THE ONE THE RUNTIME THROTTLES TO. SteamVR predicts a period of two (or more) panel
-// periods while it runs a slow game at a fraction of the refresh; held to that, a game at 77 fps was held to 60, the
-// runtime saw 60 and kept the fraction, and the game swung between 52 and 78 fps (2026-11-02, Pimax at 120 Hz: 58
-// fps in the seconds the runtime mostly predicted 16.7 ms, 74 in the others; 84-89 steady with the cap off).
-// A STEADY BEAT, NOT A CHASE OF THE CYCLE'S MIDDLE (the fork, 2026-11-03). Upstream aimed each Present at the next
-// mid-cycle instant after xrWaitFrame's return: a game finishing a little past one of those instants was held to the
-// next one, a whole period later, and xrWaitFrame's return in this fork's game-paced loop follows the game's own
-// frames. At 72 Hz with the cap on the game ran at 13.9 ms a frame with frames of 24-28 ms between them, and each
-// one showed as the scene jumping ahead and then standing still for a display frame ([xrseq]: the lag behind the
-// capture falling by 10-13 ms in one frame, a display slot repeated a few frames on). So the game is released on a
-// beat one panel period apart: a frame done early waits for its beat, one done late goes at once and the next beat
-// stays where it was (the average rate holds and nothing wraps), and one late by half a period or more -- a load, a
-// hitch, a game below the refresh -- starts the beat again from there. A game that cannot reach the refresh is
-// never held.
 // Caller holds the pacing lock.
 void CapToDisplay(int64_t period) {
-    struct State {HANDLE timer{};double next{};~State(){if(timer)CloseHandle(timer);}};
+    struct State {HANDLE timer{};double released{},work{};~State(){if(timer)CloseHandle(timer);}};
     static State s;
     const double now=NowMs(),cycle=displayCycleMs.load(std::memory_order_relaxed),per=double(period)*1e-6;
     // No XR cycle for a while (session idle or lost): nothing to pace against.
-    if(!fpsCap.load(std::memory_order_relaxed) || !period || now-cycle>100) {s.next=0;return;}
-    if(s.next<=0 || now>s.next+per*.5)s.next=now;
-    const double wait=s.next-now;
-    s.next+=per;
+    if(!fpsCap.load(std::memory_order_relaxed) || !period || now-cycle>100) {s.released=s.work=0;return;}
+    // The game's own time from release to the end of its Present, smoothed over about eight frames.
+    if(s.released>0) {const double w=now-s.released;if(w>0 && w<100)s.work=s.work>0 ? s.work+(w-s.work)*.125 : w;}
+    double wait=0;
+    if(s.work>0 && s.work<per*.9) {
+        // The first mid-cycle instant at least half a period away: one period on from a Present already there.
+        const double next=cycle+per*(.5+std::ceil((now-cycle)/per));
+        wait=std::min(next-s.work-now,per*2);
+    }
     if(wait>.2) {
         if(!s.timer)s.timer=CreateWaitableTimerExW(nullptr,nullptr,CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,TIMER_ALL_ACCESS);
         if(s.timer) {
@@ -226,18 +281,51 @@ void CapToDisplay(int64_t period) {
         }
         ++CyberpunkVR_DebugFpsCap[0];
     } else ++CyberpunkVR_DebugFpsCap[1];
+    s.released=NowMs();
 }
 }
-// After each Present (Hooks/SwapChain.cpp). This fork has no native frame generator to pace for (FSR3 runs in the
-// headset's path, Framegen/Fsr3.hpp): of upstream's pacing only the refresh cap is left.
+void PacingReady(bool ready) {
+    pacingReady.store(ready,std::memory_order_relaxed);
+    if(!ready){pacingIntervalMs.store(0,std::memory_order_relaxed);resetPacing.store(true,std::memory_order_relaxed);}
+}
+void OnPresentationCycle(bool missedAdjacentFrame) {
+    static AdaptivePacing feedback;
+    if(!Enabled() || !autoPace.load(std::memory_order_relaxed)) {feedback.Reset();pacingIntervalMs=0;return;}
+    if(resetPacing.exchange(false,std::memory_order_relaxed))feedback.Reset();
+    pacingIntervalMs.store(feedback.Observe(NowMs(),double(displayPeriod.load(std::memory_order_relaxed))*2e-6,missedAdjacentFrame),std::memory_order_relaxed);
+}
 void PaceRenderedFrame() {
+    struct Timer {HANDLE handle{};double last{};~Timer(){if(handle)CloseHandle(handle);}};
+    // The game's Present jobs can run on different workers. A TLS deadline
+    // limits each worker independently, allowing the combined stream to run
+    // faster than half refresh. Serialize one schedule for that stream.
+    static Timer timer;
     static std::mutex paceMutex;
     std::lock_guard paceLock(paceMutex);
-    CapToDisplay(panelPeriod.load(std::memory_order_relaxed));
+    const auto period=displayPeriod.load(std::memory_order_relaxed);
+    // Framegen's pacing (two display periods a real frame) when it runs; the plain refresh cap otherwise.
+    if(!Enabled() || !autoPace.load(std::memory_order_relaxed) || !pacingReady.load(std::memory_order_relaxed) || !period) {
+        timer.last=0;CapToDisplay(period);return;
+    }
+    const double now=NowMs(),interval=std::max(double(period)*2e-6,pacingIntervalMs.load(std::memory_order_relaxed));
+    const double remaining=timer.last+interval-now;
+    if(remaining>.2 && remaining<=80) {
+        if(!timer.handle)timer.handle=CreateWaitableTimerExW(nullptr,nullptr,CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,TIMER_ALL_ACCESS);
+        if(timer.handle) {
+            LARGE_INTEGER due{};due.QuadPart=-static_cast<LONGLONG>(remaining*10000.0);
+            if(SetWaitableTimerEx(timer.handle,&due,0,nullptr,nullptr,nullptr,0))WaitForSingleObject(timer.handle,100);
+        }
+    }
+    const auto done=NowMs();timer.last=timer.last && done<timer.last+interval*1.5 ? timer.last+interval : done;
 }
 bool ParseSetting(const char* line,Settings& value) {
     int n{};float f{};
-    if(sscanf_s(line,"xr_framegen_overlay = %d",&n)==1)value.overlay=n!=0;
+    if(sscanf_s(line,"xr_framegen = %d",&n)==1)value.enabled=n!=0;
+    else if(sscanf_s(line,"xr_framegen_overlay = %d",&n)==1)value.overlay=n!=0;
+    else if(sscanf_s(line,"xr_framegen_pace = %d",&n)==1)value.autoPace=n!=0;
+    else if(sscanf_s(line,"xr_framegen_backend = %d",&n)==1)value.backend=Backend(std::clamp(n,0,2));
+    else if(sscanf_s(line,"xr_framegen_quality = %d",&n)==1)value.quality=n;
+    else if(sscanf_s(line,"xr_framegen_flow_scale = %d",&n)==1)value.flowScale=n;
     else if(sscanf_s(line,"xr_framegen_overlay_corner = %d",&n)==1)value.overlayCorner=n;
     else if(sscanf_s(line,"xr_framegen_overlay_layout = %d",&n)==1)value.overlayLayout=n;
     else if(sscanf_s(line,"xr_framegen_overlay_follow = %d",&n)==1)value.overlayFollow=n;
@@ -251,8 +339,10 @@ bool ParseSetting(const char* line,Settings& value) {
     return true;
 }
 void WriteSettings(void* file,const Settings& s) {
-    std::fprintf(static_cast<FILE*>(file),"xr_framegen_overlay=%d\nxr_framegen_overlay_corner=%d\n",s.overlay,s.overlayCorner);
+    std::fprintf(static_cast<FILE*>(file),"xr_framegen=%d\nxr_framegen_overlay=%d\nxr_framegen_pace=%d\nxr_framegen_backend=%d\nxr_framegen_quality=%d\nxr_framegen_flow_scale=%d\nxr_framegen_overlay_corner=%d\n",
+        s.enabled,s.overlay,s.autoPace,int(s.backend),s.quality,s.flowScale,s.overlayCorner);
     std::fprintf(static_cast<FILE*>(file),"xr_framegen_overlay_layout=%d\nxr_framegen_overlay_follow=%d\nxr_framegen_history=%d\nxr_framegen_overlay_cone=%.2f\nxr_framegen_overlay_scale=%.3f\nxr_framegen_overlay_distance=%.3f\nxr_framegen_overlay_x=%.2f\nxr_framegen_overlay_y=%.2f\n",
         s.overlayLayout,s.overlayFollow,s.historySeconds,s.overlayCone,s.overlayScale,s.overlayDistance,s.overlayX,s.overlayY);
 }
 }
+#endif

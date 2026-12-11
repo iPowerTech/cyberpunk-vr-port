@@ -1,3 +1,4 @@
+#if !CVR_RUST_VRIK   // the Rust build compiles nothing of this file: what it defined is Rust's
 // Dred -- what killed the device, when D3D12 will not say.
 //
 // A device-removed HRESULT on its own carries no information: the call that returned it is usually not
@@ -28,6 +29,7 @@
 #include <d3d12sdklayers.h>
 #include <cstring>
 
+#if !CVR_RUST_VRIK
 extern void Log(const char* fmt, ...);
 extern volatile int g_verboseLog; // gate per-frame spam (ClipCursor / depth-diag)
 extern "C" void PrepareStartupLiveControls();
@@ -41,66 +43,21 @@ extern "C" UINT GetForcedDisplayModeHeight();
 extern "C" UINT GetForcedWindowWidth();
 extern "C" UINT GetForcedWindowHeight();
 extern "C" int GetMenuMode();
+#endif
 
-// WE WERE LOSING EVERY DRED DUMP TO A RACE WE COULD NOT WIN FROM Present.
-//
-// DumpDredOnce used to be reachable from ONE place: the Present hook, when Present itself returned a
-// device-removed HRESULT (SwapChain.cpp). CP2077 never gets that far. Its own GPU watchdog notices
-// the removal first and goes straight to
-//     gpuApiDX12Error.cpp:42  "Gpu Crash for unknown reasons! ... Check if Breadcrumbs or Aftermath
-//     logged anything useful."
-// which tears the process down. So every one of those crashes shipped with DRED enabled, breadcrumbs
-// recorded, and nothing ever read them -- the engine was literally asking for the data we already had.
-//
-// This watchdog reads it. It polls GetDeviceRemovedReason on the tracked device, off the render
-// thread so a hung or blocked render thread cannot silence it, and dumps the moment the device goes.
-// 50 ms is chosen against the engine, not against the GPU: the removal has already happened by the
-// time either of us can see it, and the only question is who reads DRED before the process dies.
-//
-// GetDeviceRemovedReason on a live device is a cheap flag read, so this costs nothing until it
-// matters. The thread exits after one dump -- DumpDredOnce is once-per-session by design, and a
-// removed device produces the same answer forever after.
-static std::atomic<bool> g_dredWatchdogStarted{false};
-
-static void StartDredWatchdogOnce() {
-    bool expected = false;
-    if (!g_dredWatchdogStarted.compare_exchange_strong(expected, true)) {
-        return;
-    }
-    std::thread([] {
-        for (;;) {
-            Sleep(50);
-            Microsoft::WRL::ComPtr<ID3D12Device> device;
-            {
-                std::lock_guard<std::mutex> lock(g_dredMutex);
-                if (g_dredDumped) return;     // Present, or a previous tick, already got it
-                device = g_dredDevice;
-            }
-            if (!device) continue;
-            const HRESULT reason = device->GetDeviceRemovedReason();
-            if (reason == S_OK) continue;
-            Log("[DRED] watchdog: device removed, reason=0x%08X -- dumping before the engine's "
-                "own handler tears the process down\n", static_cast<unsigned>(reason));
-            DumpDredOnce(nullptr, reason);
-            return;
-        }
-    }).detach();
-}
-
+#if CVR_RUST_VRIK
+// DRED, the GPU diagnostics and the dump are rust/crates/cvr-gpu/src/gpu_diag.rs; the C++ names their callers use stay.
+#else
 void RememberDredDevice(ID3D12Device* device) {
     if (!device) {
         return;
     }
-    {
-        std::lock_guard<std::mutex> lock(g_dredMutex);
-        if (g_dredDevice.Get() != device) {
-            g_dredDevice = device;
-            g_dredDumped = false;
-            Log("[DRED] Tracking D3D12 device %p\n", device);
-        }
+    std::lock_guard<std::mutex> lock(g_dredMutex);
+    if (g_dredDevice.Get() != device) {
+        g_dredDevice = device;
+        g_dredDumped = false;
+        Log("[DRED] Tracking D3D12 device %p\n", device);
     }
-    // Outside the lock: the watchdog takes the same mutex on its first tick.
-    StartDredWatchdogOnce();
 }
 
 void RememberDredDeviceFromSwapChain(IDXGISwapChain* swapChain) {
@@ -291,27 +248,10 @@ void DumpDredOnce(IDXGISwapChain* swapChain, HRESULT presentHr) {
 // The engine sees a removed device on its own fences and asserts before any Present of ours fails, so the dump
 // also hangs off a fence of ours: a removed device completes every fence to UINT64_MAX, which signals an event
 // waiting for that value. DRED's page-fault data needs the engine's Aftermath off (-gpuFlag noAftermath).
-// A game started from its launcher does not get an environment of ours, so the same words also come from a file
-// beside the exe, cvr_gpu_diag.txt (its first line), when the variable is not set. Absent, nothing changes.
 static int GpuDiagLevel() {
     static const int level = [] {
         char value[32]{};
-        DWORD n = GetEnvironmentVariableA("CVR_GPU_DIAG", value, sizeof(value));
-        if (!n) {
-            char path[MAX_PATH]{};
-            const DWORD len = GetModuleFileNameA(nullptr, path, MAX_PATH);
-            char* slash = len && len < MAX_PATH ? strrchr(path, '\\') : nullptr;
-            FILE* f = nullptr;
-            if (slash && size_t(slash - path) + 18 < MAX_PATH) {
-                strcpy_s(slash + 1, MAX_PATH - size_t(slash + 1 - path), "cvr_gpu_diag.txt");
-                if (fopen_s(&f, path, "r") == 0 && f) {
-                    if (!fgets(value, sizeof(value), f)) value[0] = 0;
-                    fclose(f);
-                    n = static_cast<DWORD>(strlen(value));
-                    if (n) Log("[DRED] cvr_gpu_diag.txt beside the exe: %s\n", value);
-                }
-            }
-        }
+        const DWORD n = GetEnvironmentVariableA("CVR_GPU_DIAG", value, sizeof(value));
         if (!n || n >= sizeof(value) || value[0] == '0') return 0;
         return strstr(value, "debug") ? 2 : 1;      // "lists" (Hooks/ListAudit.cpp) also turns DRED on
     }();
@@ -424,3 +364,5 @@ static void DumpDred(const Microsoft::WRL::ComPtr<ID3D12Device>& device, HRESULT
     LogDredBreadcrumbs(dred.Get());
     LogDredPageFault(dred.Get());
 }
+#endif
+#endif

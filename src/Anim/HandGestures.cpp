@@ -5,7 +5,6 @@
 #include "Anim/VrikHook.hpp"
 #include "Anim/ReloadPose.hpp"
 #include "Anim/Cyberware.hpp"
-#include "Anim/WheelGrab.hpp"
 #include "Runtimes/FingerGrip.hpp"
 #include <cmath>
 #include "Core/VrCoreShared.hpp"
@@ -13,18 +12,15 @@
 #include <cstring>
 
 extern "C" int CyberpunkVR_CarryLeft;
-extern char g_VRSmokeFingerName[32][48],g_VRSmokeFingerNameL[32][48];
+extern "C" char g_VRSmokeFingerName[32][48],g_VRSmokeFingerNameL[32][48];
+// The gestures' switches and probes, defined in src/Anim/CharacterRigState.cpp (the Rust port shares them).
 extern "C" {
-__declspec(dllexport) int CyberpunkVR_GestureMode[2]{};
-__declspec(dllexport) float CyberpunkVR_GestureClosed[2][5]{};
-__declspec(dllexport) float CyberpunkVR_GestureStraight[2][5]{};
-// 1 = finger tracking (xr_finger_bones): each of V's fingers follows its own from OpenXR hand tracking. Hand tracking
-// itself is enabled at start whenever offered and its trackers made once this is on (Runtimes/FingerGrip.cpp); turned off, the fingers go back live.
-__declspec(dllexport) int CyberpunkVR_FingerBones=0;
-// Finger spread from hand tracking (xr_finger_spread): 0 = off (fingers only curl), 1 = default, up to 2.
-__declspec(dllexport) float CyberpunkVR_FingerSpread=1.0f;
-// 1 = the fingers also spread sideways (xr_finger_spread_enabled); 0 = they only bend, from the curl.
-__declspec(dllexport) int CyberpunkVR_FingerSpreadOn=1;
+__declspec(dllexport) extern int CyberpunkVR_GestureMode[2];
+__declspec(dllexport) extern float CyberpunkVR_GestureClosed[2][5];
+__declspec(dllexport) extern float CyberpunkVR_GestureStraight[2][5];
+__declspec(dllexport) extern int CyberpunkVR_FingerBones;
+__declspec(dllexport) extern float CyberpunkVR_FingerSpread;
+__declspec(dllexport) extern int CyberpunkVR_FingerSpreadOn;
 }
 namespace cvr::gestures {
 namespace {
@@ -52,12 +48,12 @@ void ApplyCalibration(int side,const char* suffix,const CalibrationWeights& weig
     std::copy_n(result,4,rotation);
 }
 void PublishInput(float lg,float rg,float lt,float rt,bool thumb,bool enabled) {
-    const uint64_t now=GetTickCount64()&0x3fffffffull;
+    const uint64_t now=VRIK_ClockMs()&0x3fffffffull;
     input.store(Byte(lg)|(Byte(rg)<<8)|(Byte(lt)<<16)|(Byte(rt)<<24)|
         (uint64_t(thumb)<<32)|(uint64_t(enabled)<<33)|(now<<34),std::memory_order_release);
 }
 void PublishEquipment(int mask) {
-    equipment.store((GetTickCount64()<<2)|uint64_t(mask&3),std::memory_order_release);
+    equipment.store((VRIK_ClockMs()<<2)|uint64_t(mask&3),std::memory_order_release);
 }
 namespace {
 // Writes one hand's digits: from the bone's current local towards straight, then towards the native fist, per
@@ -115,10 +111,9 @@ GloveState gloves[2];
 }
 void Apply(uint8_t* buffer) {
     CyberpunkVR_GestureMode[0]=CyberpunkVR_GestureMode[1]=0;
-    // Fork: in a car the gestures are a free hand's only (below); on a bike none, as before.
-    if(!buffer || g_VRBind!=4 || (g_isInVehicle && anim::WheelMountedBike()))return;
+    if(!buffer || g_VRBind!=4 || g_isInVehicle)return;
     const auto controls=input.load(std::memory_order_acquire),held=equipment.load(std::memory_order_acquire);
-    const auto now=GetTickCount64();
+    const auto now=VRIK_ClockMs();
     if(!((controls>>33)&1) || ((now-(controls>>34))&0x3fffffffull)>250 ||
         !held || now<(held>>2) || now-(held>>2)>500)return;
     const int kind=cyberware::SelectedKind();
@@ -129,9 +124,6 @@ void Apply(uint8_t* buffer) {
         if(CyberpunkVR_FingerBones!=0 && fingergrip::TrackedCurl(side,unused)){state[side]={};continue;}
         const bool owned=((held>>side)&1)!=0 || PortHolds(side);
         if(owned){state[side]={};CyberpunkVR_GestureMode[side]=0;continue;}
-        // Fork: IN A CAR a hand away from the wheel points on the grip as on foot (user, 2026-11-23); one holding the
-        // wheel, or within reach to take it, keeps the driving's fingers (WheelGrab WheelFingers; its index is 0 right).
-        if(g_isInVehicle && !anim::WheelHandAway(1-side)){state[side]={};continue;}
         const float grip=float((controls>>(side*8))&255)/255.f;
         const float trigger=float((controls>>(16+side*8))&255)/255.f;
         // R3 belongs only to the right hand. L3 remains the game's ability.
@@ -160,7 +152,7 @@ void Apply(uint8_t* buffer) {
 }
 void ApplyGloves(uint8_t* buffer) {
     if(!buffer || g_VRBind!=4 || CyberpunkVR_FingerBones==0)return;
-    const auto now=GetTickCount64();
+    const auto now=VRIK_ClockMs();
     const auto epoch=g_VrikFrameEpoch.load(std::memory_order_relaxed);
     for(int side=0;side<2;++side) {
         float curl[5];

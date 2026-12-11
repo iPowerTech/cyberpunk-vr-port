@@ -5,9 +5,11 @@
 // Split verbatim from openxr_manager.cpp (OpenXRManager methods). Shared module
 // state/helpers via openxr_internal.h (inline).
 #include <atomic>
+#if !CVR_RUST_VRIK
 extern "C" int CyberpunkVR_BindPoseToImage;
+#endif
 #include "Runtimes/OpenXRManager.hpp"
-#include "Runtimes/XrGpuTimeline.hpp"
+#include "Runtimes/XrCaptureState.hpp"
 #include "Camera/ImagePoseIdentity.hpp"
 #include "Camera/ImagePoseMath.hpp"
 #include "Camera/CameraState.hpp"
@@ -37,16 +39,21 @@ extern "C" int CyberpunkVR_BindPoseToImage;
 
 // Right eye source, from the stereo module. "Fresh" returns null once the VRCAM view stops
 // updating, which is what makes the fallback to mono automatic.
+#if !CVR_RUST_VRIK
 extern "C" ID3D12Resource* CyberpunkVR_GetVrcamEyeTextureFresh();
+#endif
 // The finished HUD surface, snapshotted by sync_stereo, plus the engine's own composite
 // constants read out of its b6 buffer.
+#if !CVR_RUST_VRIK
 extern "C" ID3D12Resource* CyberpunkVR_GetHudTexture();
+#endif
 // The scanner's object outline. The second eye renders its OWN -- the writer is
 // CRenderNode_RenderVisionElements, which dispatches for both views (it never showed up in the
 // draw census because it does not draw). What VRCAM never gets is the chain that composites the
 // layer, so sync_stereo snapshots it and it is blended in here. Copying MAIN's would be wrong on
 // principle: an outline traces on-screen silhouettes, so MAIN's would sit at MAIN's parallax and
 // read as double vision.
+#if !CVR_RUST_VRIK
 extern "C" ID3D12Resource* CyberpunkVR_GetVisionTexture();
 extern "C" int CyberpunkVR_VisionToSecondEye;
 extern "C" int CyberpunkVR_VisionDebug;         // 0 blend, 1 opaque replace, 2 additive
@@ -54,9 +61,11 @@ extern "C" int CyberpunkVR_VisionFit;           // 1 = pixel-exact rather than s
 extern "C" float CyberpunkVR_VisionOffX;
 extern "C" float CyberpunkVR_VisionOffY;
 extern "C" unsigned long long CyberpunkVR_DebugVisionOverlays;
+#endif
 // The barrel dot, published by the ImGui overlay (imgui_overlay.cpp) in NDC after its own zoom
 // compensation. Taking the finished number rather than re-projecting keeps the two eyes' dots
 // identical by construction.
+#if !CVR_RUST_VRIK
 extern "C" float    CyberpunkVR_BarrelDotNdcX;
 extern "C" float    CyberpunkVR_BarrelDotNdcX2;   // the second eye's own value
 extern "C" float    CyberpunkVR_BarrelDotNdcY;
@@ -68,14 +77,19 @@ extern "C" ID3D12Resource* CyberpunkVR_GetHudBlurTexture();
 extern "C" ID3D12Resource* CyberpunkVR_GetHudExposureBuffer();
 extern "C" ID3D12Resource* CyberpunkVR_GetFrameConstantBuffer();
 extern "C" ID3D12Resource* CyberpunkVR_GetHudConstantBuffer();
+#endif
 extern "C" void CyberpunkVR_NoteHudCompositeInputs(const void* hud, const void* blur,
                                                    const void* expo, const void* frameCb,
                                                    const void* hudCb);
+#if !CVR_RUST_VRIK
 extern "C" ID3D12Resource* CyberpunkVR_GetMainOutTexture();
 extern "C" ID3D12Resource* CyberpunkVR_GetMainSceneTexture();
+#endif
 // Not extern "C" (it returns a C++ struct), so it keeps sync_stereo's namespace.
 namespace cvr { ColorBlit::HudParams CyberpunkVR_GetHudParams(); }
+#if !CVR_RUST_VRIK
 extern "C" int CyberpunkVR_StereoSubmit;
+#endif
 // How far away the composited HUD should sit, in metres. 0 = leave it at infinity, which is what
 // pasting it at the same pixel in both eyes amounts to. Live-tunable rather than a vrport.ini
 // setting because the comfortable value is personal and worth sweeping in the headset.
@@ -93,6 +107,9 @@ extern "C" int CyberpunkVR_StereoSubmit;
 // So this is a per-headset preference with two defensible settings, not a bug with a fix. Set it to
 // 1.8 (or sweep it) to get the finite-distance HUD back; leave it at 0 for identical placement in both
 // eyes. The shift code below reads it every frame, so it can be moved live from the debugger.
+#if CVR_RUST_VRIK
+// Defined in Rust: rust/crates/cvr-render/src/render_moved_exports.rs.
+#else
 extern "C" __declspec(dllexport) float CyberpunkVR_HudDistanceM = 0.0f;
 // THE SECOND EYE WITHOUT A COMPOSITE IS A COPY. When no HUD is composited into eye 1, ColorBlit's
 // plain blit samples the _UNORM_SRGB snapshot (decoded to linear) into a _UNORM_SRGB target
@@ -101,7 +118,13 @@ extern "C" __declspec(dllexport) float CyberpunkVR_HudDistanceM = 0.0f;
 // same way). The GPU stage profile measured that pass at 134 us per frame against 34 us for
 // eye 0's copy (run 834). 1 = CopyResource when size and the 8-bit RGBA family match, 0 = blit.
 extern "C" __declspec(dllexport) int CyberpunkVR_SecondEyeCopy = 1;
+#endif
+#if CVR_RUST_VRIK
+// Defined in Rust: rust/crates/cvr-render/src/used_moved_exports.rs.
+#else
 extern "C" __declspec(dllexport) std::atomic<unsigned long long> CyberpunkVR_DebugSecondEyeCopies{0};
+#endif
+#if !CVR_RUST_VRIK  // the C++ capture's eye copies; the Rust build's are xr_capture.rs's
 namespace {
 int CopyFamily(DXGI_FORMAT f) {
     switch (f) {
@@ -185,6 +208,9 @@ bool OpenXRManager::EnsureVrcamEyeTexture(uint32_t width, uint32_t height, DXGI_
 
 // The whole window for a menu under engine stereo, and the blit that squeezes it into one eye's snapshot (the
 // snapshot has the backbuffer's own format, which is the blit's target view). Rests in COPY_DEST.
+#endif
+#if !CVR_RUST_VRIK
+// The Rust build's is rust/crates/cvr-render/src/xr_capture_state.rs menu_window.
 bool OpenXRManager::EnsureMenuWindow(const D3D12_RESOURCE_DESC& backBufferDesc) {
     if (!m_d3dDevice || backBufferDesc.Width < 2 || !backBufferDesc.Height) return false;
     const D3D12_RESOURCE_DESC have = m_menuWindow ? m_menuWindow->GetDesc() : D3D12_RESOURCE_DESC{};
@@ -217,7 +243,9 @@ bool OpenXRManager::EnsureMenuWindow(const D3D12_RESOURCE_DESC& backBufferDesc) 
     return m_menuBlit->EnsureInitialized(m_d3dDevice, backBufferDesc.Format,
                                          static_cast<uint32_t>(backBufferDesc.Width / 2), backBufferDesc.Height);
 }
+#endif
 
+#if !CVR_RUST_VRIK   // unused by the Rust build
 bool OpenXRManager::EnsureMonoCaptureResource(const D3D12_RESOURCE_DESC& sourceDesc) {
     if (!m_d3dDevice || !m_d3dQueue) {
         return false;
@@ -230,6 +258,11 @@ bool OpenXRManager::EnsureMonoCaptureResource(const D3D12_RESOURCE_DESC& sourceD
         return false;
     }
 
+#if CVR_RUST_VRIK
+    // The capture's ring (rust/crates/cvr-render/src/xr_capture_state.rs): each part made when its slot is empty.
+    if (!cvr_xr_capture_ensure_ring(m_d3dDevice, m_captureCmdAllocators, m_captureCmdLists, &m_captureFence, &m_captureFenceEvent))
+        return false;
+#else
     if (!m_captureCmdAllocators[0]) {
         for (int i = 0; i < 3; ++i) {
             if (FAILED(m_d3dDevice->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&m_captureCmdAllocators[i])))) {
@@ -263,21 +296,12 @@ bool OpenXRManager::EnsureMonoCaptureResource(const D3D12_RESOURCE_DESC& sourceD
             return false;
         }
     }
-    if (!m_readyFence) {
-        if (FAILED(m_d3dDevice->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&m_readyFence)))) {
-            Log("OpenXRManager: Failed to create capture ready fence\n");
-            return false;
-        }
-        SetD3DName(m_readyFence, L"OpenXR_capture_ready_fence");
-    }
-    if (!m_readyEvent) {
-        m_readyEvent = CreateEventA(nullptr, FALSE, FALSE, nullptr);
-        if (!m_readyEvent) {
-            Log("OpenXRManager: Failed to create capture ready event\n");
-            return false;
-        }
-    }
+#endif
 
+#if CVR_RUST_VRIK
+    // The snapshot pool is Rust's (rust/crates/cvr-render/src/xr_capture_state.rs).
+    return cvr_xr_capture_ensure_pool(m_d3dDevice, &sourceDesc);
+#else
     {
         std::lock_guard<std::mutex> lock(m_presentMutex);
         if (m_monoPool[0] &&
@@ -289,11 +313,9 @@ bool OpenXRManager::EnsureMonoCaptureResource(const D3D12_RESOURCE_DESC& sourceD
 
         // The pool owns the references now; m_monoCapturedFrame.texture just points at
         // whichever pool entry currently holds the newest frame.
-        for (int i = 0; i < kMonoPoolSlots; ++i) {
+        for (int i = 0; i < 3; ++i) {
             if (m_monoPool[i]) { m_monoPool[i]->Release(); m_monoPool[i] = nullptr; }
         }
-        m_captureQueue.clear();
-        m_monoShownFrame = {};
         m_monoCapturedFrame.texture = nullptr;
         m_monoCapturedFrame.width = 0;
         m_monoCapturedFrame.height = 0;
@@ -305,10 +327,10 @@ bool OpenXRManager::EnsureMonoCaptureResource(const D3D12_RESOURCE_DESC& sourceD
 
     D3D12_HEAP_PROPERTIES heapProps{};
     heapProps.Type = D3D12_HEAP_TYPE_DEFAULT;
-    ID3D12Resource* created[kMonoPoolSlots] = {};
+    ID3D12Resource* created[3] = {};
     auto captureDesc = sourceDesc;
     captureDesc.Flags |= D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
-    for (int i = 0; i < kMonoPoolSlots; ++i) {
+    for (int i = 0; i < 3; ++i) {
         if (FAILED(m_d3dDevice->CreateCommittedResource(
                 &heapProps,
                 D3D12_HEAP_FLAG_NONE,
@@ -325,10 +347,8 @@ bool OpenXRManager::EnsureMonoCaptureResource(const D3D12_RESOURCE_DESC& sourceD
 
     {
         std::lock_guard<std::mutex> lock(m_presentMutex);
-        for (int i = 0; i < kMonoPoolSlots; ++i) m_monoPool[i] = created[i];
+        for (int i = 0; i < 3; ++i) m_monoPool[i] = created[i];
         m_monoPoolSlot = 0;
-        m_captureQueue.clear();
-        m_monoShownFrame = {};
         m_monoCapturedFrame.texture = m_monoPool[0];
         m_monoCapturedFrame.width = width;
         m_monoCapturedFrame.height = height;
@@ -340,17 +360,22 @@ bool OpenXRManager::EnsureMonoCaptureResource(const D3D12_RESOURCE_DESC& sourceD
 
     Log("OpenXRManager: Mono snapshot resource ready. size=%ux%u format=%u\n", width, height, format);
     return true;
+#endif
 }
+#endif
 
 // [DEPTH] Accessors implemented in swapchain_hooks.cpp — the game's pinned
 // scene depth resource and its CURRENT (observed) D3D12 resource state.
+#if !CVR_RUST_VRIK
 extern "C" ID3D12Resource* OmoAcquireSceneDepthResource(); // returns one owned reference
 extern "C" unsigned int OmoGetSceneDepthState();
 extern "C" unsigned int OmoGetSceneDepthWidth();
 extern "C" unsigned int OmoGetSceneDepthHeight();
 extern "C" unsigned int OmoGetSceneDepthFormat();
 extern "C" ID3D12CommandQueue* OmoGetSceneDepthWriterQueue(); // game's depth-writer queue (safe mono depth capture)
+#endif
 
+#if !CVR_RUST_VRIK  // rust/crates/cvr-render/src/depth_layer.rs Layer::ensure
 bool OpenXRManager::EnsureStereoDepthSwapchains(const cvr::depth::Plan& plan) {
     if(!m_depthLayerSupported || !m_session || m_eyeSwapchains.size()!=2)return false;
     if(!m_depthSwapchainFormat) {
@@ -400,7 +425,9 @@ bool OpenXRManager::EnsureStereoDepthSwapchains(const cvr::depth::Plan& plan) {
     }
     return true;
 }
+#endif
 
+#if !CVR_RUST_VRIK  // the legacy single-view depth snapshot: never read since depth_layer.rs replaced it
 bool OpenXRManager::EnsureDepthSnapshot(ID3D12Resource* gameDepth) {
     std::lock_guard<std::mutex> snapshotLock(m_presentMutex);
     if (!gameDepth || !m_d3dDevice) {
@@ -741,7 +768,10 @@ bool OpenXRManager::RecordDepthCapture(ID3D12GraphicsCommandList* cmdList,
     cmdList->ResourceBarrier(postCount, post);
     return ok;
 }
+#endif
 
+#if !CVR_RUST_VRIK
+// Not called in the Rust build (the depth goes through CaptureSceneDepthInline).
 bool OpenXRManager::CaptureMonoDepthOnWriterQueue(uint64_t serial) {
     if (GetMonoDepthCapture() == 0) return false;
     Microsoft::WRL::ComPtr<ID3D12Resource> depthLease;
@@ -790,9 +820,13 @@ bool OpenXRManager::CaptureMonoDepthOnWriterQueue(uint64_t serial) {
     m_depthSnapshotWriterFence = fv;  // submit path waits on this before reading m_depthSnapshot
     return true;
 }
+#endif
 
 // 1 = while a menu is open, both eyes get the backbuffer (the menu) instead of pairing it with
 // VRCAM_s stale view of the world. 0 = the previous behaviour, for A/B.
+#if CVR_RUST_VRIK
+// Defined in Rust: rust/crates/cvr-render/src/used_moved_exports.rs.
+#else
 extern "C" __declspec(dllexport) int CyberpunkVR_MonoMenu = 1;
 
 
@@ -814,11 +848,17 @@ extern "C" __declspec(dllexport) std::atomic<unsigned long long> CyberpunkVR_Deb
 extern "C" __declspec(dllexport) std::atomic<unsigned long long> CyberpunkVR_DebugCapSkipNoSlot   = 0;
 extern "C" __declspec(dllexport) std::atomic<unsigned long long> CyberpunkVR_DebugCapSkipFence    = 0;
 extern "C" __declspec(dllexport) std::atomic<unsigned long long> CyberpunkVR_DebugCapSkipReset    = 0;
+#endif
 // Defined in the stereo module (src/Stereo/Capture.cpp): the second-eye content age it already
 // computes for its own staleness gate. Sampled below rather than recomputed.
+#if !CVR_RUST_VRIK
 extern "C" __declspec(dllexport) extern uint32_t CyberpunkVR_DebugVrcamEyeAgeMs;
 extern "C" __declspec(dllexport) extern uint32_t CyberpunkVR_DebugVrcamEyeAgeUs;
+#endif
 
+#if CVR_RUST_VRIK
+// Defined in Rust: rust/crates/cvr-render/src/used_moved_exports.rs.
+#else
 extern "C" __declspec(dllexport) std::atomic<unsigned long long> CyberpunkVR_DebugCapOk           = 0;
 // The second eye's CONTENT age -- see the sampling site for why this is not the same thing as [xreye].
 extern "C" __declspec(dllexport) std::atomic<unsigned long long> CyberpunkVR_DebugEyeAgeCount     = 0;
@@ -828,15 +868,12 @@ extern "C" __declspec(dllexport) std::atomic<unsigned long long> CyberpunkVR_Deb
 extern "C" __declspec(dllexport) std::atomic<unsigned long long> CyberpunkVR_DebugEyeAgeBuckets[4] = {};
 // The bounded fence wait: how often it is entered at all, and how long it actually blocked.
 extern "C" __declspec(dllexport) std::atomic<unsigned long long> CyberpunkVR_DebugCapFenceWaits   = 0;
-// The GAME'S queue told to wait on the GPU for the XR loop's copies -- and, through them, FSR3's dispatch -- before a
-// capture rewrites an image they read ([xrcap]). Each one puts the headset's work in front of the game's next frame.
-extern "C" __declspec(dllexport) std::atomic<unsigned long long> CyberpunkVR_DebugCapQueueWaitsOnXr = 0;
-extern "C" __declspec(dllexport) std::atomic<unsigned long long> CyberpunkVR_DebugCapQueueWaitBehind = 0;
 extern "C" __declspec(dllexport) std::atomic<unsigned long long> CyberpunkVR_DebugCapFenceUsSum   = 0;
 extern "C" __declspec(dllexport) std::atomic<unsigned long long> CyberpunkVR_DebugCapFenceUsMax   = 0;
-// Captures that left m_captureQueue unshown because it was full: the XR loop was that far behind, or not taking them.
-extern "C" __declspec(dllexport) std::atomic<unsigned long long> CyberpunkVR_DebugCapQueueDropped = 0;
+#endif
 
+#if !CVR_RUST_VRIK
+// The Rust build's is rust/crates/cvr-render/src/xr_capture_state.rs cvr_xr_capture_take.
 ID3D12Resource* OpenXRManager::AcquireCapturedVrcamLocked(uint64_t serial,uint32_t maxReuse,
         XrPosef* pose,XrFovf* fov,uint64_t* poseId,bool* reused) {
     int best=-1;
@@ -857,29 +894,9 @@ ID3D12Resource* OpenXRManager::AcquireCapturedVrcamLocked(uint64_t serial,uint32
     *pose=label.pose;*fov=label.fov;*poseId=label.poseId;*reused=bestSerial!=serial;
     return resource;
 }
+#endif
 
-// m_presentMutex held. The images the pools must not write into: the newest capture's, the one the headset had
-// last, and every capture still in m_captureQueue for it. The second eye's slots are told apart by serial.
-bool OpenXRManager::MonoCaptureHeldLocked(ID3D12Resource* texture) const {
-    if(!texture)return false;
-    if(texture==m_monoCapturedFrame.texture || texture==m_monoShownFrame.texture)return true;
-    for(const auto& frame:m_captureQueue)if(frame.texture==texture)return true;
-    return false;
-}
-bool OpenXRManager::VrcamCaptureHeldLocked(uint64_t serial) const {
-    if(!serial)return false;
-    if(serial==m_monoCapturedFrame.serial || serial==m_monoShownFrame.serial)return true;
-    for(const auto& frame:m_captureQueue)if(frame.serial==serial)return true;
-    return false;
-}
-// m_presentMutex held. The XR loop's fence value for its last copy out of `resource` while that copy can still be
-// on the GPU, else 0.
-uint64_t OpenXRManager::CapturedReadFenceLocked(ID3D12Resource* resource) const {
-    uint64_t fence=0;
-    for(const auto& read:m_retiredCaptureReads)if(read.resource==resource && read.fence>fence)fence=read.fence;
-    return fence;
-}
-
+#if !CVR_RUST_VRIK  // the Rust build: rust/crates/cvr-render/src/xr_cycle_end.rs release_captured_read
 void OpenXRManager::ReleaseCapturedRead(ID3D12Resource* resource,uint64_t fence) {
     if(!resource)return;
     std::vector<ID3D12Resource*> release;
@@ -896,7 +913,9 @@ void OpenXRManager::ReleaseCapturedRead(ID3D12Resource* resource,uint64_t fence)
     }
     for(auto* item:release)item->Release();
 }
+#endif
 
+#if !CVR_RUST_VRIK   // unused by the Rust build
 bool OpenXRManager::CaptureMonoPresentedFrame(ID3D12Resource* backBuffer, const D3D12_RESOURCE_DESC& sourceDesc, uint64_t serial,
     const XrPosef poses[2], const XrFovf fovs[2], const bool hasView[2],const XrPosef headCenters[2]) {
     if (!backBuffer || !hasView[0] || !hasView[1]) {
@@ -904,6 +923,73 @@ bool OpenXRManager::CaptureMonoPresentedFrame(ID3D12Resource* backBuffer, const 
         return false;
     }
 
+#if CVR_RUST_VRIK
+    // THE CAPTURE IS RUST'S (rust/crates/cvr-render/src/xr_capture.rs cvr_xr_capture_frame): the frame's shape, the
+    // snapshot slot, the ring's allocator and list, the lobby's curtain and intro, MAIN's picture and the second eye's,
+    // the CAS, the submission and the publication. What is still C++ -- the capture's resources, the loading screen (its
+    // placement and caption), the legacy mono depth, the HUD parameters, the eye's FOV and windows -- comes in through
+    // the callbacks.
+    std::lock_guard<std::mutex> captureLock(m_captureMutex);
+    uintptr_t writeResources[2]{};
+    cvr::capture::RustWriteRelease releaseWrites(writeResources);
+    struct FrameContext {
+        OpenXRManager* self;
+    } frameContext{this};
+    CvrXrCaptureFrameIn frameIn{};
+    frameIn.backBuffer = backBuffer;
+    frameIn.sourceDesc = &sourceDesc;
+    frameIn.writes = writeResources;
+    frameIn.ctx = &frameContext;
+    frameIn.serial = serial;
+    for (uint32_t eye = 0; eye < 2; ++eye) {
+        frameIn.poses[eye] = poses[eye];
+        frameIn.headCenters[eye] = headCenters[eye];
+        frameIn.fovs[eye] = fovs[eye];
+        frameIn.hasView[eye] = hasView[eye];
+    }
+    frameIn.ensureResources = [](void* ctx, const D3D12_RESOURCE_DESC* eye) {
+        return static_cast<FrameContext*>(ctx)->self->EnsureMonoCaptureResource(*eye);
+    };
+    frameIn.loadingEnd = [](void* ctx) { static_cast<FrameContext*>(ctx)->self->m_loadingScreen.End(); };
+    frameIn.loadingBegin = [](void* ctx, bool notice, float opacity, bool hold, const XrPosef* head) {
+        auto* self = static_cast<FrameContext*>(ctx)->self;
+        if (notice) {
+            static const cvr::loading::Placement kNotice{cvr::lobby::intro::kNoticeDistance, 0.0f,
+                                                         cvr::lobby::intro::kNoticeWidth, 0.8f,
+                                                         &cvr::lobby::notice::Word(),
+                                                         &cvr::lobby::intro::Heading()};
+            self->m_loadingScreen.Begin(*head, kNotice, opacity);
+        } else {
+            self->m_loadingScreen.Begin(*head);
+        }
+        if (hold) self->m_loadingScreen.Hold();
+    };
+    frameIn.loadingRecord = [](void* ctx, void* target, int32_t view, const D3D12_RECT* rect, const XrPosef* pose,
+                               const XrFovf* fov, void* window, int32_t windowView, const float* uv, float aspect) {
+        auto* self = static_cast<FrameContext*>(ctx)->self;
+        return self->m_loadingScreen.Record(self->m_d3dDevice, self->m_captureCmdLists[self->m_captureAllocatorIndex],
+            static_cast<ID3D12Resource*>(target), static_cast<DXGI_FORMAT>(view), *rect, *pose, *fov,
+            static_cast<ID3D12Resource*>(window), static_cast<DXGI_FORMAT>(windowView), uv, aspect);
+    };
+    frameIn.hudParams = [](void*, float* out) {
+        const ColorBlit::HudParams params = cvr::CyberpunkVR_GetHudParams();
+        std::memcpy(out, &params, sizeof(params));
+    };
+    frameIn.eye1Fov = [](void* ctx, XrFovf* out) { return static_cast<FrameContext*>(ctx)->self->GetCurrentEyeFov(1, out); };
+    frameIn.asymWindows = [](void* ctx, cvr::projection::EyeWindow* out) {
+        AsymEyeWindows asym{};
+        if (!static_cast<FrameContext*>(ctx)->self->GetAsymmetricEyeWindows(&asym)) return false;
+        out[0] = asym.eye[0];
+        out[1] = asym.eye[1];
+        return true;
+    };
+    if (!cvr_xr_capture_frame(&frameIn)) return false;
+    if (g_verboseLog && (serial % 300) == 1) {
+        Log("OpenXRManager: Mono frame captured. serial=%llu\n",
+            static_cast<unsigned long long>(serial));
+    }
+    return true;
+#else
     std::lock_guard<std::mutex> captureLock(m_captureMutex);
     uintptr_t writeResources[2]{};
     cvr::capture::WriteRelease releaseWrites(m_captureLeases,m_presentMutex,writeResources);
@@ -924,7 +1010,6 @@ bool OpenXRManager::CaptureMonoPresentedFrame(ID3D12Resource* backBuffer, const 
     const bool engineStereo = cvr::engine_stereo::Enabled() && sourceDesc.Width >= 2;
     const bool split = engineStereo && !menuOpen;
     const bool squeeze = engineStereo && menuOpen && !cvr::engine_stereo::LoadingSideBySide();
-    if (engineStereo && g_verboseLog) cvr::engine_stereo::LogCaptureDecision(GetMenuRectMode(), GetMenuMode(), split, squeeze);
     // A loading screen outside the main menu is hung in the void before the player (Render/LoadingScreen.hpp): both
     // eyes are the dark with the window's picture on a screen in the space, each seen through its own eye. So is the
     // boot's screen, the intro's notice (Lobby/Intro.hpp): where the intro will play, from the first frame it is up
@@ -987,31 +1072,15 @@ bool OpenXRManager::CaptureMonoPresentedFrame(ID3D12Resource* backBuffer, const 
     // it neither waits nor skips.
     ID3D12Resource* snapshot = nullptr;
     uint64_t previousSerial = 0;
-    uint64_t snapshotReadFence = 0, vrcamReadFence = 0;   // the XR loop's last copy out of them, if still on the GPU
     {
         std::lock_guard<std::mutex> lock(m_presentMutex);
-        // The XR loop is the queue's length behind (or not taking captures at all): the oldest it has not taken
-        // goes, its image is the one this capture can take. Not the one it is copying right now: that one goes out
-        // all the same, and its image cannot be written -- fork70 at 80 fps dropped it, found no image free and
-        // left out THIS capture, the newest, 10 a second ([xrcap] noslot = [xrframes] full queue).
-        while (m_captureQueue.size() >= kCaptureQueueMax) {
-            auto oldest = m_captureQueue.begin();
-            while (oldest != m_captureQueue.end() &&
-                   m_captureLeases.Reading(reinterpret_cast<uintptr_t>(oldest->texture))) ++oldest;
-            if (oldest == m_captureQueue.end()) oldest = m_captureQueue.begin();
-            m_captureQueue.erase(oldest);
-            CVR_DIAGNOSTIC(CyberpunkVR_DebugCapQueueDropped.fetch_add(1, std::memory_order_relaxed));
-        }
-        for(uint32_t step=1;step<=kMonoPoolSlots;++step) {
-            const auto slot=(m_monoPoolSlot+step)%kMonoPoolSlots;
+        for(uint32_t step=1;step<=3;++step) {
+            const auto slot=(m_monoPoolSlot+step)%3;
             auto* candidate=m_monoPool[slot];
-            // Not a capture the headset still needs, nor the one it had last, nor the newest. Written into, it
-            // could not be pinned and the cycle went out with no picture -- the black frames of fork58.
-            if(MonoCaptureHeldLocked(candidate))continue;
+            if(candidate==m_monoCapturedFrame.texture)continue;
             if(m_captureLeases.BeginWrite(reinterpret_cast<uintptr_t>(candidate))) {
                 m_monoPoolSlot=slot;snapshot=candidate;
-                writeResources[0]=reinterpret_cast<uintptr_t>(candidate);
-                snapshotReadFence=CapturedReadFenceLocked(candidate);break;
+                writeResources[0]=reinterpret_cast<uintptr_t>(candidate);break;
             }
         }
         previousSerial = m_monoCapturedFrame.serial;
@@ -1032,17 +1101,8 @@ bool OpenXRManager::CaptureMonoPresentedFrame(ID3D12Resource* backBuffer, const 
     // executed -- the device then faulted at random addresses on the next frames (DRED 2026-11-03: removed inside
     // OpenXR_capture_command_list under path tracing at load). An allocator Reset does not fail on memory the GPU
     // is still reading; nothing but this bound keeps it safe.
-    //
-    // HOW FAR AHEAD OF THE GPU THE GAME MAY BE when this capture is recorded: the previous capture must be done, as
-    // the open F10 panel's own wait does (Overlay/ImGuiOverlay.cpp). The XR loop shows a capture once the GPU has
-    // finished it, and m_captureQueue holds three: further ahead, the queue fills with captures still on the GPU.
-    // Before the queue the loop looked at the newest two only, and with the game three ahead neither
-    // was ever finished when it looked. fork64, FSR3 and DLSS5-NR off, F10 closed, the game GPU-bound at 33 fps:
-    // [xrstage] "game-paced gate for 4929 ms | newest ready 8408, previous ready 8407, fence done 8405" -- three
-    // captures on the GPU, xr cycles 0.0/s; with F10 open, 36 shown of 36. The previous capture done means every
-    // earlier one is too, so this bound also holds the allocator's own (m_captureAllocatorFence).
     const uint32_t nextAllocator = (m_captureAllocatorIndex + 1) % 3;
-    const UINT64 allocatorBusy = (std::max)(m_captureAllocatorFence[nextAllocator], m_captureFenceValue);
+    const UINT64 allocatorBusy = m_captureAllocatorFence[nextAllocator];
     if (allocatorBusy && m_captureFence->GetCompletedValue() < allocatorBusy) {
         // BOUNDED. This runs on the game's Present thread, so an INFINITE wait turns any
         // GPU hiccup into a hung game. Skipping one capture costs nothing now: the submit
@@ -1093,7 +1153,6 @@ bool OpenXRManager::CaptureMonoPresentedFrame(ID3D12Resource* backBuffer, const 
         snapshot->Release();
         return false;
     }
-    cvr::xrtimeline::CaptureBegin(m_d3dDevice, m_d3dQueue, m_captureCmdList, serial);
 
     auto gpuProfile = cvr::gpu::profile::Begin(m_captureCmdList);
     // The pose an eye's image was rendered at: its label's head with this frame's eye offset (Camera/ImagePoseMath.hpp)
@@ -1221,18 +1280,16 @@ bool OpenXRManager::CaptureMonoPresentedFrame(ID3D12Resource* backBuffer, const 
     m_captureCmdList->ResourceBarrier(2, afterCopy);
     }
 
-    // The second eye's slot this capture writes: the next one of the pool that no capture still waiting for the headset
-    // holds (VrcamCaptureHeldLocked) and no submit is reading; the XR loop's last copy out of it is waited for
-    // (vrcamReadFence). Null when every one is in use.
+    // The second eye's slot this capture writes: the next one of the pool that no submit is reading and that the frame
+    // just published does not pair with. Null when every one is in use.
     const auto takeEyeSlot = [&]() -> ID3D12Resource* {
         std::lock_guard<std::mutex> lock(m_presentMutex);
         for(int step=1;step<=kVrcamEyeSlots;++step) {
             const auto slot=(m_vrcamEyeSlot+step)%kVrcamEyeSlots;
-            if(VrcamCaptureHeldLocked(m_vrcamEyePoolSerial[slot]))continue;
+            if(m_vrcamEyePoolSerial[slot]==m_monoCapturedFrame.serial && m_monoCapturedFrame.serial)continue;
             auto* candidate=m_vrcamEyePool[slot];
             if(m_captureLeases.BeginWrite(reinterpret_cast<uintptr_t>(candidate))) {
                 m_vrcamEyeSlot=slot;writeResources[1]=reinterpret_cast<uintptr_t>(candidate);
-                vrcamReadFence=CapturedReadFenceLocked(candidate);
                 return candidate;
             }
         }
@@ -1749,6 +1806,7 @@ bool OpenXRManager::CaptureMonoPresentedFrame(ID3D12Resource* backBuffer, const 
         }
     }
 
+    // The Rust build's CAS is in rust/crates/cvr-render/src/xr_capture.rs cvr_xr_capture_submit.
     // Filter each owned real capture once. Framegen and every later repeat see
     // the same filtered endpoint; generated images never run through CAS again.
     const float casAmount = GetVrSharpmix();
@@ -1761,7 +1819,6 @@ bool OpenXRManager::CaptureMonoPresentedFrame(ID3D12Resource* backBuffer, const 
                 m_sharpenPass->RecordSharpen(m_captureCmdList, color, color, GetVrSharpness(), casAmount);
         }
     }
-    cvr::xrtimeline::CaptureEnd(m_captureCmdList, serial);
     m_captureCmdList->Close();
     ID3D12CommandList* cmdLists[] = {m_captureCmdList};
     XrPosef capturedPoses[2]={poses[0],poses[1]};
@@ -1807,26 +1864,12 @@ bool OpenXRManager::CaptureMonoPresentedFrame(ID3D12Resource* backBuffer, const 
                 CVR_DIAGNOSTIC(CyberpunkVR_PoseIdImageGeneration[eye].store(0,std::memory_order_relaxed));
             }
         }
-        // The XR loop's last copy out of these two images may still be on its queue: the writes wait for it there.
-        const uint64_t readFence = (std::max)(snapshotReadFence, vrcamReadFence);
-        if (readFence && m_fence) {
-            const uint64_t copiesDone = m_fence->GetCompletedValue();
-            if (copiesDone < readFence) {
-                m_d3dQueue->Wait(m_fence, readFence);
-                CyberpunkVR_DebugCapQueueWaitsOnXr.fetch_add(1, std::memory_order_relaxed);
-                CyberpunkVR_DebugCapQueueWaitBehind.fetch_add(readFence - copiesDone, std::memory_order_relaxed);
-            }
-        }
         m_d3dQueue->ExecuteCommandLists(1,cmdLists);
         ++m_captureFenceValue;
         m_captureAllocatorFence[m_captureAllocatorIndex] = m_captureFenceValue;
         if (SUCCEEDED(m_d3dQueue->Signal(m_captureFence,m_captureFenceValue)))
             cvr::gpu::profile::Submitted(gpuProfile, m_d3dQueue, m_captureFence, m_captureFenceValue);
     }
-    // Everything the XR loop reads from this capture is on m_d3dQueue before this point. FSR3 is not here:
-    // it runs in the XR loop, on the headset's queue (Framegen/Fsr3.hpp).
-    const uint64_t ready = ++m_readyFenceValue;
-    m_d3dQueue->Signal(m_readyFence, ready);
 
     {
         std::lock_guard<std::mutex> lock(m_presentMutex);
@@ -1835,13 +1878,8 @@ bool OpenXRManager::CaptureMonoPresentedFrame(ID3D12Resource* backBuffer, const 
         // one locked step, and the buffer it was reading before stays untouched.
         m_monoCapturedFrame.texture = snapshot;
         if (m_monoCapturedFrame.texture == snapshot) {
-            const double previousMs = m_monoCapturedFrame.captureMs;
             m_monoCapturedFrame.serial = serial;
             m_monoCapturedFrame.captureMs = XrDiagNowMs();
-            const double intervalMs = m_monoCapturedFrame.captureMs - previousMs;
-            if (previousMs > 0 && intervalMs > 0 && intervalMs < 100)
-                m_captureIntervalMs = m_captureIntervalMs > 0 ? m_captureIntervalMs * 0.9 + intervalMs * 0.1 : intervalMs;
-            m_monoCapturedFrame.ready = ready;
             // A frame hung with a screen in the dark is dark already, with the screen in it.
             m_monoCapturedFrame.dark = loadingDark && !loadingWindow;
             // The boot's notice in the dark: both eyes are submitted with the turn it was drawn for.
@@ -1872,13 +1910,13 @@ bool OpenXRManager::CaptureMonoPresentedFrame(ID3D12Resource* backBuffer, const 
                 const auto eye=mainEyeIndex^1u;
                 m_vrcamEyeLabels[m_vrcamEyeSlot]={capturedPoses[eye],fovs[eye],capturedPoseIds[eye],capturedImageGenerations[eye],true};
             }
-            m_captureQueue.push_back(m_monoCapturedFrame);   // for the headset, after the ones before it
         }
         for(auto& resource:writeResources) {
             if(resource)m_captureLeases.EndWrite(resource);
             resource=0;
         }
     }
+    // The Rust build's event and metric are set by cvr_xr_capture_submit.
     if (m_monoPresentEvent) {
         SetEvent(m_monoPresentEvent);
     }
@@ -1891,9 +1929,23 @@ bool OpenXRManager::CaptureMonoPresentedFrame(ID3D12Resource* backBuffer, const 
             static_cast<unsigned long long>(serial));
     }
     return true;
+#endif
 }
+#endif
 
+#if CVR_RUST_VRIK
+// The submit's resources: rust/crates/cvr-render/src/xr_submit.rs.
+#endif
+#if !CVR_RUST_VRIK   // unused by the Rust build
 bool OpenXRManager::EnsureMonoSubmitResources() {
+#if CVR_RUST_VRIK
+    // ALL RUST'S (rust/crates/cvr-render/src/xr_submit.rs cvr_xr_ensure_mono_submit): the early outs -- the mono
+    // submission off, no device, queue or session, no presented size yet --, the runtime's formats and the one picked
+    // for the game's, the view records (rust/crates/cvr-xr/src/view_configs.rs and the located views' list), and the eye
+    // swapchains, RTVs, sRGB decode and submit ring recreated when the game's size changes. The test marker is read once
+    // per process.
+    return cvr_xr_ensure_mono_submit();
+#else
     if (!m_monoSubmitEnabled.load(std::memory_order_relaxed)) {
         return false;
     }
@@ -2014,9 +2066,7 @@ bool OpenXRManager::EnsureMonoSubmitResources() {
 
     for (uint32_t eye = 0; eye < viewCount; ++eye) {
         XrSwapchainCreateInfo swapchainInfo{XR_TYPE_SWAPCHAIN_CREATE_INFO};
-        // SteamVR samples the projection images during composition, just as it does HUD quads (upstream #186).
-        swapchainInfo.usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT | XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT |
-                                   XR_SWAPCHAIN_USAGE_SAMPLED_BIT;
+        swapchainInfo.usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT | XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT;
         swapchainInfo.format = selectedFormat;
         swapchainInfo.sampleCount = 1;
         swapchainInfo.width = static_cast<int32_t>(width);
@@ -2153,4 +2203,10 @@ bool OpenXRManager::EnsureMonoSubmitResources() {
         viewCount != 0 ? m_viewConfigViews[0].recommendedImageRectHeight : 0,
         format);
     return true;
+#endif
 }
+#endif
+#if CVR_RUST_VRIK
+// The loading screen's part of the capture (rust/crates/cvr-render/src/xr_present_host.rs captures the frame).
+// The loading screen the capture shows: rust/crates/cvr-render/src/loading_host.rs.
+#endif

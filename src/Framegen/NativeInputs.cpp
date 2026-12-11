@@ -1,3 +1,4 @@
+#if !CVR_RUST_VRIK   // the Rust build compiles nothing of this file: what it defined is Rust's
 #include "Framegen/NativeInputs.hpp"
 #include "Framegen/InputCopy.hpp"
 #include "Framegen/Framegen.hpp"
@@ -6,11 +7,21 @@
 #include "Render/RenderProbeScope.hpp"
 #include <atomic>
 
+#if !CVR_RUST_VRIK
 extern void Log(const char*,...);
+#endif
+#if CVR_RUST_VRIK
+// Defined in Rust: rust/crates/cvr-render/src/render_moved_exports.rs.
+#else
 extern "C" __declspec(dllexport) std::atomic<uint64_t> CyberpunkVR_FramegenNativeStages[4]{};
 extern "C" __declspec(dllexport) std::atomic<uint64_t> CyberpunkVR_FramegenNativeDebug[2][8]{};
 // Which engine node the last native capture came from: 1 TAA, 2 FSR 2, 3 FSR 3.0, 4 FSR 3.1+, 5 XeSS.
 extern "C" __declspec(dllexport) std::atomic<uint32_t> CyberpunkVR_FramegenNativeSource{};
+#endif
+#if CVR_RUST_VRIK
+// THE NATIVE CONSUMERS ARE RUST'S (rust/crates/cvr-render/src/framegen_inputs.rs): this file keeps the exports above,
+// the C++ names as forwarders and the render node this thread works (a C++ thread-local) as an adapter.
+#else
 namespace cvr::framegen {
 namespace {
 // The engine nodes whose depth and motion framegen reuses when Streamline is not the upscaler. TAA
@@ -130,7 +141,7 @@ namespace {
 void Capture(ID3D12GraphicsCommandList* list,bool library) {
     const auto consumer=CurrentConsumer();
     if(consumer==Consumer::None || Library(consumer)!=library)return;
-    if(candidate.copied || !candidate.handles[0] || (MotionCaptureEnabled() && !candidate.handles[1]) || candidate.node!=cvr::detail::t_current_node_work)return;
+    if(candidate.copied || !candidate.handles[0] || (MotionWanted() && !candidate.handles[1]) || candidate.node!=cvr::detail::t_current_node_work)return;
     const auto pose=cvr::camera::CurrentNodePoseIdentity();
     if(!pose || !pose.hasRenderFrameId || candidate.frame!=pose.renderFrameId || candidate.view!=pose.view || candidate.pose!=pose.poseId)return;
     ++CyberpunkVR_FramegenNativeStages[1];InputTag tags[2]{};
@@ -138,7 +149,7 @@ void Capture(ID3D12GraphicsCommandList* list,bool library) {
     // FFX state 12, PIXEL_COMPUTE_READ (sub_141D4F220). An input this command context has not touched
     // yet is in that state from an earlier context.
     const uint32_t unused=library ? D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE|D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE : 0;
-    if(!ReadTag(candidate.handles[0],0,tags[0],unused) || (MotionCaptureEnabled() && !ReadTag(candidate.handles[1],1,tags[1],unused))) {
+    if(!ReadTag(candidate.handles[0],0,tags[0],unused) || (MotionWanted() && !ReadTag(candidate.handles[1],1,tags[1],unused))) {
         ++CyberpunkVR_FramegenNativeStages[2];return;
     }
     cvr::stereo::probe::Scope internal;
@@ -153,3 +164,5 @@ void Capture(ID3D12GraphicsCommandList* list,bool library) {
 void CaptureNativeInputs(ID3D12GraphicsCommandList* list) {Capture(list,false);}
 void CaptureUpscalerInputs(ID3D12GraphicsCommandList* list) {Capture(list,true);}
 }
+#endif
+#endif

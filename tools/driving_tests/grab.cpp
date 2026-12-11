@@ -4,32 +4,26 @@
 #include "Core/LiveControls.hpp"
 #include "Utils/SharedSlots.hpp"
 #include "Runtimes/OpenXRManager.hpp"
+#include "Core/VrCoreShared.hpp"
 #include "Anim/VrikHook.hpp"
-#include "Anim/VrikState.hpp"
-#include "Camera/CameraState.hpp"
-#include "Camera/CameraLink.hpp"
-#include "Camera/PlayerCameraState.hpp"
 #include <windows.h>
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
+// g_fkPos/g_fkRot, the wheel's published atomics and its test hooks are src/Anim/CharacterRigState.cpp's.
 LiveControls g_liveControls{};
 std::atomic<bool> g_isDriving{true};
-bool g_hasWeaponEquipped=false,g_isInVehicle=true;
+extern "C" bool g_hasWeaponEquipped=false,g_isInVehicle=true;
 volatile int g_menuModeValue=0;
-float slots[256]{};float* g_pSharedHands=slots;
-float g_fkPos[VRIK_MAX_BONES][3]{},g_fkRot[VRIK_MAX_BONES][4]{};
-volatile int g_VRSmokeFingerActive=0,g_VRSmokeFingerActiveL=0,g_VRSmokeFingerCount=0,g_VRSmokeFingerCountL=0;
-int g_VRSmokeFingerIdx[32]{},g_VRSmokeFingerIdxL[32]{};
+float slots[256]{};extern "C" float* g_pSharedHands=slots;
+extern "C" volatile int g_VRSmokeFingerActive=0,g_VRSmokeFingerActiveL=0,g_VRSmokeFingerCount=0,g_VRSmokeFingerCountL=0;
+extern "C" int g_VRSmokeFingerIdx[32]{},g_VRSmokeFingerIdxL[32]{};
 // Boundaries unused by this ownership test must never silently emulate tracking.
 OpenXRManager& OpenXRManager::Get(){std::abort();}
 bool OpenXRManager::GetGestureHandFrame(OpenXRHeadPose*,OpenXRHeadPose*,uint64_t*,uint64_t*,bool)const{std::abort();}
-void Log(const char*,...){}
-extern "C" int CyberpunkVR_RuntimeDiagnostics=0;
-void VRIK_QuatNorm(float* q){const float n=std::sqrt(q[0]*q[0]+q[1]*q[1]+q[2]*q[2]+q[3]*q[3]);for(int i=0;i<4;++i)q[i]/=n;}
-namespace cvr::anim {bool WeaponInLeftHand(){return false;}}
-namespace cvr::gestures {bool OwnsHand(int){return false;}}
-float SharedPose(int index) {return slots[index];}
+extern "C" void VRIK_QuatNorm(float*){std::abort();}
+namespace cvr::anim { bool WeaponInLeftHand(){return false;} }
+extern "C" float SharedPose(int index) {return slots[index];}
 bool OverlayIsVisible(){return false;}
 // The vehicle minimap anchor (PublishMinimapAnchor) is not under test: no camera pair, so it never publishes.
 bool VRIK_ReadTransformSnapshot(VrikTransformSnapshot*){return false;}
@@ -61,29 +55,6 @@ int main(){
     slots[0]=0;WheelMaintainGrab();Check(WheelControlState()==4,"tracking loss did not release the remaining grip");
     g_isDriving=false;Check(WheelControlState()==0,"wheel control escaped the driver seat");
     WheelReset();std::cout<<"PASS production wheel ownership across camera loss, release, regrab and tracking loss\n";
-    // FIXED HAND LOCATION: in a car a grab at the animated hand gives the arm to the animation, and a squeeze at the
-    // top of the rim, away from it, is no grab. Natural grab is the default.
-    Check(g_liveControls.xrWheelAnywhere==1,"natural grab is not the default");
-    g_liveControls.xrWheelAnywhere=0;
-    g_isDriving=true;slots[0]=slots[8]=1;slots[49]=slots[vrshared::kLeftGripPressed]=0;
-    WheelReset();WheelSetMountedCar(true);
-    WheelCaptureAnim(0,0);WheelCaptureAnim(1,1);
-    WheelStoreTarget(0,g_fkPos[0]);WheelStoreTarget(1,g_fkPos[1]);WheelUpdate(.02f);
-    slots[49]=1;
-    for(int i=0;i<20;++i){WheelCaptureAnim(0,0);WheelCaptureAnim(1,1);WheelStoreTarget(0,g_fkPos[0]);WheelUpdate(.02f);}
-    Check(WheelHandsOff(0),"fixed: the arm is not the animation's");
-    WheelPublishGrab();Check(WheelControlState()==5,"fixed: the cabin slot was asked for");
-    {
-        const float lean=25*.01745329252f,R=.2f,top[3]={0,R*std::sin(lean),R*std::cos(lean)};
-        slots[49]=0;WheelReset();WheelSetMountedCar(true);
-        WheelCaptureAnim(0,0);WheelCaptureAnim(1,1);
-        WheelStoreTarget(0,g_fkPos[0]);WheelStoreTarget(1,g_fkPos[1]);WheelUpdate(.02f);
-        g_liveControls.xrWheelRadius=.15f;
-        WheelStoreTarget(0,top);WheelUpdate(.02f);slots[49]=1;
-        for(int i=0;i<10;++i){WheelCaptureAnim(0,0);WheelCaptureAnim(1,1);WheelStoreTarget(0,top);WheelUpdate(.02f);}
-        Check(g_wheelBlendRight.load()<.01f,"fixed: a squeeze at the top of the rim grabbed");
-        g_liveControls.xrWheelRadius=.28f;
-    }
     // ANYWHERE ON THE RIM: a car's wheel, taken at the top by the right hand. Hub at the origin, radius .2.
     g_isDriving=true;slots[0]=slots[8]=1;
     WheelReset();WheelSetMountedCar(true);g_liveControls.xrWheelAnywhere=1;
@@ -96,7 +67,6 @@ int main(){
     slots[49]=1;
     for(int i=0;i<20;++i){WheelCaptureAnim(0,0);WheelCaptureAnim(1,1);WheelStoreTarget(0,top);WheelUpdate(.02f);}
     Check(!WheelHandsOff(0),"a hand on the rim stays solved");
-    WheelPublishGrab();Check(WheelControlState()==13,"natural grab on the rim did not ask for the cabin slot");
     Check(g_wheelBlendRight.load()>.99f,"it takes hold there");
     float at[3]={top[0],top[1],top[2]},rot[4]={0,0,0,1};
     WheelBlendTarget(0,at,rot);

@@ -1,3 +1,4 @@
+#if !CVR_RUST_VRIK   // the Rust build compiles nothing of this file: what it defined is Rust's
 #include "Utils/DebugGate.hpp"
 // AsymProjection -- the engine's own off-centre projection, per eye.
 //
@@ -38,26 +39,46 @@
 #include "Stereo/EngineStereo.hpp"
 #include "Core/VrCoreShared.hpp"
 #include "Runtimes/OpenXRManager.hpp"
-#include "Hooks/WalkDiag.hpp"
 #include "Runtimes/AsymmetricProjection.hpp"
 #include "Render/ViewCameraLayout.hpp"
 
 #include <windows.h>
 #include <atomic>
 
+#if !CVR_RUST_VRIK
 extern "C" int CyberpunkVR_MainIsRightEye;
+#endif
+#if !CVR_RUST_VRIK
 extern void Log(const char* fmt, ...);
+#endif
 #include <cmath>
 #include <cstdint>
 #include <cstring>
 
+#if !CVR_RUST_VRIK
 extern "C" {
+#endif
 // 0 = the engine's symmetric projection. 1 = each eye's own runtime frustum
 // (Runtimes/AsymmetricProjection.hpp). 2 = the test values below, for measuring the engine.
+#if CVR_RUST_VRIK
+// Defined in Rust: rust/crates/cvr-render/src/declared_moved_exports.rs.
+#else
 __declspec(dllexport) int32_t CyberpunkVR_AsymProjection = 1;
+#endif
+#if CVR_RUST_VRIK
+// Defined in Rust: rust/crates/cvr-render/src/used_moved_exports.rs.
+#else
 __declspec(dllexport) int32_t CyberpunkVR_AsymSquarePixels = 1;
+#endif
+#if CVR_RUST_VRIK
+// Defined in Rust: rust/crates/cvr-render/src/declared_moved_exports.rs.
+#else
 __declspec(dllexport) float CyberpunkVR_AsymInnerGuard = 0.0f;
+#endif
 // [0..3] MAIN: NDC shift x, y; aspect (0 keeps the engine's); unused. [4..7] the same for VRCAM.
+#if CVR_RUST_VRIK
+// Defined in Rust: rust/crates/cvr-render/src/used_moved_exports.rs.
+#else
 __declspec(dllexport) float CyberpunkVR_AsymTest[8] = {};
 // Prepare calls seen: MAIN, VRCAM, other views.
 __declspec(dllexport) uint64_t CyberpunkVR_DebugAsymPrepare[3] = {};
@@ -86,8 +107,22 @@ __declspec(dllexport) int32_t CyberpunkVR_AsymCascadeUnion = 1;
 __declspec(dllexport) uint64_t CyberpunkVR_DebugAsymCascadeFits[3] = {};
 // What the last fit of each view was given: vertical fov, aspect, shift x, shift y (MAIN [0..3], VRCAM [4..7]).
 __declspec(dllexport) float CyberpunkVR_DebugAsymCascadeWindow[8] = {};
+#endif
+#if !CVR_RUST_VRIK
 }
+#endif
 
+#if CVR_RUST_VRIK
+// The Rust build's detours are rust/crates/cvr-render/src/asym_projection.rs: the eye's window into the view's input
+// block, the planes' shift, the cascade union and the window each side was given; its table (the exports above,
+// OpenXR's eye windows and the view test) is built in rust/crates/cvr-render/src/stereo_tables.rs, and the
+// engine-stereo bookkeeping it calls is Rust's (rust/crates/cvr-render/src/engine_stereo.rs).
+
+// The detours and their originals register from Rust (rust/crates/cvr-render/src/engine_detours.rs).
+
+
+#else
+// The C++ build's detours; the Rust build's are rust/crates/cvr-render/src/asym_projection.rs.
 namespace cvr::detail {
 namespace {
 
@@ -299,12 +334,6 @@ void ReadBuilt(const uint8_t* view, int side) {
     if (side == 0) cvr::engine_stereo::NoteViewEyes(view + kDesc, view + kDesc + 2 * kDescStride);
 }
 
-// The [walkstep] line (Hooks/WalkDiag.hpp): where the frame is drawn from, the main view's world camera as built.
-void NoteDrawnFrom(const uint8_t* view) {
-    const int32_t* p = reinterpret_cast<const int32_t*>(view + kDesc);   // WorldPosition, 1/131072 m
-    cvr::walkdiag::NoteRendered(float(p[0]) / 131072.0f, float(p[1]) / 131072.0f, float(p[2]) / 131072.0f);
-}
-
 __int64 __fastcall Detour_ViewPrepare(void* ctx, void* spec, uint8_t* view) {
     int side = -1;
     t_preparing.side = -1;
@@ -321,7 +350,6 @@ __int64 __fastcall Detour_ViewPrepare(void* ctx, void* spec, uint8_t* view) {
     t_preparing.side = -1;
     if (side == 0) {
         __try { cvr::engine_stereo::NoteMainPrepared(view); } __except (EXCEPTION_EXECUTE_HANDLER) {}
-        __try { NoteDrawnFrom(view); } __except (EXCEPTION_EXECUTE_HANDLER) {}
     }
     if (side >= 0 && cvr::RuntimeDiagnosticsEnabled()) {
         __try { ReadBuilt(view, side); } __except (EXCEPTION_EXECUTE_HANDLER) {}
@@ -426,3 +454,5 @@ bool ViewWindowOf(int side, ViewWindow* out) {
            std::isfinite(out->halfX) && std::isfinite(out->halfY);
 }
 }  // namespace cvr::projection
+#endif  // CVR_RUST_VRIK
+#endif

@@ -5,6 +5,12 @@
 #include <cstdio>
 #include <string>
 #include "Overlay/LauncherDialog.hpp"
+#include "Render/MonitorOutput.hpp"
+namespace cvr {
+static MonitorOutput savedMonitor = MonitorOutput::Default;
+MonitorOutput GetMonitorOutput() { return savedMonitor; }
+void SetMonitorOutput(MonitorOutput output) { savedMonitor = output; }
+}
 
 HWND g_gameHwnd = nullptr;
 void Log(const char*, ...) {}
@@ -24,13 +30,15 @@ extern "C" int GetLauncherCustomResolution() { return savedCustom; }
 extern "C" void SetLauncherCustomResolution(int on) { savedCustom = on; }
 extern "C" int GetLauncherLobby() { return savedLobby; }
 extern "C" void SetLauncherLobbyAndPersist(int on) { savedLobby = on; }
-int savedInterface = 1;
+int savedInterface = 1, savedPhysics = 1;
+int savedVr = 1, savedPlane = 0;
+extern "C" int GetLauncherVrEnabled(){return savedVr;}
+extern "C" int GetLauncherWeaponPlane(){return savedPlane;}
+extern "C" void SetLauncherModes(int vr,int plane){savedVr=vr;savedPlane=plane;}
 extern "C" int GetLauncherInterface() { return savedInterface; }
 extern "C" void SetLauncherInterfaceAndPersist(int on) { savedInterface = on; }
-int savedPhysics = 0;
 extern "C" int GetLauncherHandPhysics() { return savedPhysics; }
 extern "C" void SetLauncherHandPhysicsAndPersist(int on) { savedPhysics = on; }
-extern "C" void SetLauncherVerboseLog(int) {}
 
 static std::string g_out;
 
@@ -80,11 +88,6 @@ static DWORD WINAPI Capture(void*) {
              std::max(r.bottom, list.bottom)};
     SaveScreenRect(all, g_out + "_open.bmp");
     SendMessageW(res, CB_SHOWDROPDOWN, FALSE, 0);
-    // the options section open (the window grows with it)
-    SendMessageW(GetDlgItem(window, 115), BM_CLICK, 0, 0);
-    Sleep(500);
-    GetWindowRect(window, &r);
-    SaveScreenRect(r, g_out + "_options.bmp");
     PostMessageW(window, WM_CLOSE, 0, 0);
     return 0;
 }

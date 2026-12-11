@@ -90,6 +90,8 @@
 //             (and the published [141]) one snap-delta back for the locates of the
 //             snap tick, releasing when [99] advances; the hook DEFERS the packet
 //             rotation while [99] == [150] so the held frame keeps the pre-snap pose.
+//  [225]      headset refresh rate in Hz             openxr -> CET
+//  [226]      native game FPS lock target in Hz      openxr -> CET
 //
 // ---------------------------------------------------------------------------
 // GRAVEYARD (dead -- reclaim before growing past [150])
@@ -183,6 +185,8 @@ constexpr int kRightTriggerAnalog = 160;   // 0..1, plugin -> CET
 // over it, and both together are a shake). Written by SetVRReloadOwnedHand from the reload mod,
 // read with GetVRSharedSlot by the collision mod. -1 also covers "that mod is not installed".
 constexpr int kReloadOwnedHand = 162;
+constexpr int kHeadsetRefreshHz = 225;
+constexpr int kGameFpsTargetHz  = 226;
 constexpr int kTriggerOverride    = 161;   // 0 pass / 1 block / 2 force, CET -> plugin
 // WHEEL GRAB: which hands are AT THE STEERING WHEEL, so their grip is not a gameplay button.
 // bit0 (1) = right hand, bit1 (2) = left. Raised on PROXIMITY, before the grip is pressed, so a
@@ -216,6 +220,9 @@ constexpr int kDeviceScreenOpen   = 164;
 constexpr int kDualWieldActive    = 165;
 constexpr int kDualWieldLeftFires  = 2;
 constexpr int kDualWieldRightFires = 4;
+// Brief request from rapid repeated breaks on both triggers; redscript retains
+// the native Heywood Hurricane perk, ammo, safe-state and equipment checks.
+constexpr int kDualWieldHurricane = 8;
 // The LEFT gun's barrel while two guns are in hand, world space: position [166..168], forward
 // [169..171], [172] = valid. CET -> plugin (SetVRLeftMuzzle from the reload mod's dual_wield.lua);
 // the hitscan hook sends a shot whose own muzzlePosition is nearer this barrel out of it.
@@ -233,34 +240,9 @@ constexpr int kBodyHandsOnly      = 173;
 // bolt or slide to rack. openxr -> the CET Reload mod (reload/glow.lua). Inverted so the zero-initialized block, or
 // a plugin that does not publish it, leaves the highlight on.
 constexpr int kReloadGlowOff      = 174;
+// B PRESSES ON A POPUP IN THE CAR, counted, plugin (XInput merge) -> the CET Driving mod. B stays held out of the car
+// (it is also the exit), so the radio list's own close (`cancel`) never comes; the mod closes the list on every change.
+constexpr int kVehiclePopupBack   = 175;
 constexpr int kWheelArmedRightBit = 1;
 constexpr int kWheelArmedLeftBit  = 2;
-// THE FORK'S SLOTS, MOVED UP BY SEVEN. They were 166..170 before upstream gave 165..172 to the two guns above;
-// each keeps its old offset, so 176 stays for the pointing hand. The hand interaction's armed mask and press were
-// 173/174 until upstream 0.2.2 gave those to hands only and the reload highlight; they moved to 179/180.
-// The jump-gesture switch, plugin -> CET. The detector in the Jump module runs and logs either way -- that is
-// how its thresholds get tuned -- but it only presses when this is 1. Published from the XInput poll beside
-// kDebugLog, from the Controls-tab checkbox.
-// HAND INTERACTION (Hooks/HandInteract.cpp, mods/cet/CyberpunkVRPort_Interact), CET -> plugin through SetVRInteract:
-// the hands armed on an interactable (bits below; published for the other grip mods, nobody reads it yet) and the
-// press itself, 1 = hold X this frame. Level, not an edge: half the game's interactions are HOLD bindings. The
-// native stamps a deadline beside it and the merge refuses a stale press, so a module that stops cannot leave X held.
-constexpr int kInteractArmedMask  = 179;
-constexpr int kInteractRightBit   = 1;
-constexpr int kInteractLeftBit    = 2;
-constexpr int kInteractPress      = 180;
-// WHICH HAND POINTS, plugin -> CET: -1 = none free (driving, both hands on the gun, two guns), 0 = left, 1 = right,
-// 2 = the feature is off. The ray is aimed from this hand in the engine, and the Lua judges reach and grip on the
-// same hand.
-constexpr int kPointingHand       = 176;
-constexpr int kJumpGestureOn      = 175;
-// JUMP-GESTURE ARRIVAL HEIGHT, plugin -> CET. Metres relative to the eyes (negative = below the eyes): how high
-// both hands must finish for the flick to count as a jump. The Jump module reads this as its END_ABOVE.
-// Published beside kJumpGestureOn, from the Controls-tab slider. Toward 0 = the hands have to reach higher =
-// harder to trigger. Default -0.30.
-constexpr int kJumpGestureHeight  = 177;
-// JUMP-GESTURE PEAK SPEED, plugin -> CET. Metres per second the slower hand must reach on the way up, smoothed
-// over about two frames: what separates the swing for momentum from merely lifting both hands. Published beside
-// kJumpGestureOn, from the Controls-tab slider. Default 1.5.
-constexpr int kJumpGestureSpeed   = 178;
 } // namespace vrshared

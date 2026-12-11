@@ -7,20 +7,29 @@
 // gdiplus.h uses min and max unqualified; the build defines NOMINMAX.
 namespace Gdiplus { using std::min; using std::max; }
 #include <gdiplus.h>
-#include <shlwapi.h>   // SHCreateMemStream: the header picture's bytes as a stream for GDI+
 #include <iterator>
 #include <string>
 #include <atomic>
 #include <cmath>
 #include <cstdio>
-#include <cstdlib>
-#include <utility>
 
 #pragma comment(lib, "comctl32.lib")
 #pragma comment(lib, "dwmapi.lib")
 #pragma comment(lib, "gdiplus.lib")
-#pragma comment(lib, "shlwapi.lib")
 
+#if CVR_RUST_VRIK
+// THE LAUNCHER IS RUST'S: the window (rust/crates/cvr-settings/src/launcher_dialog.rs) and the ladders with the snap
+// and the fit (launcher_presets.rs). The values it reads and persists stay src/Core/VrCore.cpp's.
+
+
+extern "C" {
+}
+
+// The dialog's table is built in rust/crates/cvr-settings/src/launcher_dialog.rs.
+
+
+
+#else
 extern HWND g_gameHwnd;
 extern void Log(const char*,...);
 static std::atomic<bool> g_launcherOpen{};
@@ -39,36 +48,12 @@ extern "C" void SetLauncherDebugAndPersist(int on);
 extern "C" int GetLauncherDebug();
 // 1 when this launch renders both eyes through engine stereo (src/Core/VrCore.cpp).
 extern "C" int GetLauncherEngineStereo();
-// The saved pick is the player's own size, not a ladder entry (custom_res in vrport-launcher.ini).
-extern "C" int GetLauncherCustomResolution();
-extern "C" void SetLauncherCustomResolution(int on);
-// The VR lobby: the main menu in its own world (xr_lobby in vrport.ini).
-extern "C" int GetLauncherLobby();
-extern "C" void SetLauncherLobbyAndPersist(int on);
-// The VR interface: the SAO menu, shops and storage in VR (xr_vr_interface in vrport.ini).
-extern "C" int GetLauncherInterface();
-extern "C" void SetLauncherInterfaceAndPersist(int on);
-// The hands' physics (xr_hand_physics in vrport.ini): collisions, carried things and people's grabs, climbing.
-extern "C" int GetLauncherHandPhysics();
-extern "C" void SetLauncherHandPhysicsAndPersist(int on);
-// The detailed log from the first frame, without Debug mode's probes (fork; Core/VrCore.cpp). Not saved.
-extern "C" void SetLauncherVerboseLog(int on);
-
-extern void Log(const char* fmt, ...);
 
 #define ID_COMBO_RES     101
 #define ID_BUTTON_START  102
 #define ID_COMBO_RUNTIME 103
 #define ID_COMBO_HMD     104
 #define ID_CHECK_DEBUG   105
-#define ID_BUTTON_RES_DOWN 106
-#define ID_BUTTON_RES_UP   107
-#define ID_SLIDER_RES      108
-#define ID_CHECK_LOBBY     112
-#define ID_CHECK_INTERFACE 113
-#define ID_CHECK_PHYSICS   114
-#define ID_BUTTON_OPTIONS  115
-#define ID_CHECK_VERBOSE   116
 
 struct ResolutionPreset {
     int width;
@@ -586,56 +571,6 @@ static bool g_debugOn  = false;
 static int g_clientW = 0, g_clientH = 0;
 // Painted by the window itself: the header and the field labels.
 static RECT g_rcTitle, g_rcSub, g_rcRule, g_rcLabelHmd, g_rcLabelRuntime, g_rcLabelRes, g_rcNote;
-// THE HEADER PICTURE: the game's logo over the title, the width of the fields (src/Overlay/LauncherLogo.rc, resource
-// 101: resources/launcher_logo.png, cropped to its letters). Without GDI+ or the resource the header is the title alone.
-static Gdiplus::Bitmap* g_logo = nullptr;
-static RECT g_rcLogo;
-constexpr int kLauncherLogoResource = 101;
-
-static Gdiplus::Bitmap* LoadLogo() {
-    HMODULE self = nullptr;
-    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                            reinterpret_cast<LPCWSTR>(&LoadLogo), &self))
-        return nullptr;
-    HRSRC found = FindResourceW(self, MAKEINTRESOURCEW(kLauncherLogoResource), MAKEINTRESOURCEW(10));   // RT_RCDATA
-    HGLOBAL loaded = found ? LoadResource(self, found) : nullptr;
-    const void* bytes = loaded ? LockResource(loaded) : nullptr;
-    const DWORD size = found ? SizeofResource(self, found) : 0;
-    if (!bytes || !size) return nullptr;
-    IStream* stream = SHCreateMemStream(static_cast<const BYTE*>(bytes), size);
-    if (!stream) return nullptr;
-    Gdiplus::Bitmap* bitmap = Gdiplus::Bitmap::FromStream(stream);
-    stream->Release();
-    if (bitmap && (bitmap->GetLastStatus() != Gdiplus::Ok || !bitmap->GetWidth() || !bitmap->GetHeight())) {
-        delete bitmap;
-        bitmap = nullptr;
-    }
-    return bitmap;
-}
-
-// THE RENDER SIZE, two ways: the headset's ladder (the combo box) and a slider with - / + beside it. The slider runs
-// over the pixel count (log scale) at the pick's aspect, the ladder's entries marked on it; - / + step the width by
-// kResStepPx at that aspect. A size that is not a ladder entry is the player's own: the combo box shows it as its
-// last item ("Custom"), and it is saved with custom_res=1 so the startup snap leaves it alone. Engine stereo renders
-// any size; without it the second eye is a VRCAM view of one of the ladder's sizes, so every control lands on the
-// ladder entry nearest in cost.
-static HWND g_hResDown = nullptr, g_hResUp = nullptr, g_hSlider = nullptr;
-static HWND g_hLobby = nullptr, g_hInterface = nullptr, g_hPhysics = nullptr, g_hVerbose = nullptr;
-static bool g_lobbyOn = true, g_interfaceOn = true, g_physicsOn = false, g_verboseOn = false;
-// THE OPTIONS: a header under the slider that opens and closes a section with the VR Lobby, VR Interface, Hand physics,
-// verbose log and debug switches. The start button follows it at the bottom and the window grows or shrinks with it. Closed at each launch.
-static HWND g_hOptions = nullptr;
-static bool g_optionsOpen = false;
-static int g_optionsBottom = 0;   // the header's bottom edge, client coordinates
-static int g_resW = 0, g_resH = 0;         // the pick the controls show
-static int g_refW = 0, g_refH = 0;         // the size asked for: the saved one, or the last one the player set
-static bool g_refCustom = false;           // ... and whether it was the player's own
-static double g_resAspect = 1.0;           // width / height the slider and the steps keep
-static int g_sliderPos = 0;
-static bool g_sliderDrag = false;
-static double g_sliderLo = 1.0, g_sliderHi = 2.0;   // pixel counts at the slider's ends
-static constexpr int kSliderSteps = 1000;
-static constexpr int kResMinPx = 512, kResMaxPx = 8192, kResStepPx = 32;
 
 static int Px(int v) { return MulDiv(v, int(g_dpi), 96); }
 
@@ -824,16 +759,10 @@ static LRESULT CALLBACK ButtonProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
     switch (msg) {
     case BM_GETCHECK:
         if (hwnd == g_hDebug) return g_debugOn ? BST_CHECKED : BST_UNCHECKED;
-        if (hwnd == g_hLobby) return g_lobbyOn ? BST_CHECKED : BST_UNCHECKED;
-        if (hwnd == g_hInterface) return g_interfaceOn ? BST_CHECKED : BST_UNCHECKED;
-        if (hwnd == g_hPhysics) return g_physicsOn ? BST_CHECKED : BST_UNCHECKED;
-        if (hwnd == g_hVerbose) return g_verboseOn ? BST_CHECKED : BST_UNCHECKED;
         break;
     case BM_SETCHECK:
-        if (hwnd == g_hDebug || hwnd == g_hLobby || hwnd == g_hInterface || hwnd == g_hPhysics || hwnd == g_hVerbose) {
-            bool& checked = hwnd == g_hDebug ? g_debugOn : hwnd == g_hLobby ? g_lobbyOn :
-                            hwnd == g_hInterface ? g_interfaceOn : hwnd == g_hPhysics ? g_physicsOn : g_verboseOn;
-            checked = wParam == BST_CHECKED;
+        if (hwnd == g_hDebug) {
+            g_debugOn = wParam == BST_CHECKED;
             InvalidateRect(hwnd, nullptr, FALSE);
             return 0;
         }
@@ -897,167 +826,7 @@ static const ResolutionPreset* SelectedResolution() {
     return entry >= 0 && entry < hmd->resolutionCount ? &hmd->resolutions[entry] : nullptr;
 }
 
-// --- The render size: the pick and the controls that show it ---------------------------------------------------
-
-static bool OwnSizesAllowed() { return GetLauncherEngineStereo() != 0; }
-
-static int RoundSide(double v) {
-    const int r = int(std::lround(v / 8.0)) * 8;   // both sides multiples of 8, as every ladder entry
-    return std::clamp(r, kResMinPx, kResMaxPx);
-}
-
-// The offered ladder entry of exactly w x h, or -1.
-static int LadderEntryOf(const HmdPreset* hmd, int w, int h) {
-    if (!hmd) return -1;
-    for (int i = 0; i < hmd->resolutionCount; ++i)
-        if (Offered(hmd->resolutions[i]) && hmd->resolutions[i].width == w && hmd->resolutions[i].height == h)
-            return i;
-    return -1;
-}
-
-static int ComboItemOfEntry(int entry) {
-    const int count = int(SendMessageW(g_hRes, CB_GETCOUNT, 0, 0));
-    for (int item = 0; item < count; ++item)
-        if (int(SendMessageW(g_hRes, CB_GETITEMDATA, item, 0)) == entry) return item;
-    return -1;
-}
-
-// The slider's ends: the ladder's cheapest and dearest offered entries, with room on both sides for own sizes when
-// engine stereo takes them, and always the pick itself.
-static void ResetSliderRange() {
-    const HmdPreset* hmd = SelectedHmd();
-    double lo = 0.0, hi = 0.0;
-    if (hmd)
-        for (int i = 0; i < hmd->resolutionCount; ++i) {
-            if (!Offered(hmd->resolutions[i])) continue;
-            const double cost = double(hmd->resolutions[i].width) * hmd->resolutions[i].height;
-            lo = lo > 0.0 ? std::min(lo, cost) : cost;
-            hi = std::max(hi, cost);
-        }
-    if (hi <= 0.0) { lo = 1024.0 * 1024.0; hi = 6144.0 * 6144.0; }
-    if (OwnSizesAllowed()) { lo *= 0.5; hi *= 1.3; }
-    const double pick = double(g_resW) * g_resH;
-    if (pick > 0.0) { lo = std::min(lo, pick); hi = std::max(hi, pick); }
-    if (hi <= lo * 1.01) hi = lo * 2.0;
-    g_sliderLo = lo;
-    g_sliderHi = hi;
-}
-
-static int SliderPosOf(double cost) {
-    const double t = (std::log(cost) - std::log(g_sliderLo)) / (std::log(g_sliderHi) - std::log(g_sliderLo));
-    return std::clamp(int(std::lround(t * kSliderSteps)), 0, kSliderSteps);
-}
-
-static double SliderCostAt(int pos) {
-    return std::exp(std::log(g_sliderLo) + (std::log(g_sliderHi) - std::log(g_sliderLo)) * pos / kSliderSteps);
-}
-
-// The combo box shows the pick: its ladder entry, or a last item "Custom  W x H" (item data -1) for an own size.
-static void ShowPickInCombo() {
-    if (!g_hRes) return;
-    for (int item = int(SendMessageW(g_hRes, CB_GETCOUNT, 0, 0)) - 1; item >= 0; --item)
-        if (int(SendMessageW(g_hRes, CB_GETITEMDATA, item, 0)) < 0) SendMessageW(g_hRes, CB_DELETESTRING, item, 0);
-    const int entry = LadderEntryOf(SelectedHmd(), g_resW, g_resH);
-    int item = entry >= 0 ? ComboItemOfEntry(entry) : -1;
-    if (item < 0) {
-        wchar_t text[64];
-        swprintf_s(text, L"Custom  %d x %d", g_resW, g_resH);
-        item = int(SendMessageW(g_hRes, CB_ADDSTRING, 0, (LPARAM)text));
-        SendMessageW(g_hRes, CB_SETITEMDATA, item, LPARAM(-1));
-    }
-    SendMessageW(g_hRes, CB_SETCURSEL, item, 0);
-    SizeList(g_hRes);
-    InvalidateRect(g_hRes, nullptr, FALSE);
-}
-
-static void RepaintResolutionText() {
-    if (HWND parent = g_hRes ? GetParent(g_hRes) : nullptr) {
-        InvalidateRect(parent, &g_rcLabelRes, FALSE);
-        InvalidateRect(parent, &g_rcNote, FALSE);
-    }
-}
-
-// Where a change to the pick came from: each source leaves its own control as the player set it.
-enum class PickFrom { Ladder, Slider, Step };
-
-// Makes w x h the pick. Without engine stereo it lands on the ladder entry nearest in cost.
-static void SetPick(int w, int h, PickFrom from) {
-    const HmdPreset* hmd = SelectedHmd();
-    w = RoundSide(w);
-    h = RoundSide(h);
-    if (!OwnSizesAllowed() && hmd && LadderEntryOf(hmd, w, h) < 0) {
-        const int nearest = NearestCostEntry(*hmd, w, h);
-        if (nearest >= 0) { w = hmd->resolutions[nearest].width; h = hmd->resolutions[nearest].height; }
-    }
-    g_resW = w;
-    g_resH = h;
-    if (from == PickFrom::Ladder) g_resAspect = double(w) / h;
-    g_refW = w;
-    g_refH = h;
-    g_refCustom = LadderEntryOf(hmd, w, h) < 0;
-    if (from != PickFrom::Ladder) ShowPickInCombo();
-    else if (g_hRes) {
-        // a ladder entry picked: an own size listed before goes from the list
-        for (int item = int(SendMessageW(g_hRes, CB_GETCOUNT, 0, 0)) - 1; item >= 0; --item)
-            if (int(SendMessageW(g_hRes, CB_GETITEMDATA, item, 0)) < 0) SendMessageW(g_hRes, CB_DELETESTRING, item, 0);
-        const int item = ComboItemOfEntry(LadderEntryOf(hmd, w, h));
-        if (item >= 0) SendMessageW(g_hRes, CB_SETCURSEL, item, 0);
-        SizeList(g_hRes);
-    }
-    if (from != PickFrom::Slider) {
-        ResetSliderRange();
-        g_sliderPos = SliderPosOf(double(w) * h);
-    }
-    if (g_hSlider) InvalidateRect(g_hSlider, nullptr, FALSE);
-    RepaintResolutionText();
-}
-
-// The slider moved to `pos`: that pixel count at the kept aspect. Within 2 % of a ladder entry of the same aspect
-// it takes the entry itself (the marks hold the knob).
-static void SliderMoved(int pos) {
-    g_sliderPos = std::clamp(pos, 0, kSliderSteps);
-    const double cost = SliderCostAt(g_sliderPos), aspect = g_resAspect;
-    int w = RoundSide(std::sqrt(cost * aspect)), h = RoundSide(w / aspect);
-    if (const HmdPreset* hmd = SelectedHmd())
-        for (int i = 0; i < hmd->resolutionCount; ++i) {
-            const ResolutionPreset& r = hmd->resolutions[i];
-            if (!Offered(r)) continue;
-            const double c = double(r.width) * r.height, a = double(r.width) / r.height;
-            if (std::fabs(std::log(c / cost)) < 0.02 && std::fabs(a / aspect - 1.0) < 0.004) { w = r.width; h = r.height; }
-        }
-    if (!OwnSizesAllowed()) {
-        SetPick(w, h, PickFrom::Ladder);   // the nearest entry; the knob jumps onto its mark
-        g_sliderPos = SliderPosOf(double(g_resW) * g_resH);
-        ShowPickInCombo();
-        return;
-    }
-    SetPick(w, h, PickFrom::Slider);
-}
-
-// - / +: the width by kResStepPx at the kept aspect; without engine stereo the next ladder entry by cost.
-static void StepPick(int direction) {
-    const HmdPreset* hmd = SelectedHmd();
-    if (!OwnSizesAllowed() && hmd) {
-        const double now = double(g_resW) * g_resH;
-        int best = -1;
-        for (int i = 0; i < hmd->resolutionCount; ++i) {
-            const ResolutionPreset& r = hmd->resolutions[i];
-            const double c = double(r.width) * r.height;
-            if (!Offered(r) || (direction > 0 ? c <= now : c >= now)) continue;
-            const double bestCost = best < 0 ? 0.0 : double(hmd->resolutions[best].width) * hmd->resolutions[best].height;
-            if (best < 0 || (direction > 0 ? c < bestCost : c > bestCost)) best = i;
-        }
-        if (best >= 0) SetPick(hmd->resolutions[best].width, hmd->resolutions[best].height, PickFrom::Ladder);
-        ShowPickInCombo();
-        return;
-    }
-    const int w = RoundSide(g_resW + direction * kResStepPx);
-    SetPick(w, RoundSide(w / g_resAspect), PickFrom::Step);
-}
-
-// The resolution field lists the headset's ladder, the entries this launch offers, and the pick shows in every
-// resolution control. The size asked for (g_ref*) carries over a change of headset: kept when it is in the new
-// ladder or the player's own (with engine stereo), else the entry nearest in cost, so the pick keeps its frame time.
+// The resolution field lists the headset's ladder, the entries this launch offers.
 static void PopulateResolutionCombo(int hmdIndex) {
     if (!g_hRes) return;
     SendMessageW(g_hRes, CB_RESETCONTENT, 0, 0);
@@ -1067,150 +836,40 @@ static void PopulateResolutionCombo(int hmdIndex) {
     }
 
     const HmdPreset& hmd = kHmdPresets[hmdIndex];
+    const int currentWidth = GetCurrentWindowWidth();
+    const int currentHeight = GetCurrentWindowHeight();
+    int resSel = 0;
+    bool found = false;
+
     for (int i = 0; i < hmd.resolutionCount; ++i) {
         if (!Offered(hmd.resolutions[i])) continue;
         const int item = int(SendMessageW(g_hRes, CB_ADDSTRING, 0, (LPARAM)hmd.resolutions[i].label));
         SendMessageW(g_hRes, CB_SETITEMDATA, item, i);
-    }
-
-    int w = g_refW, h = g_refH;
-    const bool keepOwn = g_refCustom && OwnSizesAllowed() && w > 0 && h > 0;
-    if (LadderEntryOf(&hmd, w, h) < 0 && !keepOwn && hmd.resolutionCount > 0) {
-        // Not in this headset's ladder (another headset's pick, a size the ladders retired, or one only engine
-        // stereo offers): the entry nearest in cost.
-        const int nearest = w > 0 && h > 0 ? NearestCostEntry(hmd, w, h) : -1;
-        const int entry = nearest >= 0 ? nearest : int(SendMessageW(g_hRes, CB_GETITEMDATA, 0, 0));
-        if (entry >= 0) { w = hmd.resolutions[entry].width; h = hmd.resolutions[entry].height; }
-    }
-    if (w <= 0 || h <= 0) { w = 2048; h = 2048; }
-    g_resW = w;
-    g_resH = h;
-    g_resAspect = double(w) / h;
-    ShowPickInCombo();
-    ResetSliderRange();
-    g_sliderPos = SliderPosOf(double(w) * h);
-    if (g_hSlider) InvalidateRect(g_hSlider, nullptr, FALSE);
-    RepaintResolutionText();
-}
-
-// --- The slider ---------------------------------------------------------------------------------------------------
-
-static void SliderTrack(const RECT& rc, int& left, int& right, int& cy) {
-    const int knob = Px(9);
-    left = rc.left + knob + Px(1);
-    right = rc.right - knob - Px(1);
-    cy = (rc.top + rc.bottom) / 2;
-}
-
-static void PaintSlider(HWND hwnd, HDC dc, const RECT& rc) {
-    FillRect(dc, &rc, g_brushBg);
-    int left, right, cy;
-    SliderTrack(rc, left, right, cy);
-    const bool hot = g_hot == hwnd, focus = GetFocus() == hwnd;
-    const RECT track{left, cy - Px(3), right, cy + Px(3)};
-    Rounded(dc, track, Px(3), kColSurface, hot ? kColBorderHot : kColBorder);
-    const int x = left + MulDiv(right - left, g_sliderPos, kSliderSteps);
-    if (x > left + Px(2)) {
-        const RECT fill{left, cy - Px(3), x, cy + Px(3)};
-        Rounded(dc, fill, Px(3), kColAccent, kColAccent);
-    }
-    // the ladder's entries, marked under the track
-    if (const HmdPreset* hmd = SelectedHmd()) {
-        HBRUSH mark = CreateSolidBrush(kColBorderHot);
-        for (int i = 0; i < hmd->resolutionCount; ++i) {
-            const ResolutionPreset& r = hmd->resolutions[i];
-            if (!Offered(r)) continue;
-            const int tx = left + MulDiv(right - left, SliderPosOf(double(r.width) * r.height), kSliderSteps);
-            const RECT tick{tx, cy + Px(7), tx + std::max(1, Px(1)), cy + Px(11)};
-            FillRect(dc, &tick, mark);
+        if (!found &&
+            hmd.resolutions[i].width == currentWidth &&
+            hmd.resolutions[i].height == currentHeight) {
+            resSel = item;
+            found = true;
         }
-        DeleteObject(mark);
     }
-    const int k = Px(9);
-    const RECT knob{x - k, cy - k, x + k, cy + k};
-    const COLORREF fill = g_sliderDrag || hot ? kColAccentHot : kColText;
-    Rounded(dc, knob, k, fill, focus ? kColAccent : fill);
-    if (focus) {
-        RECT ring = knob;
-        InflateRect(&ring, Px(3), Px(3));
-        Gdiplus::Graphics g(dc);
-        g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-        Gdiplus::Pen pen(ToColor(kColAccent), 1.5f * g_dpi / 96.0f);
-        if (g_gdiplus) g.DrawEllipse(&pen, float(ring.left), float(ring.top), float(ring.right - ring.left - 1),
-                                     float(ring.bottom - ring.top - 1));
-    }
-}
 
-static void SliderToPoint(HWND hwnd, int x) {
-    RECT rc;
-    GetClientRect(hwnd, &rc);
-    int left, right, cy;
-    SliderTrack(rc, left, right, cy);
-    SliderMoved(right > left ? MulDiv(std::clamp(x, left, right) - left, kSliderSteps, right - left) : 0);
-}
+    // Not in this headset's ladder (another headset's pick, a size the ladders retired, or one only engine
+    // stereo offers): the entry nearest in cost, so the pick keeps its frame time.
+    if (!found && hmd.resolutionCount > 0 && currentWidth > 0 && currentHeight > 0) {
+        const int nearest = NearestCostEntry(hmd, currentWidth, currentHeight);
+        const int count = int(SendMessageW(g_hRes, CB_GETCOUNT, 0, 0));
+        for (int item = 0; item < count; ++item)
+            if (int(SendMessageW(g_hRes, CB_GETITEMDATA, item, 0)) == nearest) resSel = item;
+    }
 
-static LRESULT CALLBACK SliderProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
-    switch (msg) {
-    case WM_GETDLGCODE:
-        return DLGC_WANTARROWS;
-    case WM_ERASEBKGND:
-        return 1;
-    case WM_PAINT: {
-        PAINTSTRUCT ps;
-        HDC dc = BeginPaint(hwnd, &ps);
-        Buffered(hwnd, dc, [hwnd](HDC mem, const RECT& rc) { PaintSlider(hwnd, mem, rc); });
-        EndPaint(hwnd, &ps);
-        return 0;
-    }
-    case WM_LBUTTONDOWN:
-        SetFocus(hwnd);
-        SetCapture(hwnd);
-        g_sliderDrag = true;
-        SliderToPoint(hwnd, short(LOWORD(lParam)));
-        return 0;
-    case WM_MOUSEMOVE:
-        SetHot(hwnd);
-        if (g_sliderDrag) SliderToPoint(hwnd, short(LOWORD(lParam)));
-        return 0;
-    case WM_LBUTTONUP:
-        if (g_sliderDrag) { g_sliderDrag = false; ReleaseCapture(); InvalidateRect(hwnd, nullptr, FALSE); }
-        return 0;
-    case WM_CAPTURECHANGED:
-        g_sliderDrag = false;
-        InvalidateRect(hwnd, nullptr, FALSE);
-        return 0;
-    case WM_MOUSELEAVE:
-        if (g_hot == hwnd) SetHot(nullptr);
-        return 0;
-    case WM_KEYDOWN:
-        // arrows: one step of the - / + buttons; Page Up / Down: a tenth of the slider; Home / End: its ends
-        switch (wParam) {
-        case VK_LEFT: case VK_DOWN: StepPick(-1); return 0;
-        case VK_RIGHT: case VK_UP: StepPick(+1); return 0;
-        case VK_PRIOR: SliderMoved(g_sliderPos + kSliderSteps / 10); return 0;
-        case VK_NEXT: SliderMoved(g_sliderPos - kSliderSteps / 10); return 0;
-        case VK_HOME: SliderMoved(0); return 0;
-        case VK_END: SliderMoved(kSliderSteps); return 0;
-        }
-        break;
-    case WM_SETFOCUS:
-    case WM_KILLFOCUS:
-        InvalidateRect(hwnd, nullptr, FALSE);
-        return 0;
-    }
-    return DefWindowProcW(hwnd, msg, wParam, lParam);
+    SendMessageW(g_hRes, CB_SETCURSEL, resSel, 0);
+    SizeList(g_hRes);
+    InvalidateRect(g_hRes, nullptr, FALSE);
 }
 
 static void PaintWindow(HWND hwnd, HDC dc, const RECT& rc) {
     FillRect(dc, &rc, g_brushBg);
-    if (g_logo && g_gdiplus) {
-        Gdiplus::Graphics g(dc);
-        g.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
-        g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHighQuality);
-        g.DrawImage(g_logo, Gdiplus::Rect(g_rcLogo.left, g_rcLogo.top, g_rcLogo.right - g_rcLogo.left,
-                                          g_rcLogo.bottom - g_rcLogo.top));
-    }
-    else Text(dc, L"Cyberpunk 2077 VR", g_rcTitle, g_fontTitle, kColText, DT_LEFT | DT_TOP | DT_SINGLELINE);
+    Text(dc, L"cyberpunk-vr-port", g_rcTitle, g_fontTitle, kColText, DT_LEFT | DT_TOP | DT_SINGLELINE);
     Text(dc, L"Configure the headset, the runtime and the render size, then start the game.", g_rcSub, g_fontSub,
          kColMuted, DT_LEFT | DT_TOP | DT_WORDBREAK);
     HBRUSH rule = CreateSolidBrush(kColBorder);
@@ -1221,22 +880,14 @@ static void PaintWindow(HWND hwnd, HDC dc, const RECT& rc) {
     Text(dc, L"VR HEADSET", g_rcLabelHmd, g_fontLabel, kColMuted, label, Px(1));
     Text(dc, L"VR RUNTIME", g_rcLabelRuntime, g_fontLabel, kColMuted, label, Px(1));
     Text(dc, L"RENDER RESOLUTION", g_rcLabelRes, g_fontLabel, kColMuted, label, Px(1));
-    if (g_resW > 0 && g_resH > 0) {
+    if (const ResolutionPreset* res = SelectedResolution()) {
         wchar_t cost[48];
-        swprintf_s(cost, L"%.1f MP per eye", double(g_resW) * g_resH / 1e6);
+        swprintf_s(cost, L"%.1f MP per eye", double(res->width) * res->height / 1e6);
         Text(dc, cost, g_rcLabelRes, g_fontHint, kColMuted, DT_RIGHT | DT_BOTTOM | DT_SINGLELINE);
     }
-    wchar_t note[160] = L"";
-    const HmdPreset* hmd = SelectedHmd();
-    const double lens = hmd && hmd->resolutionCount > 0
-        ? double(hmd->resolutions[0].width) / hmd->resolutions[0].height : 0.0;
-    if (!OwnSizesAllowed())
-        swprintf_s(note, L"Engine stereo is off: only the listed sizes.");
-    else if (lens > 0.0 && std::fabs(g_resAspect / lens - 1.0) > 0.005)
-        swprintf_s(note, L"Headset aspect %.4f; another renders past the lenses.", lens);
-    else
-        swprintf_s(note, L"Slide, or step with - / +.");
-    Text(dc, note, g_rcNote, g_fontHint, kColMuted, DT_LEFT | DT_TOP | DT_SINGLELINE | DT_END_ELLIPSIS);
+    if (!GetLauncherEngineStereo())
+        Text(dc, L"Engine stereo is off: sizes that need it are not listed.", g_rcNote, g_fontHint, kColMuted,
+             DT_LEFT | DT_TOP | DT_SINGLELINE | DT_END_ELLIPSIS);
     (void)hwnd;
 }
 
@@ -1254,22 +905,21 @@ static void DrawStart(const DRAWITEMSTRUCT& d) {
     Text(d.hDC, L"START GAME", d.rcItem, g_fontButton, kColOnAccent, DT_CENTER | DT_VCENTER | DT_SINGLELINE, Px(1));
 }
 
-// An on / off switch with its title and a line under it (the debug mode, the VR lobby).
-static void DrawSwitch(const DRAWITEMSTRUCT& d, bool on, const wchar_t* titleText, const wchar_t* subText) {
+static void DrawDebugSwitch(const DRAWITEMSTRUCT& d) {
     FillRect(d.hDC, &d.rcItem, g_brushBg);
     const bool hot = g_hot == d.hwndItem;
     const int h = Px(22), w = Px(40);
     const int top = (d.rcItem.top + d.rcItem.bottom - h) / 2;
     const RECT track{d.rcItem.left, top, d.rcItem.left + w, top + h};
-    const COLORREF fill = on ? (hot ? kColAccentHot : kColAccent) : (hot ? kColSurfaceHot : kColSurface);
-    Rounded(d.hDC, track, h / 2, fill, on ? fill : (d.itemState & ODS_FOCUS) ? kColAccent
-                                                 : hot ? kColBorderHot : kColBorder);
+    const COLORREF fill = g_debugOn ? (hot ? kColAccentHot : kColAccent) : (hot ? kColSurfaceHot : kColSurface);
+    Rounded(d.hDC, track, h / 2, fill, g_debugOn ? fill : (d.itemState & ODS_FOCUS) ? kColAccent
+                                                          : hot ? kColBorderHot : kColBorder);
     const int knob = h - Px(8);
-    const int kx = on ? track.right - Px(4) - knob : track.left + Px(4);
+    const int kx = g_debugOn ? track.right - Px(4) - knob : track.left + Px(4);
     const RECT dot{kx, top + Px(4), kx + knob, top + Px(4) + knob};
-    const COLORREF knobColor = on ? kColOnAccent : kColMuted;
+    const COLORREF knobColor = g_debugOn ? kColOnAccent : kColMuted;
     Rounded(d.hDC, dot, knob / 2, knobColor, knobColor);
-    if ((d.itemState & ODS_FOCUS) && on) {
+    if ((d.itemState & ODS_FOCUS) && g_debugOn) {
         RECT ring = track;
         InflateRect(&ring, Px(2), Px(2));
         HBRUSH frame = CreateSolidBrush(kColText);
@@ -1279,43 +929,12 @@ static void DrawSwitch(const DRAWITEMSTRUCT& d, bool on, const wchar_t* titleTex
     RECT title = d.rcItem;
     title.left = track.right + Px(14);
     title.bottom = (d.rcItem.top + d.rcItem.bottom) / 2 + Px(1);
-    Text(d.hDC, titleText, title, g_fontBody, kColText, DT_LEFT | DT_BOTTOM | DT_SINGLELINE);
+    Text(d.hDC, L"Debug mode", title, g_fontBody, kColText, DT_LEFT | DT_BOTTOM | DT_SINGLELINE);
     RECT sub = d.rcItem;
     sub.left = title.left;
     sub.top = title.bottom + Px(1);
-    Text(d.hDC, subText, sub, g_fontHint, kColMuted, DT_LEFT | DT_TOP | DT_SINGLELINE | DT_END_ELLIPSIS);
-}
-
-// The options header: a field-like row with its title and a chevron, pointing up while the section is open.
-static void DrawOptions(const DRAWITEMSTRUCT& d) {
-    FillRect(d.hDC, &d.rcItem, g_brushBg);
-    const bool hot = g_hot == d.hwndItem, focus = (d.itemState & ODS_FOCUS) != 0;
-    Rounded(d.hDC, d.rcItem, Px(6), hot ? kColSurfaceHot : kColSurface,
-            focus ? kColAccent : hot ? kColBorderHot : kColBorder);
-    RECT text = d.rcItem;
-    text.left += Px(14);
-    text.right -= Px(40);
-    Text(d.hDC, L"Options", text, g_fontBody, kColText, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-    Chevron(d.hDC, d.rcItem.right - Px(20), (d.rcItem.top + d.rcItem.bottom) / 2, g_optionsOpen,
-            focus ? kColAccent : kColMuted);
-}
-
-// - / + beside the slider: a small field-coloured button with its sign.
-static void DrawStep(const DRAWITEMSTRUCT& d, bool up) {
-    FillRect(d.hDC, &d.rcItem, g_brushBg);
-    const bool hot = g_hot == d.hwndItem, down = (d.itemState & ODS_SELECTED) != 0;
-    Rounded(d.hDC, d.rcItem, Px(6), down || hot ? kColSurfaceHot : kColSurface,
-            (d.itemState & ODS_FOCUS) ? kColAccent : hot ? kColBorderHot : kColBorder);
-    const int cx = (d.rcItem.left + d.rcItem.right) / 2, cy = (d.rcItem.top + d.rcItem.bottom) / 2, s = Px(6);
-    HBRUSH sign = CreateSolidBrush(hot ? kColAccent : kColText);
-    const int t = std::max(1, Px(2)) / 2;
-    const RECT bar{cx - s, cy - t, cx + s, cy - t + std::max(2, Px(2))};
-    FillRect(d.hDC, &bar, sign);
-    if (up) {
-        const RECT post{cx - t, cy - s, cx - t + std::max(2, Px(2)), cy + s};
-        FillRect(d.hDC, &post, sign);
-    }
-    DeleteObject(sign);
+    Text(d.hDC, L"Probes and a verbose log. Slower; for bug reports.", sub, g_fontHint, kColMuted,
+         DT_LEFT | DT_TOP | DT_SINGLELINE | DT_END_ELLIPSIS);
 }
 
 static void DrawListItem(const DRAWITEMSTRUCT& d) {
@@ -1344,58 +963,12 @@ static void DrawListItem(const DRAWITEMSTRUCT& d) {
          DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 }
 
-// Places the option switches under their header (shown only while the section is open) and the start button under
-// them, and sets the client height to end below the button. With `resize` (the window is up) the window takes that
-// height, kept inside its monitor's work area; at creation ShowLauncherDialog sizes it.
-static void LayoutOptions(HWND hwnd, bool resize) {
-    const int margin = Px(28), right = g_clientW - margin;
-    int y = g_optionsBottom + (g_optionsOpen ? Px(14) : 0);
-    for (HWND option : {g_hLobby, g_hInterface, g_hPhysics, g_hVerbose, g_hDebug}) {
-        SetWindowPos(option, nullptr, margin, y, right - margin, Px(42), SWP_NOZORDER | SWP_NOACTIVATE);
-        ShowWindow(option, g_optionsOpen ? SW_SHOWNA : SW_HIDE);
-        if (g_optionsOpen) y += Px(42) + Px(10);
-    }
-    y += g_optionsOpen ? Px(14) : Px(24);
-    SetWindowPos(g_hStart, nullptr, margin, y, right - margin, Px(48), SWP_NOZORDER | SWP_NOACTIVATE);
-    g_clientH = y + Px(48) + Px(28);
-    if (!resize) return;
-    RECT rc{0, 0, g_clientW, g_clientH};
-    AdjustWindowRectExForDpi(&rc, DWORD(GetWindowLongPtrW(hwnd, GWL_STYLE)), FALSE,
-                             DWORD(GetWindowLongPtrW(hwnd, GWL_EXSTYLE)), g_dpi);
-    RECT window{};
-    GetWindowRect(hwnd, &window);
-    const LONG height = rc.bottom - rc.top;
-    LONG top = window.top;
-    MONITORINFO monitor{sizeof(monitor)};
-    if (GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &monitor))
-        top = std::max(monitor.rcWork.top, std::min(top, monitor.rcWork.bottom - height));
-    SetWindowPos(hwnd, nullptr, window.left, top, window.right - window.left, height, SWP_NOZORDER | SWP_NOACTIVATE);
-}
-
 static void StartGame(HWND hwnd) {
-    SetLauncherVerboseLog(SendMessageW(g_hVerbose, BM_GETCHECK, 0, 0) == BST_CHECKED ? 1 : 0);   // before the gate below
     SetLauncherDebugAndPersist(SendMessageW(g_hDebug, BM_GETCHECK, 0, 0) == BST_CHECKED ? 1 : 0);
-    SetLauncherLobbyAndPersist(SendMessageW(g_hLobby, BM_GETCHECK, 0, 0) == BST_CHECKED ? 1 : 0);
-    SetLauncherInterfaceAndPersist(SendMessageW(g_hInterface, BM_GETCHECK, 0, 0) == BST_CHECKED ? 1 : 0);
-    SetLauncherHandPhysicsAndPersist(SendMessageW(g_hPhysics, BM_GETCHECK, 0, 0) == BST_CHECKED ? 1 : 0);
     if (const HmdPreset* hmd = SelectedHmd()) SetHmdTypeAndPersist(hmd->mhdType);
     const int rIdx = int(SendMessageW(g_hRuntime, CB_GETCURSEL, 0, 0));
     if (rIdx >= 0 && rIdx < static_cast<int>(std::size(kRuntimeOptions))) SetRuntimeModeAndPersist(kRuntimeOptions[rIdx].mode);
-    if (const ResolutionPreset* res = SelectedResolution()) {
-        SetLauncherCustomResolution(0);
-        SetWindowResolutionAndPersist(res->width, res->height);
-    } else if (g_resW > 0 && g_resH > 0) {
-        // the combo box's "Custom" item: the player's own size
-        SetLauncherCustomResolution(1);
-        SetWindowResolutionAndPersist(g_resW, g_resH);
-    }
-    {
-        // One line naming what was written: a setting that silently did not take was this launcher's failure once.
-        const ResolutionPreset* res = SelectedResolution();
-        const HmdPreset* chosen = SelectedHmd();
-        Log("Launcher: applied hmd_type=%d resolution=%dx%d%s\n", chosen ? chosen->mhdType : -1,
-            res ? res->width : g_resW, res ? res->height : g_resH, res ? "" : " (custom)");
-    }
+    if (const ResolutionPreset* res = SelectedResolution()) SetWindowResolutionAndPersist(res->width, res->height);
     g_restoreGameFocus = GetForegroundWindow() == hwnd;
     DestroyWindow(hwnd);
 }
@@ -1418,20 +991,9 @@ LRESULT CALLBACK LauncherWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
         g_clientW = Px(420);
         const int right = g_clientW - margin, fieldW = right - margin;
         int y = Px(26);
-        if (g_gdiplus && !g_logo) g_logo = LoadLogo();
-        if (g_logo) {
-            // The picture is the title ("VR" is in it, under the C): the description follows it.
-            const int logoH = MulDiv(fieldW, int(g_logo->GetHeight()), int(g_logo->GetWidth()));
-            g_rcLogo = {margin, y, right, y + logoH};
-            g_rcTitle = {};
-            y += logoH + Px(14);
-        } else {
-            g_rcLogo = {};
-            g_rcTitle = {margin, y, right, y + Px(38)};
-            y += Px(44);
-        }
-        g_rcSub = {margin, y, right, y + Px(40)};
-        y += Px(54);
+        g_rcTitle = {margin, y, right, y + Px(38)};
+        g_rcSub = {margin, y + Px(44), right, y + Px(84)};
+        y += Px(98);
         g_rcRule = {margin, y, right, y + 1};
         y += Px(22);
 
@@ -1466,46 +1028,24 @@ LRESULT CALLBACK LauncherWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
         SizeList(g_hRuntime);
 
         g_hRes = field(g_rcLabelRes, ID_COMBO_RES);
-        y -= Px(8);
-        // - [slider] +
-        const int stepW = Px(34), rowH = Px(30);
-        g_hResDown = MakeButton(hwnd, ID_BUTTON_RES_DOWN, L"-", {margin, y, margin + stepW, y + rowH});
-        g_hSlider = CreateWindowExW(0, L"CyberpunkVRPortLauncherSlider", L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP,
-            margin + stepW + Px(10), y, fieldW - 2 * (stepW + Px(10)), rowH, hwnd, (HMENU)(INT_PTR)ID_SLIDER_RES,
-            nullptr, nullptr);
-        g_hResUp = MakeButton(hwnd, ID_BUTTON_RES_UP, L"+", {right - stepW, y, right, y + rowH});
-        y += rowH + Px(8);
-        g_rcNote = {margin, y, right, y + Px(18)};
-        y += Px(18) + Px(18);
-
-        // the pick: the saved size (its ladder entry, or the player's own when engine stereo takes it)
-        g_refW = GetCurrentWindowWidth();
-        g_refH = GetCurrentWindowHeight();
-        g_refCustom = GetLauncherCustomResolution() != 0;
         PopulateResolutionCombo(hmdSel);
-
-        // The options header, then its switches (placed by LayoutOptions). Independent feature switches retain each
-        // feature's detailed preferences.
-        g_hOptions = MakeButton(hwnd, ID_BUTTON_OPTIONS, L"Options", {margin, y, right, y + Px(40)});
-        g_optionsBottom = y + Px(40);
-        g_optionsOpen = false;
-        g_lobbyOn = GetLauncherLobby() != 0;
-        g_interfaceOn = GetLauncherInterface() != 0;
-        g_physicsOn = GetLauncherHandPhysics() != 0;
-        g_hLobby = MakeButton(hwnd, ID_CHECK_LOBBY, L"VR Lobby", {margin, 0, right, Px(42)});
-        g_hInterface = MakeButton(hwnd, ID_CHECK_INTERFACE, L"VR Interface", {margin, 0, right, Px(42)});
-        g_hPhysics = MakeButton(hwnd, ID_CHECK_PHYSICS, L"Hand physics", {margin, 0, right, Px(42)});
-        g_verboseOn = false;   // not saved: off at every launch
-        g_hVerbose = MakeButton(hwnd, ID_CHECK_VERBOSE, L"Verbose log", {margin, 0, right, Px(42)});
+        if (!GetLauncherEngineStereo()) {
+            g_rcNote = {margin, y - Px(12), right, y + Px(6)};
+            y += Px(14);
+        } else {
+            g_rcNote = {};
+        }
 
         // Master switch for every probe, census and dump in the mod (see debug_gate.cpp). Off is the normal way
         // to play: on, the log grows by tens of MB and the frame time with it, because probes like
         // SightAxisProbe take a mutex thousands of times a frame.
         g_debugOn = GetLauncherDebug() != 0;
-        g_hDebug = MakeButton(hwnd, ID_CHECK_DEBUG, L"Debug mode", {margin, 0, right, Px(42)});
+        g_hDebug = MakeButton(hwnd, ID_CHECK_DEBUG, L"Debug mode", {margin, y, right, y + Px(42)});
+        y += Px(42) + Px(24);
 
-        g_hStart = MakeButton(hwnd, ID_BUTTON_START, L"Start Game", {margin, 0, right, Px(48)});
-        LayoutOptions(hwnd, false);
+        g_hStart = MakeButton(hwnd, ID_BUTTON_START, L"Start Game", {margin, y, right, y + Px(48)});
+        y += Px(48) + Px(28);
+        g_clientH = y;
         break;
     }
     case WM_MEASUREITEM: {
@@ -1521,19 +1061,7 @@ LRESULT CALLBACK LauncherWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
         const auto& d = *reinterpret_cast<const DRAWITEMSTRUCT*>(lParam);
         if (d.CtlType == ODT_COMBOBOX) DrawListItem(d);
         else if (d.CtlID == ID_BUTTON_START) DrawStart(d);
-        else if (d.CtlID == ID_BUTTON_OPTIONS) DrawOptions(d);
-        else if (d.CtlID == ID_CHECK_DEBUG)
-            DrawSwitch(d, g_debugOn, L"Debug mode", L"Probes and a verbose log. Slower; for bug reports.");
-        else if (d.CtlID == ID_CHECK_LOBBY)
-            DrawSwitch(d, g_lobbyOn, L"VR Lobby", L"The main menu in its own VR world.");
-        else if (d.CtlID == ID_CHECK_INTERFACE)
-            DrawSwitch(d, g_interfaceOn, L"VR Interface", L"SAO menu, shops and storage in VR.");
-        else if (d.CtlID == ID_CHECK_PHYSICS)
-            DrawSwitch(d, g_physicsOn, L"Hand physics", L"Collisions, object/NPC grabs and climbing.");
-        else if (d.CtlID == ID_CHECK_VERBOSE)
-            DrawSwitch(d, g_verboseOn, L"Verbose log", L"A detailed log from the start, no probes. Off at every launch.");
-        else if (d.CtlID == ID_BUTTON_RES_DOWN || d.CtlID == ID_BUTTON_RES_UP)
-            DrawStep(d, d.CtlID == ID_BUTTON_RES_UP);
+        else if (d.CtlID == ID_CHECK_DEBUG) DrawDebugSwitch(d);
         return TRUE;
     }
     case WM_CTLCOLORLISTBOX: {
@@ -1563,33 +1091,11 @@ LRESULT CALLBACK LauncherWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
             InvalidateRect(hwnd, &g_rcLabelRes, FALSE);
             break;
         }
-        if (id == ID_COMBO_RES && notif == CBN_SELCHANGE) {
-            if (const ResolutionPreset* res = SelectedResolution())
-                SetPick(res->width, res->height, PickFrom::Ladder);
-            InvalidateRect(hwnd, &g_rcLabelRes, FALSE);
-        }
+        if (id == ID_COMBO_RES && notif == CBN_SELCHANGE) InvalidateRect(hwnd, &g_rcLabelRes, FALSE);
         if ((notif == CBN_DROPDOWN || notif == CBN_CLOSEUP || notif == CBN_SELCHANGE) &&
             (id == ID_COMBO_HMD || id == ID_COMBO_RUNTIME || id == ID_COMBO_RES))
             InvalidateRect(reinterpret_cast<HWND>(lParam), nullptr, FALSE);
-        if ((id == ID_BUTTON_RES_DOWN || id == ID_BUTTON_RES_UP) && notif == BN_CLICKED) {
-            StepPick(id == ID_BUTTON_RES_UP ? +1 : -1);
-        } else if (id == ID_BUTTON_OPTIONS && notif == BN_CLICKED) {
-            g_optionsOpen = !g_optionsOpen;
-            LayoutOptions(hwnd, true);
-            InvalidateRect(g_hOptions, nullptr, FALSE);
-        } else if (id == ID_CHECK_LOBBY && notif == BN_CLICKED) {
-            g_lobbyOn = !g_lobbyOn;
-            InvalidateRect(g_hLobby, nullptr, FALSE);
-        } else if (id == ID_CHECK_INTERFACE && notif == BN_CLICKED) {
-            g_interfaceOn = !g_interfaceOn;
-            InvalidateRect(g_hInterface, nullptr, FALSE);
-        } else if (id == ID_CHECK_PHYSICS && notif == BN_CLICKED) {
-            g_physicsOn = !g_physicsOn;
-            InvalidateRect(g_hPhysics, nullptr, FALSE);
-        } else if (id == ID_CHECK_VERBOSE && notif == BN_CLICKED) {
-            g_verboseOn = !g_verboseOn;
-            InvalidateRect(g_hVerbose, nullptr, FALSE);
-        } else if (id == ID_CHECK_DEBUG && notif == BN_CLICKED) {
+        if (id == ID_CHECK_DEBUG && notif == BN_CLICKED) {
             g_debugOn = !g_debugOn;
             InvalidateRect(g_hDebug, nullptr, FALSE);
         } else if (id == ID_BUTTON_START || id == IDOK) {
@@ -1608,12 +1114,7 @@ LRESULT CALLBACK LauncherWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
         for (HFONT* font : {&g_fontTitle, &g_fontSub, &g_fontLabel, &g_fontBody, &g_fontButton, &g_fontHint})
             if (*font) { DeleteObject(*font); *font = nullptr; }
         if (g_brushSurface) { DeleteObject(g_brushSurface); g_brushSurface = nullptr; }
-        delete g_logo;   // before GDI+ shuts down, which the launcher does once its window is gone
-        g_logo = nullptr;
         g_hHmd = g_hRuntime = g_hRes = g_hDebug = g_hStart = g_hot = nullptr;
-        g_hResDown = g_hResUp = g_hSlider = g_hLobby = g_hInterface = g_hPhysics = g_hVerbose = g_hOptions = nullptr;
-        g_optionsOpen = false;
-        g_sliderDrag = false;
         break;
     default:
         return DefWindowProcW(hwnd, msg, wParam, lParam);
@@ -1687,17 +1188,6 @@ void ShowLauncherDialog() {
         Log("Launcher: RegisterClassW failed (%lu)\n",GetLastError());
         DeleteObject(g_brushBg);g_brushBg=nullptr;return;
     }
-    // the resolution slider's own class (painted and driven in SliderProc)
-    WNDCLASSW sliderClass = {};
-    sliderClass.lpfnWndProc = SliderProc;
-    sliderClass.hInstance = wc.hInstance;
-    sliderClass.lpszClassName = L"CyberpunkVRPortLauncherSlider";
-    sliderClass.hCursor = LoadCursor(nullptr, IDC_HAND);
-    const auto sliderRegistered = RegisterClassW(&sliderClass);
-    struct SliderClassEnd {
-        ATOM atom; HINSTANCE instance;
-        ~SliderClassEnd() { if (atom) UnregisterClassW(L"CyberpunkVRPortLauncherSlider", instance); }
-    } sliderClassEnd{sliderRegistered, wc.hInstance};
 
     const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
     const DWORD extended=WS_EX_TOPMOST|WS_EX_APPWINDOW;
@@ -1710,7 +1200,7 @@ void ShowLauncherDialog() {
     HWND hwnd = CreateWindowExW(
         extended,
         L"CyberpunkVRPortLauncherClass",
-        L"CyberPunk 2077 VR v2.5.31",   // the one-click installer's version (its MyAppVersion): bump it with each installer
+        L"cyberpunk-vr-port",
         style,
         work.left, work.top, 400, 600,
         nullptr, nullptr, wc.hInstance, nullptr
@@ -1759,3 +1249,4 @@ void ShowLauncherDialog() {
     if(registered)UnregisterClassW(wc.lpszClassName,wc.hInstance);
     if (g_brushBg) { DeleteObject(g_brushBg); g_brushBg = nullptr; }
 }
+#endif

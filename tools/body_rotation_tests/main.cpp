@@ -1,6 +1,5 @@
 #include "Runtimes/TrackedBodyYaw.hpp"
 #include "Runtimes/BodyYawFollower.hpp"
-#include "Runtimes/TrackedBodyRealign.hpp"
 #include <array>
 #include <iostream>
 #include <random>
@@ -307,60 +306,9 @@ void Invariants(){for(const auto& pose:poses)for(float scale:{.7f,1.f,1.3f}){Run
 }
 #include "hybrid_cases.hpp"
 #include "dynamics_cases.hpp"
-// The head and the hands on one side bring a turned body round to the head (TrackedBodyRealign).
-void TrackedRealign(){
-    using R=cvr::body::TrackedBodyRealign;
-    // Where the hands put the torso's front, against the head, as the native frame carries them.
-    for(const auto& pose:poses){
-        const std::string name=pose.name;
-        if(name=="one_hand_high" || name=="right_pistol" || name=="left_pistol" || name=="crossed")continue;
-        for(float torso:{0.f,90*deg,-135*deg})for(float head:{0.f,40*deg,-90*deg}){
-            float off{};Check(R::HandsOffset(Frame(pose,torso,torso+head,1,1),off),"hands gave no front");
-            Check(Error(off,-head)<12,"hands' front is not the torso's");}
-    }
-    auto run=[](float head,float handsOff,float seconds,float& body,R& r,uint64_t& t,int* turning=nullptr){
-        R::Result last=R::Result::Idle;
-        for(int i=0;i<int(seconds*90);++i){t+=11111;float target{};last=r.Step(head,handsOff,true,body,t,target);
-            if(last!=R::Result::Idle){Check(std::abs(std::remainder(target-body,2*pi))<=R::Rate*.0112f+1e-4f||last==R::Result::Done,"realign jumped");body=target;}
-            if(turning && last==R::Result::Turning)++*turning;}
-        return last;};
-    {R r;uint64_t t=1000000;float body=0;int turning=0;
-        run(40*deg,3*deg,.3f,body,r,t);Check(body==0,"body moved before the head and hands agreed long enough");
-        const auto last=run(40*deg,3*deg,1,body,r,t,&turning);
-        Check(last==R::Result::Idle && Error(body,40*deg)<.001f,"agreeing head and hands did not bring the body round");
-        Check(turning>=int(38/150.f*90),"body came round faster than the realign rate");}
-    {R r;uint64_t t=1000000;float body=0;run(40*deg,60*deg,2,body,r,t);Check(body==0,"hands elsewhere still realigned");}
-    {R r;uint64_t t=1000000;float body=0;run(10*deg,0,2,body,r,t);Check(body==0,"small offset realigned");}
-    {R r;uint64_t t=1000000;float body=0;run(-70*deg,0,.6f,body,r,t);const float mid=body;
-        Check(mid<0 && mid>-70*deg,"realign did not start");run(-70*deg,50*deg,.5f,body,r,t);
-        Check(body==mid,"realign went on after the hands turned away");}
-}
-// THE RATCHET (2026-10-28): head and hands 90 degrees right together, the body follows; back in two goes, the
-// head then the hands (or the hands then the head), and the body stayed right -- every cycle another 90.
-void TrackedRatchet(){
-    using R=cvr::body::TrackedBodyRealign;
-    for(int p:{1,2,3})for(bool headFirst:{true,false}){
-        const auto& pose=poses[p];Run r(90);r.Warm(pose);R realign;float avatar=0;
-        auto tick=[&](float torso,float head){
-            r.time+=uint64_t(1000000/r.hz);const auto f=Frame(pose,torso,head,++r.seq,r.time);
-            auto est=r.tracker.Update(f);if(est.valid)est=r.tracker.Predict(r.time);
-            float target=est.valid?est.yaw:avatar,off{},re{};
-            const bool hands=R::HandsOffset(f,off);
-            const auto res=realign.Step(head,off,hands,avatar,r.time,re);
-            if(res!=R::Result::Idle)target=re;
-            if(res==R::Result::Done)r.tracker.Reset(re,false);
-            avatar=target;};
-        for(int cycle=0;cycle<4;++cycle){
-            for(int i=1;i<=90;++i){const float a=90*deg*i/90;tick(a,a);}
-            for(int i=0;i<45;++i)tick(90*deg,90*deg);
-            for(int i=1;i<=45;++i){const float a=90*deg*(1-i/45.f);if(headFirst)tick(90*deg,a);else tick(a,90*deg);}
-            for(int i=1;i<=45;++i){const float a=90*deg*(1-i/45.f);if(headFirst)tick(a,0);else tick(0,a);}
-            for(int i=0;i<135;++i)tick(0,0);
-            Check(Error(avatar,0)<5,"body kept the turn after the way back in two goes");
-        }
-    }
-}
+#include "parity_trace.hpp"
 int main(int argc,char** argv)try{Check(argc==2,"case required");std::string name=argv[1];
+    if(name=="trace"){parity::Trace();return 0;}
     if(name=="prediction_noise_metrics"){PredictionNoiseMetrics();return 0;}
     if(name=="prediction_held_samples"){PredictionHeldSamples();return 0;}
     if(name=="dynamics_metrics"){DynamicsMetrics();return 0;}
@@ -373,10 +321,8 @@ int main(int argc,char** argv)try{Check(argc==2,"case required");std::string nam
     if(name=="hybrid_policy")HybridPolicy();else if(name=="hybrid_transitions")HybridTransitions();
     else if(name=="hybrid_boundary")HybridBoundary();else if(name=="hybrid_recovery")HybridRecovery();
     else if(name=="hybrid_posture")HybridPosture();
-    else if(name=="tracked_realign")TrackedRealign();
-    else if(name=="tracked_ratchet")TrackedRatchet();
     else if(name=="hybrid_low_glance")HybridLowGlance();else if(name=="hybrid_neck_limit")HybridNeckLimit();else if(name=="hybrid_fast_turn_down")HybridFastTurnDown();
-    else if(name=="hybrid_glance_then_down")HybridGlanceThenDown();else if(name=="hybrid_missed_turn_heals")HybridMissedTurnHeals();else if(name=="hybrid_freeze_turn")HybridFreezeTurn();else if(name=="hybrid_down_glance_then_turn")HybridDownGlanceThenTurn();else if(name=="hybrid_hands_change_then_turn")HybridHandsChangeThenTurn();else if(name=="head_led_turn")HeadLedTurn();
+    else if(name=="hybrid_glance_then_down")HybridGlanceThenDown();else if(name=="hybrid_missed_turn_heals")HybridMissedTurnHeals();else if(name=="hybrid_freeze_turn")HybridFreezeTurn();else if(name=="hybrid_down_glance_then_turn")HybridDownGlanceThenTurn();else if(name=="hybrid_hands_change_then_turn")HybridHandsChangeThenTurn();
     else {
     if(name=="noisy_gestures"){NoisyGestures();std::cout<<"PASS "<<name<<'\n';return 0;}
     if(name=="return_turns"){ReturnTurns();std::cout<<"PASS "<<name<<'\n';return 0;}

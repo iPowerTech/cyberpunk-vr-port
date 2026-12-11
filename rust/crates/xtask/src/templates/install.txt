@@ -1,0 +1,171 @@
+CyberpunkVRPort $Version
+========================
+
+WHAT THIS IS
+    A VR mod for Cyberpunk 2077: stereo rendering through OpenXR, 6DoF head tracking, motion
+    controllers merged into the game's own gamepad input, VRIK arms, and a set of gameplay mods
+    (holsters, physical reload, melee, weapon handling, smoking). HUD placement is handled by
+    the VR port.
+
+BEFORE YOU INSTALL -- READ THIS ONE
+    The first time the plugin starts in VR it MERGES the VR preset into your Cyberpunk settings:
+
+        %LOCALAPPDATA%\CD Projekt Red\Cyberpunk 2077\UserSettings.json
+
+    On a graphics card with less than 12 GB of video memory the lighter preset
+    (UserSettings_LowVram.json: medium textures, screen-space reflections and ambient occlusion
+    off) is merged instead; the log says which one was used.
+
+    Graphics, all input bindings/controls, HUD and comfort values come from the preset. Your
+    language, audio, game difficulty, telemetry, cloud-save preference and gallery favorites
+    are preserved. Groups and settings absent from the preset are retained too.
+    Your original file is backed up as UserSettings.pre-vr-<date>-<time>-<id>.json in the same
+    folder before atomic installation. Invalid JSON or a failed backup leaves it unchanged.
+    The merge happens once (on your first VR launch): afterwards whatever you change in the
+    game's own menus sticks for that mode, and VR and desktop keep separate settings profiles
+    that swap automatically whenever you switch modes (see PLAYING ON DESKTOP below).
+
+    first_launch=1 in cyberpunkvrport\config\vrport.ini means "VR preset not merged yet"; the
+    plugin clears it to 0 once the merge has succeeded, and does not merge again. Launching in
+    desktop mode leaves first_launch=1 alone until your first VR launch.
+
+    To SKIP the VR preset merge entirely, including on the very first VR launch: create
+    cyberpunkvrport\config\vrport.ini yourself, containing the single line first_launch=0, before
+    you start the game. Creating it afterwards is too late -- the plugin writes that file and
+    reads it in the same breath, so a fresh VR install has already been offered the settings by
+    the time you can edit it.
+
+    To ask for the VR preset merge again later, set first_launch=1 and start the game in VR.
+
+REQUIREMENTS
+    Cyberpunk 2077 2.5 (this build's engine offsets are matched to it; 2.31 will not work)
+    An OpenXR runtime, started BEFORE the game
+
+    RED4ext is NOT needed: the port brings its own loader (bin\x64\XINPUT9_1_0.dll starts
+    cyberpunkvrport\cyberpunkvrport.dll, reading the engine's addresses from the address library the
+    game ships, bin\x64\cyberpunk2077_addresses.json). If other mods of yours need RED4ext, keep it:
+    the two run side by side -- RED4ext's loader is winmm.dll, the port's XINPUT9_1_0.dll, and the
+    port is not a RED4ext plugin any more. The loader hands every controller call on to Windows' own
+    xinput9_1_0.dll. Another mod that installs its own bin\x64\XINPUT9_1_0.dll (an XInput wrapper
+    such as x360ce, or an ASI loader under that name) cannot sit beside it: move that one out.
+    Under Proton or Wine a DLL named like one of Windows' own is loaded from bin\x64 only when the
+    launch options ask for it -- as RED4ext and CET ask for winmm and version: add
+    xinput9_1_0 to WINEDLLOVERRIDES, e.g. WINEDLLOVERRIDES="xinput9_1_0=n,b" %command%
+    (or "winmm,version,xinput9_1_0=n,b" beside RED4ext and CET).
+
+    Cyber Engine Tweaks and redscript are not needed and are not part of this package: everything
+    the port does is inside the plugin -- no Lua mods to run, no scripts to compile. If other mods
+    of yours need CET or redscript, install those the usual way, each from its own download; the
+    port runs beside them. An earlier release's CyberpunkVRPort_* folders in CET's mods folder are
+    taken out at the first start (your settings in them move into
+    cyberpunkvrport\lua, anything else is kept in
+    cyberpunkvrport\legacy\cet), so CET does not run them a second time; an earlier
+    release's r6\scripts\CyberpunkVRPort_* are renamed .legacy, so redscript does not compile them.
+    The port's own windows open with Home (with Scroll Lock only when CET's own overlay is on Home);
+    CET keeps its own key and console.
+
+    ArchiveXL, TweakXL, Input Loader and Codeware are not needed either: the plugin mounts the
+    port's archive, writes its TweakDB records, merges its input bindings and has its own natives.
+    Keep them if other mods of yours need them; the port works with or without them.
+
+    Not needed any more, though earlier releases listed them: Visual Holsters (the port hangs the
+    weapons on the body itself), Equipment-EX, Nova Optics and More Occluders. More Occluders'
+    scripted v0.3 has been reported not to compile on 2.5, and one script that fails to compile
+    turns every redscript mod off.
+
+    Nothing else may proxy dxgi. If another VR mod installed bin\x64\dxgi.dll, move it
+    out of the folder -- two VR paths in one process fight over the same engine hooks.
+
+INSTALL
+    Extract the contents of this folder into your Cyberpunk 2077 game root -- the folder that
+    contains bin\, r6\ and archive\. The paths inside already match.
+
+    Upgrading an existing install: extract over your game root so vrport.ini and
+    vrport-launcher.ini are kept. Do not delete cyberpunkvrport\ while VR settings are active in
+    UserSettings.json -- run UNINSTALL.bat first for a clean removal.
+
+    Upgrading from 0.2.5 or older: the loader was bin\x64\powrprof.dll. Leave that file where
+    it is -- do not rename or delete it. The port does not touch it and starts once, whichever loader
+    comes first.
+
+    Upgrading from a release that lived in red4ext\plugins\cyberpunkvrport: nothing to do by hand.
+    At its first start the port copies your settings from there (config\ and grips\ files it does not
+    have yet) and renames the old cyberpunkvrport.dll to .old, so RED4ext never loads a second copy.
+    The old folder can then be deleted.
+
+    Upgrading from 0.1.9 or older: the plugin is cyberpunkvrport\cyberpunkvrport.dll now.
+    Delete CyberpunkVR_Stereo.dll (and CyberpunkVR_Stereo.pdb) in that folder. If you forget, the new
+    plugin renames the old file at the first start, stays off for that one launch and asks for a restart.
+    Also delete engine\config\platform\pc\vrcam_cpu_tweaks.ini: this release does not ship it any more.
+    When upgrading, remove r6\scripts\CyberpunkVRPort_LootUi\vrport_loot_ui.reds.
+    Its old loot scaling and tooltip reparenting are replaced by the texture HUD.
+    Also remove r6\scripts\CyberpunkVRPort_SettingsGuard\vrport_settings_guard.reds
+    to restore the native cascade shadow settings in the game menu.
+    Upgrading from 0.1.9 or older: remove r6\scripts\CyberpunkVRPort_Cyberware\vrport_launcher_tweak.reds
+    (the plugin registers the launcher state itself; the old script needs TweakXL) and the folders
+    r6\tweaks\vrport and r6\tweaks\vrcigarette if the plugin has not already taken them out.
+    The same for archive\pc\mod\cyberpunkvrport.archive and cyberpunkvrport.archive.xl: the archive
+    is in the plugin's folder now and the plugin takes the old copies out at its first start.
+    Upgrading from 0.1.7 or older: delete archive\pc\mod\VRCigarette.archive.xl,
+    archive\pc\mod\vrport_basketball.archive and archive\pc\mod\vrport_mag.archive.
+    Their assets are inside cyberpunkvrport.archive now; the old files would duplicate them.
+    The same for archive\pc\mod\vrport_menu_native.archive and vrport_menu_panels.archive
+    from a development build: the VR menu's assets are inside cyberpunkvrport.archive too.
+    QuickBoot is not included. If you previously installed a development build with it,
+    remove cyberpunkvrport\lua\CyberpunkVRPort_QuickBoot (an older one:
+    bin\x64\plugins\cyber_engine_tweaks\mods\CyberpunkVRPort_QuickBoot) to keep
+    normal startup and save selection. Existing launcher preferences are preserved;
+    show_launcher defaults to 1 only when no saved preference overrides it.
+    Upgrading from 0.2.x: the plugin no longer runs Lua or compiles scripts. The *.lua files under
+    cyberpunkvrport\lua and the folders cyberpunkvrport\scripts and
+    cyberpunkvrport\redscript are not used any more and can be deleted; keep the
+    other files under lua\ (your settings: *.cfg, *.json, *.ini, *.txt).
+
+    Then start your OpenXR runtime, then the game. A small launcher window appears first: pick
+    your headset and per-eye render resolution there, then click Start in VR (or Start Desktop
+    to play flat).
+
+    The port is on from the very first VR launch, no restart needed: it creates its own files
+    (settings, config) and merges the VR settings before the game reads them. The merge needs the
+    game's own UserSettings.json, which the game writes the first time it runs -- on a game never
+    started on this PC, start it once without the port (to the main menu) before you install.
+
+PLAYING ON DESKTOP (FLAT / NO VR)
+    No need to uninstall or rename DLLs to play flat on a monitor:
+
+    - Launcher: click Start Desktop (click Start in VR whenever you want VR again).
+    - One-off override (or with show_launcher=0): pass --flat / --novr (or --vr for VR), or set
+      CVR_FLAT=1 (CVR_FLAT=0 for VR). Desktop mode exits at WinMain before any hooks or OpenXR.
+    - Separate settings: VR and desktop keep UserSettings.vr.json, UserSettings.desktop.json and
+      UserSettings.vrport-profile.ini beside UserSettings.json, swapping on mode switches so
+      graphics, display, frame generation, ray tracing and keybinds stay separate.
+
+GAME SETTINGS THAT MUST BE OFF IN VR
+    The merge turns these off. If you skipped it or changed them later, turn them off in the game's
+    own Settings:
+        Frame Generation      DLSS (Multi) Frame Generation, FSR and XeSS alike -- the port has its own
+        Lens Flare, Chromatic Aberration, Film Grain, Motion Blur, Depth of Field, Vignette
+        Dynamic Resolution Scaling      (DLSS, DLAA, FSR and XeSS upscaling are fine)
+        VSync, Maximum FPS, HDR, NVIDIA Reflex / Intel XeLL / AMD Anti-Lag
+
+WHAT LANDS WHERE
+    cyberpunkvrport\      the VR plugin and its folders: shaders, grips, config, log
+    cyberpunkvrport\grips\        captured hand poses for holding a cigarette and lighter
+    cyberpunkvrport\lua\CyberpunkVRPort_*\   sounds, the camera list and your settings (data
+                                                           read by the plugin; the folder keeps its old name)
+    cyberpunkvrport\archive\      packed assets (mounted by the plugin)
+    cyberpunkvrport\config\archive.yaml   their manifest (applied by the plugin)
+    cyberpunkvrport\config\input\   input bindings (merged by the plugin)
+    cyberpunkvrport\config\tweaks\  TweakDB records (applied by the plugin)
+
+    The player entity assets in cyberpunkvrport.archive carry one render-to-texture camera per
+    supported resolution. The launcher offers exactly the ones that exist.
+
+IF SOMETHING IS WRONG
+    cyberpunkvrport\log\cyberpunkvrport.log   the plugin's own log, start here
+
+    Uninstall: run UNINSTALL.bat, in the same folder as this file. It removes every path this
+    package added and then offers your own settings back. UNINSTALL.txt is the same thing
+    written out by hand, including the two things neither of them can put back for you.
+
+Built from commit $(git -C $RepoRoot rev-parse --short HEAD 2>$null) on $(Get-Date -Format "yyyy-MM-dd").

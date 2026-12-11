@@ -548,9 +548,9 @@ void FingerContact(uint8_t* buf, const bool* busy) {
                     a = -kBackMostDeg * kDeg - h.f[f].flex[j];
                     bendsClamped.fetch_add(1, std::memory_order_relaxed);
                 }
-                // a diagnostic (fork: with Verbose log): a finger's knuckle or middle joint drawn more than 22 degrees
-                // back past straight (the bend back a fingertip pressed on its pad takes is 20 at the most), rate-limited
-                if (g_verboseLog && f < 4 && j < 2 && h.f[f].flex[j] + a < -22.0f * kDeg) {
+                // a diagnostic, always on: a finger's knuckle or middle joint drawn more than 22 degrees back past
+                // straight (the bend back a fingertip pressed on its pad takes is 20 at the most), rate-limited
+                if (f < 4 && j < 2 && h.f[f].flex[j] + a < -22.0f * kDeg) {
                     static uint64_t toldAt[2] = {0, 0};
                     if (h.at - toldAt[side] > 250) {
                         toldAt[side] = h.at;

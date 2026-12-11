@@ -101,13 +101,6 @@ int MainMenusUp();
 // 98), or the loading screen is up. The capture does not split it into the eyes: both get one picture on the menu
 // panel, as they get a menu (Runtimes/OpenXRCapture.cpp, Runtimes/OpenXRFrameLoop.cpp).
 bool OnePicture();
-// DIAGNOSTIC: the capture's split/squeeze decision and its inputs, logged once per change.
-void LogCaptureDecision(int menuRect, int menuMode, bool split, bool squeeze);
-// DIAGNOSTIC (startup trace): one line of state -- frame, menus, the [Odyssey3D] cvars, the SDK and UI counters since
-// the last line, the ink layers ticked lately with their sizes. `tag` names what asked (F11, auto).
-void LogStartupTrace(const char* tag);
-// The [Odyssey3D] cvars' value bytes as the engine reads them now: OverrideEnabled, StereoEnabled, SBSDebug.
-void CvarBytes(uint8_t out[3]);
 
 // The view producer's detour (Stereo/AsymProjection.cpp) calls this after the engine prepared MAIN.
 void NoteMainPrepared(const uint8_t* view);
@@ -161,9 +154,8 @@ float UiViewNarrowing(const void* view);
 bool LoadingShown();
 // The loading screen is up over a frame the engine rendered both eyes of: each eye's UI pass drew the whole screen
 // into its own half, squeezed to half its width (the 3D monitor's side by side). One half then already is the
-// picture the capture's squeeze makes of a window drawn once, and is taken as it is. Not under the main menu's menu:
-// the loading layer stays active there, and the menu is drawn once over the window. The start screen before it
-// ("press B") is under the main menu's controller but not its menu, and is drawn per eye.
+// picture the capture's squeeze makes of a window drawn once, and is taken as it is. Not under the main menu: the
+// loading layer stays active there, and the menu is drawn once over the window.
 bool LoadingSideBySide();
 
 }  // namespace cvr::engine_stereo

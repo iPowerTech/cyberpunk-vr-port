@@ -113,14 +113,6 @@ function M.update(dt)
         rightGripPrev = (GetVRSharedSlot(gripSlot) > 0.5) and 1 or 0   -- swallow the edge, don't queue it
         return
     end
-    -- HAND INTERACT owns the grip the same way (CyberpunkVRPort_Interact): shared[179] bit0 = the right hand
-    -- is on something the game offers an X interaction for, bit1 the left. A reach for a crate at hip height
-    -- must not equip a pistol instead of opening the crate.
-    local interactArmed = GetVRSharedSlot(179)
-    if interactArmed and (math.floor(interactArmed / (left and 2 or 1)) % 2) == 1 then
-        rightGripPrev = (GetVRSharedSlot(gripSlot) > 0.5) and 1 or 0
-        return
-    end
 
     sinceScan = sinceScan + dt
     if sinceScan >= 1.0 then sinceScan = 0.0; rescan(pl) end

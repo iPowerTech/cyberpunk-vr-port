@@ -3,8 +3,9 @@
 #include <array>
 #include <cstring>
 
-namespace cvr::depth {
-namespace {
+#if !CVR_RUST_VRIK
+// The Rust build's stereo depth layer: rust/crates/cvr-render/src/depth_layer.rs (include/Render/StereoDepth.hpp's face).
+namespace cvr::depth {namespace {
 using Microsoft::WRL::ComPtr;
 constexpr auto Read=D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
 constexpr auto Copy=D3D12_RESOURCE_STATE_COPY_SOURCE;
@@ -134,3 +135,4 @@ bool Renderer::Record(ID3D12Device* device,ID3D12GraphicsCommandList* list,ID3D1
     return true;
 }
 }
+#endif

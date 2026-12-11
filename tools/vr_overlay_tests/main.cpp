@@ -16,49 +16,32 @@ Tracking Start(){Tracking t;t.valid=true;t.origin=1;t.time=1000000000;t.head.pos
 int main(int argc,char** argv)try{
     Check(argc==2,"test name required");const std::string name=argv[1];auto t=Start();Settings s;
     if(name=="interface_master"){
-        // The VR interface off (xr_vr_interface=0): L3 + R3 is still counted and still held back from the game while
-        // both are down (the world map on L3 held + R3 decides on it), but it never asks for the VR menu.
         g_liveControls.xrVrInterface=0;
         t.hands[0].stickClick=t.hands[1].stickClick=true;
-        for(int i=0;i<200;++i){t.time+=11111111;UpdateTracking(t);
-            Check(CapturesInput(),"disabled SAO let the map chord's sticks through");
-            Check(!ConsumeMenuSummon(),"disabled SAO asked for the VR menu");}
-        t.hands[0].stickClick=t.hands[1].stickClick=false;t.time+=11111111;UpdateTracking(t);
-        Check(!ConsumeMenuSummon(),"disabled SAO asked for the VR menu on the release");
-        Check(!CapturesInput(),"disabled SAO kept the input after the chord was let go");
-        Check(ChordReleasedSeconds()>=1.5,"the chord was not counted with SAO disabled");
-        // a short chord, the map's, is counted too
-        t.hands[0].stickClick=t.hands[1].stickClick=true;
-        for(int i=0;i<40;++i){t.time+=11111111;UpdateTracking(t);}
-        t.hands[1].stickClick=false;t.time+=11111111;UpdateTracking(t);
-        Check(ChordReleasedSeconds()>.4 && ChordReleasedSeconds()<.5,"the map chord's length was lost with SAO disabled");
-        t.hands[0].stickClick=false;t.time+=11111111;UpdateTracking(t);
+        for(int i=0;i<70;++i){t.time+=11111111;UpdateTracking(t);}
+        Check(!CapturesInput() && !ConsumeMenuSummon(),"disabled SAO swallowed L3+R3");
         g_liveControls.xrVrInterface=1;
-        t.hands[0].stickClick=t.hands[1].stickClick=true;
-        for(int i=0;i<140;++i){t.time+=11111111;UpdateTracking(t);}
+        for(int i=0;i<50;++i){t.time+=11111111;UpdateTracking(t);}
         Check(CapturesInput() && ConsumeMenuSummon(),"enabled SAO chord stopped working");
-        // F10 is not the SAO menu: it opens and holds its input with SAO disabled.
-        g_liveControls.xrVrInterface=0;
-        t.hands[0].stickClick=t.hands[1].stickClick=false;t.time+=11111111;UpdateTracking(t);
-        Check(!ConsumeMenuSummon(),"a summon survived SAO being disabled");
+        // Disabling while still held must clear only the SAO release latch.
+        g_liveControls.xrVrInterface=0;t.hands[0].trigger=1;
+        t.time+=11111111;UpdateTracking(t);
+        Check(!CapturesInput() && !ConsumeMenuSummon(),"disabled SAO retained a pending input capture");
         Toggle();Check(PollCommand()==1 && CapturesInput(),"SAO master disabled F10 opening");
         BridgeUpdate(true,true,"CONTINUE\nSETTINGS");t.time+=11111111;UpdateTracking(t);
         Check(Visible() && CapturesInput(),"SAO master released active settings panel input");
         Close();Check(PollCommand()==2,"settings close missing");
-        t.hands[0].trigger=1;t.time+=11111111;UpdateTracking(t);
-        Check(CapturesInput(),"settings release latch was cleared by SAO master");
-        t.hands[0].trigger=0;t.time+=11111111;UpdateTracking(t);Check(!CapturesInput(),"settings neutral release stuck");
-        g_liveControls.xrVrInterface=1;
+        t.time+=11111111;UpdateTracking(t);Check(CapturesInput(),"settings release latch was cleared by SAO master");
+        t.hands[0].trigger=0;t.time+=11111111;UpdateTracking(t);
+        Check(CapturesInput(),"settings released held stick clicks with SAO disabled");
+        t.hands[0].stickClick=t.hands[1].stickClick=false;
+        t.time+=11111111;UpdateTracking(t);Check(!CapturesInput(),"settings neutral release stuck");
     }else if(name=="chord"){
-        HoldChord c;for(int i=0;i<149;++i)Check(!c.Update(true,.01f),"chord triggered before 1.5 seconds");
-        bool fired=false;for(int i=0;i<3;++i)fired|=c.Update(true,.01f);Check(fired,"1.5-second chord did not trigger");
+        HoldChord c;for(int i=0;i<49;++i)Check(!c.Update(true,.01f),"chord triggered before half a second");
+        bool fired=false;for(int i=0;i<3;++i)fired|=c.Update(true,.01f);Check(fired,"half-second chord did not trigger");
         for(int i=0;i<300;++i)Check(!c.Update(true,.01f),"held chord retriggered");
-        Check(!c.Update(false,.01f) && c.releasedHeld>=1.5,"release after the 1.5-second chord fired again");
-        for(int i=0;i<120;++i)c.Update(true,.01f);
-        Check(c.Update(false,.01f),"release after the first pulse did not ask for the VR menu");
-        Check(std::abs(c.releasedHeld-1.2)<.02,"released hold length not kept");
-        for(int i=0;i<60;++i)Check(!c.Update(true,.01f),"partial holds accumulated across release");
-        Check(!c.Update(false,.01f) && c.releasedHeld<1.0,"release before the first pulse asked for the VR menu");
+        c.Update(false,.01f);for(int i=0;i<60;++i)c.Update(true,.01f);c.Update(false,.01f);
+        for(int i=0;i<30;++i)Check(!c.Update(true,.01f),"partial holds accumulated across release");
     }else if(name=="chord_reopen" || name=="bridge_timeout"){
         Toggle();Check(PollCommand()==1,"opening command missing");BridgeUpdate(true,true,"CONTINUE\nSETTINGS");
         UpdateTracking(t);Check(Visible(),"initial opening failed");
@@ -68,18 +51,18 @@ int main(int argc,char** argv)try{
         }else{
             Close();Check(PollCommand()==2,"closing command missing");BridgeUpdate(false,true,"CONTINUE\nSETTINGS");
             std::this_thread::sleep_for(std::chrono::milliseconds(1600));
-            // L3 + R3 belongs to the VR menu now: 1.5 seconds ask for it once per hold, the panel stays shut
+            // L3 + R3 belongs to the VR menu now: half a second asks for it once per hold, the panel stays shut
             t.hands[0].stickClick=t.hands[1].stickClick=true;
-            for(int i=0;i<130;++i){t.time+=11111111;UpdateTracking(t);}
-            Check(!ConsumeMenuSummon(),"stick hold asked for the VR menu before 1.5 seconds");
+            for(int i=0;i<40;++i){t.time+=11111111;UpdateTracking(t);}
+            Check(!ConsumeMenuSummon(),"stick hold asked for the VR menu before half a second");
             for(int i=0;i<10;++i){t.time+=11111111;UpdateTracking(t);}
-            Check(ConsumeMenuSummon() && !ConsumeMenuSummon(),"1.5-second stick hold did not ask for the VR menu once");
+            Check(ConsumeMenuSummon() && !ConsumeMenuSummon(),"half-second stick hold did not ask for the VR menu once");
             Check(PollCommand()==0 && !Visible(),"stick hold toggled the panel");
             for(int i=0;i<95;++i){t.time+=11111111;UpdateTracking(t);}
             Check(!ConsumeMenuSummon(),"continued hold asked for the VR menu again");
             t.hands[0].stickClick=t.hands[1].stickClick=false;t.time+=11111111;UpdateTracking(t);
             t.hands[0].stickClick=t.hands[1].stickClick=true;
-            for(int i=0;i<190;++i){t.time+=11111111;UpdateTracking(t);}
+            for(int i=0;i<50;++i){t.time+=11111111;UpdateTracking(t);}
             Check(ConsumeMenuSummon(),"second stick hold did not ask for the VR menu");
             // the keyboard's toggle still opens the panel
             Toggle();Check(PollCommand()==1,"panel toggle no longer opens the panel");

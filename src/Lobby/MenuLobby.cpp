@@ -13,14 +13,22 @@
 #include <atomic>
 #include <cstring>
 
+#if !CVR_RUST_VRIK
 extern void Log(const char*, ...);
-extern volatile int g_verboseLog;   // F10 Diagnostics "Verbose log"
+#endif
 // The ink system's layer of a native type; null when it has none. Main thread (Natives/EngineObjects.cpp).
 RED4ext::ink::Layer* FindInkLayer(RED4ext::CName type);
 
+#if !CVR_RUST_VRIK   // unused by the Rust build
 struct LobbyInput {uint32_t logical, physical, format, width, height, frame;};
+#endif
+#if !CVR_RUST_VRIK
 extern "C" {
+#endif
 // xr_lobby (Core/LiveControlsPoll.cpp).
+#if CVR_RUST_VRIK
+// Defined in Rust: rust/crates/cvr-render/src/used_moved_exports_rest.rs.
+#else
 __declspec(dllexport) int32_t CyberpunkVR_Lobby = 1;
 // 0 = the composition block is left as the game wrote it (the backdrop stays), the world still renders behind it.
 __declspec(dllexport) int32_t CyberpunkVR_LobbyCompose = 1;
@@ -45,10 +53,29 @@ __declspec(dllexport) std::atomic<uint64_t> CyberpunkVR_LobbyStats[12]{};
 // The node the composition block is uploaded under (RVA of its work function), and the resources that node resolved
 // in the last frame it ran: the menu panel's UI is one of them.
 __declspec(dllexport) std::atomic<uint32_t> CyberpunkVR_LobbyCompositeNode{0};
+#endif
+#if !CVR_RUST_VRIK   // the Rust build's: rust/crates/cvr-render/src/lobby_tables.rs
 __declspec(dllexport) LobbyInput CyberpunkVR_LobbyInputs[16]{};
+#endif
+#if CVR_RUST_VRIK
+// Defined in Rust: rust/crates/cvr-render/src/used_moved_exports_rest.rs.
+#else
 __declspec(dllexport) std::atomic<uint32_t> CyberpunkVR_LobbyInputCount{0};
+#endif
+#if !CVR_RUST_VRIK
 }
+#endif
 
+#if CVR_RUST_VRIK
+// The Rust build's lobby is rust/crates/cvr-render/src/menu_lobby.rs: the world behind the menu and its composition,
+// the world layer, the player's input, the menu layer's input, the held music, the curtain and the loading screens.
+// Its table -- the exports above, the main menu's state, the ink system's layer and the game systems' lookup -- is
+// built in rust/crates/cvr-render/src/lobby_tables.rs.
+
+
+// The detours and their originals register from Rust (rust/crates/cvr-render/src/engine_detours.rs).
+#else
+// The C++ build's lobby; the Rust build's is rust/crates/cvr-render/src/menu_lobby.rs.
 namespace cvr::lobby {
 namespace {
 constexpr uintptr_t kRuntimeUiVtable = 0x361FC10;  // worlduiRuntimeSystemUI
@@ -73,9 +100,6 @@ constexpr uint64_t kUIMenu = 0xB59929853224746Cull, kReleaseAll = 0xBD3B8A9300D0
 std::atomic<uint8_t*> g_systemUi{nullptr};
 std::atomic<uint8_t*> g_playerManager{nullptr};
 std::atomic<uint64_t> g_composedTick{0};
-// The main menu's composition blocks the fingerprint asked about and refused, by test (CompositionMiss): [lobby-diag].
-std::atomic<uint64_t> g_blocksAsked{0}, g_blocksRefused{0}, g_refusedBy[5]{};
-std::atomic<float> g_lastSat{0}, g_lastAb{0};
 bool g_forced = false;
 uint8_t* g_forcedRuntime = nullptr;  // the runtime UI the byte was written to
 std::atomic<uint32_t> g_frame{0};
@@ -393,30 +417,6 @@ void Tick() {
     g_frame.fetch_add(1, std::memory_order_relaxed);
     if (!engine_stereo::MainMenuUp()) g_suspended.store(false, std::memory_order_relaxed);
     const bool active = Active();
-    // Verbose log only, 2 s apart, 60 lines at most.
-    static int s_diagLines = 0;
-    if (g_verboseLog && engine_stereo::MainMenuUp() && s_diagLines < 60) {
-        static uint64_t s_at = 0;
-        const uint64_t now = GetTickCount64();
-        if (now - s_at >= 2000) {
-            s_at = now;
-            ++s_diagLines;
-            const uint64_t composed = g_composedTick.load(std::memory_order_relaxed);
-            Log("[lobby-diag] active %d forced %d suspended %d worldShown %d (composed %lld ms ago) curtain %.2f | "
-                "main menu blocks asked %llu, refused %llu (weight %llu, size %llu, grading %llu, sat/ab %llu; last sat "
-                "%.3f ab %.4f), given the world %llu | no runtime UI %llu | onePicture %d loading %d rendering %d "
-                "sideBySide %d stereo %d\n",
-                active ? 1 : 0, g_forced ? 1 : 0, Suspended() ? 1 : 0, WorldShown() ? 1 : 0,
-                composed ? static_cast<long long>(now - composed) : -1LL, Curtain(),
-                static_cast<unsigned long long>(g_blocksAsked.load()), static_cast<unsigned long long>(g_blocksRefused.load()),
-                static_cast<unsigned long long>(g_refusedBy[1].load()), static_cast<unsigned long long>(g_refusedBy[2].load()),
-                static_cast<unsigned long long>(g_refusedBy[3].load()), static_cast<unsigned long long>(g_refusedBy[4].load()),
-                g_lastSat.load(), g_lastAb.load(), static_cast<unsigned long long>(CyberpunkVR_LobbyStats[0].load()),
-                static_cast<unsigned long long>(CyberpunkVR_LobbyStats[3].load()), engine_stereo::OnePicture() ? 1 : 0,
-                engine_stereo::LoadingShown() ? 1 : 0, engine_stereo::Rendering() ? 1 : 0,
-                engine_stereo::LoadingSideBySide() ? 1 : 0, engine_stereo::Enabled() ? 1 : 0);
-        }
-    }
     if (!active && !g_forced) return;
     uint8_t* runtime = RuntimeUi();
     // THE BYTE IS TAKEN BACK WHEN THE RUNTIME UI IS THERE AGAIN. Leaving the main menu for a load, there is none for a
@@ -452,43 +452,32 @@ void Tick() {
 
 // fxCompositionShaderParams, 432 bytes (main menu, menuRender.rdc event 7261, its b6):
 //   row 1 = uiFactor, uiPassthroughFactor, mainRenderFactor, blurredRenderFactor; row 2.x = backgroundTextureFactor;
-//   rows 4-8 = the grading the HUD composite also carries (Stereo/Grading.cpp); rows 18-19 constant (below);
-//   rows 10, 15, 17 and 21 hold integers; row 16.zw = the target's width and height.
+//   rows 4-8 = the grading the HUD composite also carries (Stereo/Grading.cpp); rows 10, 15, 17 and 21 hold
+//   integers; row 16.zw = the target's width and height.
+// THE BLOCK IS THE COMPOSITION NODE'S LOCALS (IDA 2.5, 2026-11-09). sub_14033E388 builds it in its own stack frame --
+// rows 0-9 by sub_1422AE510/sub_140B52AB0, rows 10-21 field by field -- and uploads 0x1B0 bytes from there
+// (sub_14041A780). Rows 22-26 are written only with render feature 30 (lights for the UI), never in the main menu: they
+// are whatever the stack held. The test used to call them a repeat of rows 4-8, and they were, by the stack's chance
+// alone: the Rust build's frames left other words there and every main-menu block was turned away (the backdrop stayed,
+// the world never shown). So the block is the composition's when it is uploaded under that node.
 // Other 432-byte blocks go through the same upload. A weight read from an integer is a denormal and passes a plain
 // 0..1 test, and 1.0 written over an index sends a shader to a descriptor that does not exist (three GPU page faults
 // in three different shaders under the main menu, 2026-10-27). So every word the test reads has to be what this
-// block holds: real weights, a whole-pixel target and its two constant rows.
-// THE ROWS 22-26 "REPEAT" WAS NOT THE BLOCK'S. In the fork's process those rows held other words every time -- pointers,
-// stack leftovers (2026-11-02, three blocks dumped: rows 10-15 and 21-26 change from block to block) -- so every main
-// menu block was refused and the menu showed its backdrop, twice side by side, instead of the world. What the dumps
-// held constant are rows 18 and 19, (1, 0, 1, 0) and (0, 1, 0, 1): those are the test now, exact.
-// Which test the main menu's blocks fail -- 1 a weight, 2 the target size, 3 the constant rows, 4 saturation or
-// aberration -- goes to the [lobby-diag] line (Tick, Verbose log only).
-static int CompositionMiss(const float* b) {
+// block holds: real weights, a whole-pixel target, the composition node and real grading.
+// 0 = a composition block, else what it failed: 2 weights, 3 target size, 4 not the composition node, 5 grading values
+// (CyberpunkVR_LobbyComposeStats indices).
+constexpr uintptr_t kCompositionNode = 0x33E388;  // sub_14033E388
+static int CompositionBlock(const float* b) {
     const auto weight = [](float v) { return v == 0.0f || (v >= 1e-3f && v <= 1.0f); };
     for (const int i : {1 * 4 + 0, 1 * 4 + 1, 1 * 4 + 2, 1 * 4 + 3, 2 * 4 + 0})
-        if (!weight(b[i])) return 1;
+        if (!weight(b[i])) return 2;
     const float w = b[16 * 4 + 2], h = b[16 * 4 + 3];
     if (!(w >= 64.0f && w <= 16384.0f && h >= 64.0f && h <= 16384.0f) || w != float(int(w)) || h != float(int(h)))
-        return 2;
-    static const float kRows18to19[8] = {1.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 1.0f};
-    if (std::memcmp(b + 18 * 4, kRows18to19, sizeof(kRows18to19)) != 0) return 3;
+        return 3;
+    if (!Base() || cvr::detail::t_current_node_work != Base() + kCompositionNode) return 4;
     // The grading is real: saturation set, aberration tiny.
     const float sat = b[6 * 4 + 2], ab = b[6 * 4 + 3];
-    g_lastSat.store(sat, std::memory_order_relaxed);
-    g_lastAb.store(ab, std::memory_order_relaxed);
-    return sat >= 1e-3f && sat <= 4.0f && ab >= 0.0f && ab < 0.01f ? 0 : 4;
-}
-// 0 = a composition block, else what it failed as CyberpunkVR_LobbyComposeStats counts it (its index 1 is "taken"):
-// 2 a weight, 3 the target size, 4 the constant rows, 5 saturation or aberration.
-static int CompositionBlock(const float* b) {
-    const int miss = CompositionMiss(b);
-    g_blocksAsked.fetch_add(1, std::memory_order_relaxed);
-    if (miss) {
-        g_blocksRefused.fetch_add(1, std::memory_order_relaxed);
-        g_refusedBy[miss].fetch_add(1, std::memory_order_relaxed);
-    }
-    return miss ? miss + 1 : 0;
+    return sat >= 1e-3f && sat <= 4.0f && ab >= 0.0f && ab < 0.01f ? 0 : 5;
 }
 
 bool ComposeWorld(float* block) {
@@ -503,41 +492,9 @@ bool ComposeWorld(float* block) {
         return false;
     }
     CyberpunkVR_LobbyComposeStats[1].fetch_add(1, std::memory_order_relaxed);
-    // [lobby-block] (Verbose log): the block as the game wrote it, before the world is given its weight -- three
-    // times at most, 5 s apart. On a wide target (Dream Air profile, both eyes 5072 x 2040) the main menu showed the
-    // world with the outer 23% of each eye black; on a narrower one (Quest 3 profile, 4592 x 2480) it filled them
-    // (2026-11-26). Each word as a float and as its bits: rows 10, 15, 17 and 21 hold integers.
-    if (g_verboseLog) {
-        static int s_dumps = 0;
-        static uint64_t s_dumpAt = 0;
-        const uint64_t now = GetTickCount64();
-        if (s_dumps < 3 && now - s_dumpAt >= 5000) {
-            s_dumpAt = now;
-            ++s_dumps;
-            uint32_t bits[108];
-            std::memcpy(bits, block, sizeof(bits));
-            for (int r = 0; r < 27; ++r)
-                Log("[lobby-block] dump %d row %2d: %.6g %.6g %.6g %.6g | %08X %08X %08X %08X\n", s_dumps, r,
-                    block[r * 4], block[r * 4 + 1], block[r * 4 + 2], block[r * 4 + 3],
-                    bits[r * 4], bits[r * 4 + 1], bits[r * 4 + 2], bits[r * 4 + 3]);
-            // ...and the resources its node resolved the last frame it ran (ObserveResolve): the world's among them.
-            const uint32_t inputs = std::min<uint32_t>(CyberpunkVR_LobbyInputCount.load(std::memory_order_relaxed), 16u);
-            for (uint32_t i = 0; i < inputs; ++i) {
-                const LobbyInput& in = CyberpunkVR_LobbyInputs[i];
-                Log("[lobby-block] dump %d input %u: logical %u physical %u format %u %ux%u (frame %u)\n", s_dumps, i,
-                    in.logical, in.physical, in.format, in.width, in.height, in.frame);
-            }
-        }
-    }
     block[1 * 4 + 2] = 1.0f;
     block[1 * 4 + 3] = 0.0f;
     block[2 * 4 + 0] = 0.0f;
-    // NO 16:9 PILLARBOX FOR THE WORLD. [9].y is the black bar each side of a 16:9 picture on this target, as a
-    // fraction of its width: (1 - (16/9) / (width / height)) / 2 -- 0.142482 with both eyes side by side at
-    // 5072 x 2040 (the Dream Air ladder), 0.019938 at 4592 x 2480 (the Quest 3's), to the digit (2026-11-26,
-    // [lobby-block]). The side-by-side target's two outer edges are each eye's outer side, so a wide one showed the
-    // lobby through a window: 28% of each eye black. The world fills the eyes.
-    block[9 * 4 + 1] = 0.0f;
     if (Base() && cvr::detail::t_current_node_work > Base())
         CyberpunkVR_LobbyCompositeNode.store(uint32_t(cvr::detail::t_current_node_work - Base()), std::memory_order_relaxed);
     g_composedTick.store(GetTickCount64(), std::memory_order_relaxed);
@@ -563,3 +520,4 @@ void ObserveResolve(uint32_t logical, uint32_t physical) {
     CyberpunkVR_LobbyStats[4].fetch_add(1, std::memory_order_relaxed);
 }
 }  // namespace cvr::lobby
+#endif  // CVR_RUST_VRIK

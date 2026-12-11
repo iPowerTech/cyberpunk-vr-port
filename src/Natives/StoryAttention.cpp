@@ -1,3 +1,5 @@
+#if !CVR_RUST_VRIK
+// The C++ build's natives; the Rust build's are in rust/crates/cvr-rig/src/vrik/story_attention.rs.
 #include "Natives/NativeFunctions.hpp"
 #include "Quest/StoryAttention.hpp"
 #include "Core/VrCoreShared.hpp"
@@ -9,10 +11,6 @@ namespace {
 cvr::quest::ObjectKey Key(const RED4ext::Handle<RED4ext::ent::Entity>& object) {
     return {reinterpret_cast<uintptr_t>(object.instance),reinterpret_cast<uintptr_t>(object.refCount)};
 }
-}
-void VRWilsonRangeTarget(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, RED4ext::NodeRef* out, int64_t) {
-    frame->code++;
-    if (out) *out = RED4ext::NodeRef("#mq011_target_002");
 }
 void VRStoryAttentionUpdate(RED4ext::IScriptable*,RED4ext::CStackFrame* frame,int32_t* out,int64_t) {
     RED4ext::Handle<RED4ext::ent::Entity> player;
@@ -32,3 +30,4 @@ void VRManualClueUpdate(RED4ext::IScriptable*,RED4ext::CStackFrame* frame,int32_
     RED4ext::GetParameter(frame,&player);RED4ext::GetParameter(frame,&clue);frame->code++;
     const bool pressed=cvr::quest::UpdateManualClue(Key(player),Key(clue));if(out)*out=pressed ? 1:0;
 }
+#endif

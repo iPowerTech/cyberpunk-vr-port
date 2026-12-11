@@ -1,8 +1,18 @@
+#if !CVR_RUST_VRIK   // the Rust build compiles nothing of this file: what it defined is Rust's
 #include "Overlay/OverlayInternal.hpp"
 #include "Overlay/VrOverlay.hpp"
 #include "Overlay/VrWidgets.hpp"
 #include "Overlay/UiRec.hpp"
 
+// Tools: the VR shell's tab to select on its next frame, then -1 (Overlay/ImGuiOverlay.cpp's draw-data dump).
+#if !CVR_RUST_VRIK
+extern "C" int32_t CyberpunkVR_VrShellTab;
+#endif
+
+#if CVR_RUST_VRIK
+// THE VR SHELL AND ITS STYLE ARE RUST'S (rust/crates/cvr-render/src/vr_style.rs), ImGui reached through
+// Overlay/ImGuiAbi.cpp.
+#else
 namespace overlay {
 namespace {
 const ImVec4 Red{1.0f,.28f,.29f,1}, Yellow{.98f,.94f,.06f,1}, Cyan{.30f,.88f,.94f,1};
@@ -72,8 +82,9 @@ void ApplyVrStyle(){
 }
 bool DrawVrShell(LiveControlsUiState& state,bool& foveatedEditing){
     using namespace cvr::vrui;
-    static int selected=5;
-    const char* tabs[]={"GENERAL","HUD","CONTROLS","STEREO","AVATAR","OVERLAY","DLSS5-NR","FSR3"};
+    static int selected=6;
+    if(CyberpunkVR_VrShellTab>=0 && CyberpunkVR_VrShellTab<7){selected=CyberpunkVR_VrShellTab;CyberpunkVR_VrShellTab=-1;}
+    const char* tabs[]={"GENERAL","FRAMEGEN","HUD","CONTROLS","STEREO","AVATAR","OVERLAY"};
     ImGui::SetNextWindowPos({0,0});ImGui::SetNextWindowSize({CanvasWidth,CanvasHeight});
     ImGui::Begin("##VR controls",nullptr,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_NoMove|ImGuiWindowFlags_NoSavedSettings);
     auto* background=ImGui::GetWindowDrawList();
@@ -104,7 +115,7 @@ bool DrawVrShell(LiveControlsUiState& state,bool& foveatedEditing){
     ImGui::PopStyleVar();ImGui::EndChild();ImGui::SameLine();
     ImGui::BeginChild("vr-settings",{0,-78},false);
     float occupied=0;const float available=ImGui::GetContentRegionAvail().x;
-    for(int i=0;i<8;++i){
+    for(int i=0;i<7;++i){
         const float width=ImGui::CalcTextSize(tabs[i]).x+30;
         if(i && occupied+14+width<=available){ImGui::SameLine();occupied+=14;}
         else occupied=0;
@@ -114,11 +125,11 @@ bool DrawVrShell(LiveControlsUiState& state,bool& foveatedEditing){
     ImGui::Separator();
     ImGui::BeginChild("content",{0,0},false);ImGui::PushItemWidth(360);
     bool changed=false;
-    if(selected==5)changed=DrawOverlayPage(state);
+    if(selected==6)changed=DrawOverlayPage(state);
     else changed=DrawLiveControls(state,selected,&foveatedEditing);
     ImGui::PopItemWidth();ImGui::EndChild();ImGui::EndChild();ImGui::Separator();
     ImGui::TextColored(Cyan,"TRIGGER  Select     STICK  Scroll     GRIP  Drag     GRIP + STICK  Distance");
-    ImGui::TextDisabled("F10 / INSERT  Toggle     ESC  Close     L3 + R3  Hold 2 sec  VR menu");
+    ImGui::TextDisabled("F10 / INSERT  Toggle     ESC  Close     L3 + R3  Hold 0.5 sec  VR menu");
     ImGui::End();
     auto* draw=ImGui::GetForegroundDrawList();
     draw->AddRectFilled({0,0},{4,4},IM_COL32(76,224,240,255));
@@ -131,3 +142,5 @@ bool DrawVrShell(LiveControlsUiState& state,bool& foveatedEditing){
     return changed;
 }
 }
+#endif
+#endif

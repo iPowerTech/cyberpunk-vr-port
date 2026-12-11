@@ -176,3 +176,10 @@ bool Fsr3Extrapolate_Run(ID3D12GraphicsCommandList* list, ID3D12Resource* color,
     list->Dispatch((static_cast<UINT>(displayWidth) + 7) / 8, (static_cast<UINT>(displayHeight) + 7) / 8, 1);
     return true;
 }
+
+void Fsr3Extrapolate_Shutdown() {
+    if(g_heap)g_heap->Release();
+    if(g_pso)g_pso->Release();
+    if(g_rootSig)g_rootSig->Release();
+    g_heap=nullptr;g_pso=nullptr;g_rootSig=nullptr;g_ring=0;g_ready=false;
+}

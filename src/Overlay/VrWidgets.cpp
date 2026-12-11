@@ -1,3 +1,4 @@
+#if !CVR_RUST_VRIK   // the Rust build compiles nothing of this file: what it defined is Rust's
 #include "Overlay/VrWidgets.hpp"
 #include "Overlay/UiRec.hpp"
 #include <imgui_internal.h>
@@ -7,6 +8,10 @@
 #include <cstring>
 #include <vector>
 
+#if CVR_RUST_VRIK
+// THE VR MENU'S WIDGETS ARE RUST'S (rust/crates/cvr-render/src/vr_widgets.rs), ImGui reached through
+// Overlay/ImGuiAbi.cpp, the VR menu's recorder Rust's too (ui_rec.rs).
+#else
 namespace overlay::widgets {
 namespace {
 const ImVec4 Red{1,.28f,.29f,1}, Cyan{.30f,.88f,.94f,1}, Yellow{.98f,.94f,.06f,1};
@@ -195,9 +200,9 @@ void DrawBindings() {
         {"RIGHT STICK  Full up","Dash / dodge once per push."},
         {"RIGHT STICK  Full down","Crouch."},
         {"RIGHT STICK  Press","Rack the weapon / release the slide."},
-        {"A  Right controller","Jump. With Swap X and A on: interact / reload."},
+        {"A  Right controller","Jump."},
         {"B  Right controller","With a weapon: release the magazine. Holstered: Back / close."},
-        {"X  Left controller","Interact / reload. With Swap X and A on: jump."},
+        {"X  Left controller","Interact / reload."},
         {"Y  Left controller","Switch weapon."},
         {"RIGHT TRIGGER","Fire."},
         {"LEFT TRIGGER","Aim / block in melee."},
@@ -205,11 +210,7 @@ void DrawBindings() {
         {"LEFT GRIP","Grab the magazine during a reload."},
         {"LEFT GRIP  Near left ear","Toggle the scanner. Squeeze again to close it."},
         {"L3 + LEFT GRIP  Hold 0.5 seconds","Activate cyberware once. Release both to use again."},
-        {"LEFT MENU BUTTON","Open the game's pause menu."},
-        {"LEFT STICK  Press for 0.5 seconds, release","Open the game's pause menu, as Back; in a menu Start, which also goes on from the screen before the main menu (for controllers whose menu button belongs to SteamVR). One pulse at 0.5 seconds: a release sends it. Three pulses at 1.5 seconds: a release does nothing."},
-        {"Hold LEFT STICK press + click RIGHT STICK","Open the world map, as holding Start; in the map the grips step its tabs. Both held together open the VR menu: one pulse on the right controller at 1 second, a release then opens it; three pulses at 1.5 seconds, it opens while still held."},
-        {"BOTH HANDS  Flick up from belly to shoulders","Jump (Jump by flicking both hands up, in CONTROLS)."},
-        {"HAND  Point, touch, grip","The hand selects what it points at. Touch a door, lift or switch to use it; put the palm on an item and squeeze the grip to take it. Screens: touch the buttons with a fingertip."}
+        {"LEFT MENU BUTTON","Open the game's pause menu."}
     };
     group("ON FOOT",foot,IM_ARRAYSIZE(foot));
     static const Binding swimming[]{
@@ -232,17 +233,15 @@ void DrawBindings() {
     };
     group("D-PAD SHORTCUT",dpad,IM_ARRAYSIZE(dpad));
     static const Binding driving[]{
-        {"Hold B  Right controller","Exit the vehicle."},
-        {"X  Left controller","Horn (also a hand on the wheel hub). Confirms a dialogue choice."},
-        {"RIGHT STICK  Press","Autodrive on / off."},
-        {"LEFT STICK press + RIGHT GRIP","Radio."},
+        {"Hold X  Left controller","Exit the vehicle."},
+        {"A  Right controller","Confirm a dialogue choice. The normal handbrake action remains available."},
         {"LEFT / RIGHT TRIGGER","Brake / throttle."},
         {"GRIP  At the wheel","Grab the wheel or handlebars with that hand. Release to let go."},
         {"GAME CAMERA","VR follows the camera chosen by the game, including third-person scenes. Driving and seated-camera options are in DRIVING."}
     };
     group("DRIVING",driving,IM_ARRAYSIZE(driving));
     static const Binding overlay[]{
-        {"L3 + R3  Hold 1.5 seconds","Open or close the VR menu in front of you (as the right-hand swipe down does)."},
+        {"L3 + R3  Hold 0.5 second","Open or close the VR menu in front of you (as the right-hand swipe down does)."},
         {"Point + TRIGGER","Select a control."},
         {"STICK  Up / down","Scroll the pointed panel."},
         {"GRIP","Drag the panel."},
@@ -253,3 +252,5 @@ void DrawBindings() {
     UI::Spacing();UI::TextWrapped("Change game actions in Settings > Key Bindings > Controller. VR gesture settings are in CONTROLS and AVATAR.");
 }
 }
+#endif
+#endif

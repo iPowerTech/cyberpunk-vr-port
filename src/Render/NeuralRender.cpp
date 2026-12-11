@@ -12,9 +12,8 @@
 // evaluate under engine stereo outside an eye's (another feature, the per-eye split off) is left alone; without
 // engine stereo the whole resources are the one picture.
 //
-// THE SNIPPET. nvngx_dlssnr.dll vets its caller's module name and accepts only one ending in nvngx.dll. The hooked
-// GetModuleFileNameW answers that for this plugin's module, and only on a thread inside one of our own NGX calls --
-// anything else asking for this module's name (RED4ext, a crash report, our own paths) gets the real one.
+// Feature creation, evaluation and release use the game's NGX dispatcher.
+// The dispatcher reports whether the installed runtime exposes Neural Rendering.
 //
 // COLOUR. The model wants a display-encoded [0,1] input; the game's Output is scene-linear HDR (R11G11B10 float on
 // 2.5, RGBA16F before). So the eye's output is tonemapped (Reinhard, sRGB) into an SDR proxy before NR and decoded
@@ -22,11 +21,6 @@
 // against the original: a model output blown up toward infinity or collapsed to black written onto Output frame
 // after frame is what a driver eventually reports as a GPU hang.
 //
-// FAULTS STOP IT. Init, create and evaluate run foreign signed code in SEH frames; a fault, a missing snippet or an
-// output this codec cannot read latches NR off with the reason (CyberpunkVR_NrFault) until the menu's Retry.
-//
-// The vtable offsets of NGX's parameter object and the NR parameter names are the ones measured from CP2077 and the
-// RenoDX DLSS 5 add-on (the fork's DLSS5-NR, 2026-09); the NGX SDK is not a dependency.
 #include "Render/NeuralRender.hpp"
 #include "Stereo/EngineStereo.hpp"
 #include "Stereo/EngineStereoDlss.hpp"
@@ -50,7 +44,7 @@ extern void Log(const char* fmt, ...);
 extern "C" int CyberpunkVR_XrRateLog;   // Runtimes/OpenXRFrameLoop.cpp: the frame-path reports (F10 Diagnostics)
 
 extern "C" {
-// THE SWITCH, live from the DLSS5-NR page. Not saved: a build that crashes with it on cannot crash the next start.
+// THE SWITCH, live from the STEREO page. Not saved: a build that crashes with it on cannot crash the next start.
 __declspec(dllexport) int32_t CyberpunkVR_NrEnable = 0;
 // Model parameters, the names of the RenoDX add-on's panel; -1 = the model decides.
 __declspec(dllexport) int32_t CyberpunkVR_NrPreset = 0;
@@ -78,13 +72,7 @@ __declspec(dllexport) int32_t CyberpunkVR_NrDepthConversion = 0;
 __declspec(dllexport) int32_t CyberpunkVR_NrReset = 0;
 // One eye per frame (left on even Presents, right on odd): half the NR work, each eye's history at half rate.
 __declspec(dllexport) int32_t CyberpunkVR_NrAlternateEyes = 0;
-// X2 PASS (experimental, fork): each eye's NR runs twice in the game's frame, the second on the first one's result,
-// before the eye goes on to the capture and frame generation. The second pass has an NR context of its own per eye --
-// its own feature and history (the same history fed the same frame twice would reproject it by motion that never
-// happened) -- so about as much video memory again and twice the NR GPU time. Not saved, like the switch above.
-__declspec(dllexport) int32_t CyberpunkVR_NrDoublePass = 0;
-// Status. Fault: 0 none, 1 nvngx_dlssnr.dll missing, 2 an NGX export missing or its parameters not allocated, 3 Init_Ext
-// or CreateFeature refused (CyberpunkVR_NrCreateResult has the create's result), 4 Init_Ext faulted,
+// Status. Fault: 0 none, 1 nvngx_dlssnr.dll missing, 2 an NGX export missing, 3 feature unavailable, 4 reserved,
 // 5 CreateFeature faulted, 6 the evaluate faulted, 7 an output format the codec does not read, 8 the hook would not
 // go in. Disabled = a fault stopped NR (the menu's Retry clears both).
 __declspec(dllexport) int32_t  CyberpunkVR_NrArmed = 0;
@@ -105,31 +93,25 @@ __declspec(dllexport) float    CyberpunkVR_NrGpuMs[6] = {};
 namespace cvr::neural_render {
 namespace {
 
-// Inside one of our own NGX calls on this thread: the evaluate hook passes it straight through (our NR evaluate goes
-// through the hooked core function too), and GetModuleFileNameW names this module nvngx.dll for the snippet.
+// An NR evaluation also crosses the dispatcher hook. Suppress recursive evaluation.
 thread_local bool t_ours = false;
 
 void Fault(int reason) { CyberpunkVR_NrFault = reason; CyberpunkVR_NrDisabled = 1; }
 
-// Our own trace, out of the plugin log: bin\x64\cyberpunkvrport_ngx.txt.
 void TestLog(const char* fmt, ...) {
-    FILE* f = nullptr;
-    if (fopen_s(&f, "cyberpunkvrport_ngx.txt", "a") != 0 || !f) return;
-    va_list args; va_start(args, fmt);
-    vfprintf(f, fmt, args);
+    char message[1024]{};
+    va_list args;
+    va_start(args, fmt);
+    vsnprintf_s(message, sizeof(message), _TRUNCATE, fmt, args);
     va_end(args);
-    fclose(f);
+    Log("%s", message);
 }
 
 using EvalFeatFn      = unsigned (*)(void* cmdList, const void* handle, const void* params, void* callback);
-using InitExtFn       = unsigned (__stdcall*)(unsigned long long, const wchar_t*, ID3D12Device*, unsigned, const void*);
 using AllocParamsFn   = unsigned (__stdcall*)(void**);
 using CreateFeatFn    = unsigned (__stdcall*)(ID3D12GraphicsCommandList*, unsigned, void*, void**);
 using EvalFeatFn2     = unsigned (__stdcall*)(ID3D12GraphicsCommandList*, void*, void*, void*);
-using GetModFileNameFn = DWORD (WINAPI*)(HMODULE, LPWSTR, DWORD);
 
-constexpr unsigned           kNgxVersionApi = 0x15;
-constexpr unsigned long long kAppId = 0x876232C;
 constexpr unsigned           kFeatureDlssNr = 18;
 // The core NGX modules. The per-feature DLLs (nvngx_dlss.dll, ...) are not the dispatcher -- Render/FoveatedDlss.cpp
 // hooks nvngx_dlss.dll's own evaluate -- and are never touched here.
@@ -178,35 +160,6 @@ unsigned __fastcall ComputeScalingRatioCallback(NgxParams* p) {
     if (NgxFailed(p->GetInt("DLSSNR.OutputWidth", &outW))) outW = 0;
     p->SetFloat("DLSSNR.ScalingRatio", upscaling && inW && outW ? float(inW) / float(outW) : 1.0f);
     return 1;
-}
-
-// ---- the caller-name answer for the snippet -----------------------------------------------------------------------
-GetModFileNameFn g_realGetModFileName = nullptr;
-HMODULE g_ourModule = nullptr;
-std::atomic<bool> g_spoofArmed{false};
-
-DWORD WINAPI HookedGetModuleFileNameW(HMODULE module, LPWSTR out, DWORD size) {
-    if (t_ours && out && size >= 10 && g_ourModule && module == g_ourModule) {
-        static const wchar_t kName[] = L"nvngx.dll";
-        memcpy(out, kName, sizeof(kName));
-        return 9;
-    }
-    return g_realGetModFileName(module, out, size);
-}
-
-// Put in once and left in: enabling and disabling a MinHook suspends every thread of the process.
-void EnsureSpoof() {
-    if (g_spoofArmed.load(std::memory_order_acquire)) return;
-    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                       reinterpret_cast<LPCWSTR>(&HookedGetModuleFileNameW), &g_ourModule);
-    void* target = reinterpret_cast<void*>(&GetModuleFileNameW);
-    if (MH_CreateHook(target, reinterpret_cast<void*>(&HookedGetModuleFileNameW),
-                      reinterpret_cast<void**>(&g_realGetModFileName)) == MH_OK && MH_EnableHook(target) == MH_OK) {
-        g_spoofArmed.store(true, std::memory_order_release);
-        TestLog("[nr] caller-name answer armed.\n");
-    } else {
-        TestLog("[nr] caller-name answer could not be armed.\n");
-    }
 }
 
 // ---- the colour codec ---------------------------------------------------------------------------------------------
@@ -357,31 +310,11 @@ void Barrier(ID3D12GraphicsCommandList* list, ID3D12Resource* res, D3D12_RESOURC
 using ReleaseFeatFn  = unsigned (__stdcall*)(void*);
 using DestroyParamsFn = unsigned (__stdcall*)(void*);
 AllocParamsFn g_alloc = nullptr;
-CreateFeatFn  g_snippetCreate = nullptr, g_coreCreate = nullptr;
-EvalFeatFn2   g_snippetEvaluate = nullptr, g_coreEvaluate = nullptr;
-ReleaseFeatFn g_snippetRelease = nullptr, g_coreRelease = nullptr;
+CreateFeatFn g_coreCreate = nullptr;
+EvalFeatFn2 g_coreEvaluate = nullptr;
+ReleaseFeatFn g_coreRelease = nullptr;
 DestroyParamsFn g_destroyParams = nullptr;
-using Shutdown1Fn = unsigned (__stdcall*)(ID3D12Device*);
-Shutdown1Fn   g_snippetShutdown1 = nullptr;
-ID3D12Device* g_initDevice = nullptr;   // the device Init_Ext was given (no reference: the game owns it)
-bool          g_inited = false;
-
-void __cdecl NgxLogSink(const char* message, int level, int component) {
-    if (message) TestLog("[ngx] (%d/%d) %s%s", level, component, message,
-                         (message[0] && message[strlen(message) - 1] == '\n') ? "" : "\n");
-}
-
-// NVSDK_NGX_FeatureCommonInfo, zeroed and generously sized: +0x10 the logging callback, +0x18 its level (1 = on).
-alignas(16) unsigned char g_featureInfo[256] = {};
-
-unsigned SafeInitExt(InitExtFn fn, const wchar_t* dir, ID3D12Device* dev) {
-    unsigned r = 0xDEAD0002u;
-    t_ours = true;
-    __try { r = fn(kAppId, dir, dev, kNgxVersionApi, g_featureInfo); }
-    __except (EXCEPTION_EXECUTE_HANDLER) { r = 0xDEAD0002u; }
-    t_ours = false;
-    return r;
-}
+bool g_inited = false;
 
 unsigned SafeCreate(CreateFeatFn fn, ID3D12GraphicsCommandList* list, void* params, void** out) {
     unsigned r = 0xDEAD0003u;
@@ -392,52 +325,23 @@ unsigned SafeCreate(CreateFeatFn fn, ID3D12GraphicsCommandList* list, void* para
     return r;
 }
 
-// The snippet from the game's folder, the core's parameter allocator (and its create / evaluate, preferred as the
-// add-on does), then Init_Ext with our logging sink. Once; a failure latches the fault.
-void Init(ID3D12Device* dev) {
+void Init() {
     if (g_inited) return;
-    wchar_t dir[MAX_PATH] = {};
-    GetModuleFileNameW(nullptr, dir, MAX_PATH);
-    if (wchar_t* slash = wcsrchr(dir, L'\\')) *slash = L'\0';
-    wchar_t path[MAX_PATH] = {};
-    swprintf_s(path, L"%s\\nvngx_dlssnr.dll", dir);
-    HMODULE snippet = GetModuleHandleW(L"nvngx_dlssnr.dll");
-    if (!snippet) snippet = LoadLibraryW(path);
-    if (!snippet) { TestLog("[nr] nvngx_dlssnr.dll not found at %ls\n", path); Fault(1); return; }
-    auto initExt = reinterpret_cast<InitExtFn>(GetProcAddress(snippet, "NVSDK_NGX_D3D12_Init_Ext"));
-    g_snippetCreate = reinterpret_cast<CreateFeatFn>(GetProcAddress(snippet, "NVSDK_NGX_D3D12_CreateFeature"));
-    g_snippetEvaluate = reinterpret_cast<EvalFeatFn2>(GetProcAddress(snippet, "NVSDK_NGX_D3D12_EvaluateFeature"));
-    g_snippetRelease = reinterpret_cast<ReleaseFeatFn>(GetProcAddress(snippet, "NVSDK_NGX_D3D12_ReleaseFeature"));
-    g_snippetShutdown1 = reinterpret_cast<Shutdown1Fn>(GetProcAddress(snippet, "NVSDK_NGX_D3D12_Shutdown1"));
     for (const wchar_t* name : kNgxModules) {
         HMODULE core = GetModuleHandleW(name);
-        auto alloc = core ? reinterpret_cast<AllocParamsFn>(GetProcAddress(core, "NVSDK_NGX_D3D12_AllocateParameters")) : nullptr;
-        if (!alloc) continue;
-        g_alloc = alloc;
+        if (!core) continue;
+        g_alloc = reinterpret_cast<AllocParamsFn>(GetProcAddress(core, "NVSDK_NGX_D3D12_AllocateParameters"));
+        g_destroyParams = reinterpret_cast<DestroyParamsFn>(GetProcAddress(core, "NVSDK_NGX_D3D12_DestroyParameters"));
         g_coreCreate = reinterpret_cast<CreateFeatFn>(GetProcAddress(core, "NVSDK_NGX_D3D12_CreateFeature"));
         g_coreEvaluate = reinterpret_cast<EvalFeatFn2>(GetProcAddress(core, "NVSDK_NGX_D3D12_EvaluateFeature"));
         g_coreRelease = reinterpret_cast<ReleaseFeatFn>(GetProcAddress(core, "NVSDK_NGX_D3D12_ReleaseFeature"));
-        g_destroyParams = reinterpret_cast<DestroyParamsFn>(GetProcAddress(core, "NVSDK_NGX_D3D12_DestroyParameters"));
-        TestLog("[nr] core %ls: create=%p eval=%p (snippet create=%p eval=%p)\n", name, g_coreCreate, g_coreEvaluate,
-                g_snippetCreate, g_snippetEvaluate);
-        break;
+        if (g_alloc && g_destroyParams && g_coreCreate && g_coreEvaluate && g_coreRelease) {
+            g_inited = true;
+            CyberpunkVR_NrInited = 1;
+            return;
+        }
     }
-    if (!initExt || !g_snippetCreate || !g_snippetEvaluate || !g_alloc) {
-        TestLog("[nr] missing export: init=%p create=%p eval=%p alloc=%p\n", initExt, g_snippetCreate, g_snippetEvaluate, g_alloc);
-        Fault(2);
-        return;
-    }
-    EnsureSpoof();
-    memset(g_featureInfo, 0, sizeof(g_featureInfo));
-    *reinterpret_cast<void**>(g_featureInfo + 0x10) = reinterpret_cast<void*>(&NgxLogSink);
-    *reinterpret_cast<int*>(g_featureInfo + 0x18) = 1;
-    const unsigned r = SafeInitExt(initExt, dir, dev);
-    if (r == 0xDEAD0002u) { TestLog("[nr] Init_Ext FAULTED\n"); Fault(4); return; }
-    if (NgxFailed(r)) { TestLog("[nr] Init_Ext failed 0x%08X\n", r); Fault(3); return; }
-    g_inited = true;
-    g_initDevice = dev;
-    CyberpunkVR_NrInited = 1;
-    TestLog("[nr] Init_Ext ok\n");
+    Fault(2);
 }
 
 ID3D12Resource* MakeTexture(ID3D12Device* dev, UINT w, UINT h) {
@@ -463,20 +367,12 @@ struct Context {
     ID3D12Resource* color = nullptr;
     ID3D12Resource* output = nullptr;
     UINT            w = 0, h = 0;
-    bool            broken = false, viaCore = false, fresh = false;   // fresh: its first evaluate resets the history
-    uint32_t        lastFrame = 0;   // the Present count of its last pass (or of its creation)
-    int             pass = 0;        // 1: the x2 pass's second NR for this handle, with a history of its own
+    bool            broken = false, fresh = false;   // fresh: its first evaluate resets the history
 };
 std::mutex g_contextMutex;
 Context    g_contexts[8];
 unsigned   g_contextCount = 0;   // slots used so far; a released slot (handle null) is taken again
 
-// A CONTEXT IS GIVEN BACK ONCE ITS DLSS HANDLE IS GONE. The game makes new DLSS features -- a load, a menu, a
-// setting -- and its old handles are never evaluated again; their NR features stayed, about 960 MB of video memory
-// each at 2256x2672 (2026-11-02: eight contexts in seven minutes, the process from 6.8 to 15.1 GB, then no slot left
-// and NR stopped; two launches that made four froze the PC). A context not evaluated for this many Presents is
-// released: its last pass is that long finished on the GPU, so its feature and textures are free to go.
-constexpr uint32_t kStaleFrames = 240;
 
 unsigned SafeRelease(ReleaseFeatFn fn, void* feature) {
     unsigned r = 0xDEAD0004u;
@@ -501,7 +397,7 @@ unsigned LiveContextsLocked() {
 }
 
 void ReleaseLocked(Context& c, const char* why) {
-    const ReleaseFeatFn release = c.viaCore ? g_coreRelease : g_snippetRelease;
+    const ReleaseFeatFn release = g_coreRelease;
     const unsigned released = c.feature && release ? SafeRelease(release, c.feature) : 0u;
     if (c.params && g_destroyParams) SafeDestroyParams(c.params);
     if (c.color) c.color->Release();
@@ -559,18 +455,13 @@ Vram ReadVramLuid(LUID luid) {
 }
 Vram ReadVram(ID3D12Device* dev) { return dev ? ReadVramLuid(dev->GetAdapterLuid()) : Vram{}; }
 
-Context* ContextFor(const void* handle, int pass, ID3D12Device* dev, ID3D12GraphicsCommandList* list, UINT w, UINT h,
-                    uint32_t frame) {
-    std::lock_guard lock(g_contextMutex);
+Context* ContextFor(const void* handle, ID3D12Device* dev, ID3D12GraphicsCommandList* list, UINT w, UINT h) {
     Context* slot = nullptr;
     for (unsigned i = 0; i < g_contextCount; ++i) {
         Context& c = g_contexts[i];
-        if (c.handle == handle && c.pass == pass) {
-            if (c.w == w && c.h == h) { c.lastFrame = frame; return &c; }
-            ReleaseLocked(c, "its handle now has another size");   // the handle's address taken by a new feature
-        } else if (c.handle && frame - c.lastFrame > kStaleFrames) {
-            ReleaseLocked(c, "not evaluated lately");
-        }
+        // The game may still have commands in flight at the old extent. Its release
+        // callback retires every context belonging to the handle.
+        if (c.handle == handle && c.w == w && c.h == h) return &c;
         if (!c.handle && !slot) slot = &c;
     }
     if (!slot) {
@@ -578,29 +469,21 @@ Context* ContextFor(const void* handle, int pass, ID3D12Device* dev, ID3D12Graph
         slot = &g_contexts[g_contextCount++];
     }
     Context& c = *slot;
-    c.handle = handle; c.w = w; c.h = h; c.lastFrame = frame; c.pass = pass;
+    c.handle = handle; c.w = w; c.h = h;
     const Vram before = ReadVram(dev);
-    // A FAILED CREATE STOPS NR WITH ITS REASON AND FREES THE SLOT (upstream 1337b43d): a broken context kept under the
-    // handle was found again on every pass, so NR stayed off with no word in F10 and Retry never asked NGX again.
-    if (NgxFailed(g_alloc(&c.params)) || !c.params) { c = Context{}; Fault(2); return nullptr; }
+    if (NgxFailed(g_alloc(&c.params)) || !c.params) {
+        c={};Fault(2);return nullptr;
+    }
     FillCreateParams(static_cast<NgxParams*>(c.params), int(w), int(h));
-    unsigned r = 0xBAD0000Bu;
     void* feature = nullptr;
-    if (g_coreCreate && g_coreEvaluate) {
-        r = SafeCreate(g_coreCreate, list, c.params, &feature);
-        c.viaCore = r != 0xDEAD0003u && !NgxFailed(r) && feature;
-    }
-    if (!c.viaCore && r != 0xDEAD0003u) {
-        feature = nullptr;
-        r = SafeCreate(g_snippetCreate, list, c.params, &feature);
-    }
+    const unsigned r = SafeCreate(g_coreCreate, list, c.params, &feature);
     CyberpunkVR_NrCreateResult = r;
     if (r == 0xDEAD0003u) { c.broken = true; Fault(5); TestLog("[nr] CreateFeature(18) FAULTED (handle %p)\n", handle); return &c; }
     if (NgxFailed(r) || !feature) {
-        TestLog("[nr] CreateFeature(18) failed 0x%08X (handle %p, %ux%u)\n", r, handle, w, h);
-        if (g_destroyParams) SafeDestroyParams(c.params);
-        c = Context{};   // a later Retry issues a fresh create request
+        SafeDestroyParams(c.params);
+        c={}; // A later Retry must issue a fresh create request.
         Fault(3);
+        TestLog("[nr] CreateFeature(18) failed 0x%08X (handle %p, %ux%u)\n", r, handle, w, h);
         return nullptr;
     }
     c.feature = feature;
@@ -614,8 +497,8 @@ Context* ContextFor(const void* handle, int pass, ID3D12Device* dev, ID3D12Graph
     GetLocalTime(&now);
     TestLog("[nr] %02u:%02u:%02u context %u live: VRAM %.0f -> %.0f MB of a %.0f MB budget\n", now.wHour, now.wMinute,
             now.wSecond, LiveContextsLocked(), before.usedMB, after.usedMB, after.budgetMB);
-    TestLog("[nr] context handle %p pass %d feature %p via %s, %ux%u%s\n", handle, pass + 1, feature,
-            c.viaCore ? "core" : "snippet", w, h, c.broken ? " BROKEN" : "");
+    TestLog("[nr] context handle %p feature %p, %ux%u%s\n", handle, feature, w, h,
+            c.broken ? " BROKEN" : "");
     return &c;
 }
 
@@ -623,16 +506,15 @@ Context* ContextFor(const void* handle, int pass, ID3D12Device* dev, ID3D12Graph
 // Four timestamps a pass -- before the encode, before NR, after NR, after the decode -- resolved into a readback ring
 // of 16 frames. Present reads the frame recorded 8 Presents ago, long finished on the GPU, and averages a second of
 // them into CyberpunkVR_NrGpuMs: what the codec and the model cost, apart from the rest of the frame.
-// A slot is a pass: eye + 2 * pass (the x2 pass's second NR is slots 2 and 3), so both passes of an eye are timed.
 struct Timer {
-    static constexpr UINT kFrames = 16, kStamps = 4, kSlots = 4;
+    static constexpr UINT kFrames = 16, kStamps = 4;
     ID3D12QueryHeap* heap = nullptr;
     ID3D12Resource*  readback = nullptr;
     double ticksToMs = 0;
     bool ready = false, tried = false;
-    std::atomic<uint8_t> written[kFrames]{};   // per frame, a bit per slot whose pass was resolved
+    std::atomic<uint8_t> written[kFrames]{};   // per frame, a bit per eye whose pass was resolved
 
-    static UINT Index(UINT frame, int slot, UINT stamp) { return ((frame % kFrames) * kSlots + UINT(slot)) * kStamps + stamp; }
+    static UINT Index(UINT frame, int eye, UINT stamp) { return ((frame % kFrames) * 2 + UINT(eye)) * kStamps + stamp; }
 
     bool Init(ID3D12Device* dev) {
         if (ready || tried) return ready;
@@ -643,7 +525,7 @@ struct Timer {
         UINT64 frequency = 0;
         if (SUCCEEDED(dev->CreateCommandQueue(&qd, IID_PPV_ARGS(&queue)))) { queue->GetTimestampFrequency(&frequency); queue->Release(); }
         if (!frequency) return false;
-        D3D12_QUERY_HEAP_DESC hd{}; hd.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP; hd.Count = kFrames * kSlots * kStamps;
+        D3D12_QUERY_HEAP_DESC hd{}; hd.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP; hd.Count = kFrames * 2 * kStamps;
         if (FAILED(dev->CreateQueryHeap(&hd, IID_PPV_ARGS(&heap)))) return false;
         D3D12_HEAP_PROPERTIES hp{}; hp.Type = D3D12_HEAP_TYPE_READBACK;
         D3D12_RESOURCE_DESC rd{};
@@ -655,14 +537,14 @@ struct Timer {
         ready = true;
         return true;
     }
-    void Stamp(ID3D12GraphicsCommandList* list, UINT frame, int slot, UINT stamp) {
-        if (ready) list->EndQuery(heap, D3D12_QUERY_TYPE_TIMESTAMP, Index(frame, slot, stamp));
+    void Stamp(ID3D12GraphicsCommandList* list, UINT frame, int eye, UINT stamp) {
+        if (ready) list->EndQuery(heap, D3D12_QUERY_TYPE_TIMESTAMP, Index(frame, eye, stamp));
     }
-    void Resolve(ID3D12GraphicsCommandList* list, UINT frame, int slot) {
+    void Resolve(ID3D12GraphicsCommandList* list, UINT frame, int eye) {
         if (!ready) return;
-        const UINT first = Index(frame, slot, 0);
+        const UINT first = Index(frame, eye, 0);
         list->ResolveQueryData(heap, D3D12_QUERY_TYPE_TIMESTAMP, first, kStamps, readback, UINT64(first) * 8);
-        written[frame % kFrames].fetch_or(uint8_t(1u << slot), std::memory_order_relaxed);
+        written[frame % kFrames].fetch_or(uint8_t(1u << eye), std::memory_order_relaxed);
     }
 };
 Timer g_timer;
@@ -679,22 +561,20 @@ struct Job {
     float motionScale[2];     // the eye's DLSS scale, 1 without engine stereo
     int eye;                  // 0 left (or the one picture), 1 right
     UINT frame;               // the Present count, for the timer's ring
-    int pass;                 // 0 the pass, 1 the x2 pass's second NR (on the first one's result)
 };
 
 // Encode the eye into the proxy, NR the proxy into our output, decode that back onto the eye. No C++ objects here: it
 // runs in RunGuarded's SEH frame.
 void Run(Context* c, const Job& j) {
     const UINT w = c->w, h = c->h;
-    const int slot = j.eye + 2 * j.pass;
-    g_timer.Stamp(j.list, j.frame, slot, 0);
+    g_timer.Stamp(j.list, j.frame, j.eye, 0);
     Barrier(j.list, j.output, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
     g_codec.Run(j.dev, j.list, true, j.output, j.format, c->color, DXGI_FORMAT_R16G16B16A16_FLOAT, w, h, j.outX, j.outY,
                 CyberpunkVR_NrPaperWhite, 1.0f);
     Barrier(j.list, j.output, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     D3D12_RESOURCE_BARRIER uav = {}; uav.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV; uav.UAV.pResource = c->color;
     j.list->ResourceBarrier(1, &uav);
-    g_timer.Stamp(j.list, j.frame, slot, 1);
+    g_timer.Stamp(j.list, j.frame, j.eye, 1);
 
     auto* p = static_cast<NgxParams*>(c->params);
     p->SetResource("DLSSNR.Color",  c->color);
@@ -745,9 +625,9 @@ void Run(Context* c, const Job& j) {
 
     // Through the module that created the feature. The core's is the hooked function: t_ours lets it pass.
     t_ours = true;
-    const unsigned r = (c->viaCore ? g_coreEvaluate : g_snippetEvaluate)(j.list, c->feature, c->params, nullptr);
+    const unsigned r = g_coreEvaluate(j.list, c->feature, c->params, nullptr);
     t_ours = false;
-    g_timer.Stamp(j.list, j.frame, slot, 2);
+    g_timer.Stamp(j.list, j.frame, j.eye, 2);
     CyberpunkVR_NrLastResult = r;
     static unsigned s_logged = 0;
     if (s_logged < 6) {
@@ -766,8 +646,8 @@ void Run(Context* c, const Job& j) {
     g_codec.Run(j.dev, j.list, false, c->output, DXGI_FORMAT_R16G16B16A16_FLOAT, j.output, j.format, w, h, j.outX, j.outY,
                 CyberpunkVR_NrPaperWhite, blend);
     Barrier(j.list, c->output, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-    g_timer.Stamp(j.list, j.frame, slot, 3);
-    g_timer.Resolve(j.list, j.frame, slot);
+    g_timer.Stamp(j.list, j.frame, j.eye, 3);
+    g_timer.Resolve(j.list, j.frame, j.eye);
 }
 
 bool RunGuarded(Context* c, const Job& j) {
@@ -787,15 +667,13 @@ void ReadTimes(uint32_t presentFrame) {
     const uint8_t eyes = g_timer.written[frame % Timer::kFrames].exchange(0, std::memory_order_relaxed);
     if (eyes) {
         const UINT first = Timer::Index(frame, 0, 0);
-        const D3D12_RANGE range{SIZE_T(first) * 8, SIZE_T(first + Timer::kSlots * Timer::kStamps) * 8};
+        const D3D12_RANGE range{SIZE_T(first) * 8, SIZE_T(first + 2 * Timer::kStamps) * 8};
         void* data = nullptr;
         if (SUCCEEDED(g_timer.readback->Map(0, &range, &data))) {
             const auto* t = static_cast<const UINT64*>(data) + first;
-            // Per pass: with the x2 pass on, an eye's two passes are averaged (each costs about the same).
-            for (int slot = 0; slot < int(Timer::kSlots); ++slot) {
-                const int eye = slot & 1;
-                const UINT64* s = t + slot * Timer::kStamps;
-                if (!(eyes & (1u << slot)) || s[1] < s[0] || s[2] < s[1] || s[3] < s[2]) continue;
+            for (int eye = 0; eye < 2; ++eye) {
+                const UINT64* s = t + eye * Timer::kStamps;
+                if (!(eyes & (1u << eye)) || s[1] < s[0] || s[2] < s[1] || s[3] < s[2]) continue;
                 for (int phase = 0; phase < 3; ++phase) s_sum[eye * 3 + phase] += double(s[phase + 1] - s[phase]) * g_timer.ticksToMs;
                 ++s_count[eye];
             }
@@ -891,6 +769,7 @@ void AfterEvaluate(void* cmdList, const void* handle, const void* params) {
         return;
     ID3D12Device* dev = nullptr;
     if (!SafeGetDevice(output, &dev) || !dev) return;
+    std::lock_guard contextLock(g_contextMutex);
     if (!g_vramLuidSet) { g_vramLuid = dev->GetAdapterLuid(); g_vramLuidSet = true; }   // for the [nr] line's VRAM
     if (!CodecReads(dev, od.Format)) {
         TestLog("[nr] the DLSS output is format %u: the codec cannot read and write it\n", unsigned(od.Format));
@@ -899,26 +778,22 @@ void AfterEvaluate(void* cmdList, const void* handle, const void* params) {
         return;
     }
     auto* list = static_cast<ID3D12GraphicsCommandList*>(cmdList);
-    Init(dev);
-    const uint32_t frame = g_presentFrame.load(std::memory_order_relaxed);
-    // One pass, or two with the x2 pass: the second encodes the eye as the first decoded it, in the same command list,
-    // so both are done before the eye's capture and frame generation. It runs only after a first pass that worked.
-    const int passes = CyberpunkVR_NrDoublePass ? 2 : 1;
-    for (int pass = 0; pass < passes; ++pass) {
-        Context* c = g_inited ? ContextFor(handle, pass, dev, list, areas.output.width, areas.output.height, frame) : nullptr;
-        if (!c || c->broken || c->w != areas.output.width || c->h != areas.output.height) break;
+    Init();
+    Context* c = g_inited ? ContextFor(handle, dev, list, areas.output.width, areas.output.height) : nullptr;
+    if (c && !c->broken && c->w == areas.output.width && c->h == areas.output.height) {
         g_timer.Init(dev);
         const Job job{list, dev, output, od.Format, areas.output.left, areas.output.top, motion, areas.motion, depth,
                       areas.depth, {areas.motionScale[0], areas.motionScale[1]}, eye == 1 ? 1 : 0,
-                      g_presentFrame.load(std::memory_order_relaxed), pass};
-        if (!RunGuarded(c, job)) {
-            TestLog("[nr] evaluate FAULTED (pass %d) -- NR stopped\n", pass + 1);
+                      g_presentFrame.load(std::memory_order_relaxed)};
+        if (RunGuarded(c, job)) {
+            if (!NgxFailed(CyberpunkVR_NrLastResult)) {
+                ++CyberpunkVR_NrEvals[eye == 1 ? 1 : 0];
+                g_passesSincePresent.fetch_add(1, std::memory_order_relaxed);
+            }
+        } else {
+            TestLog("[nr] evaluate FAULTED -- NR stopped\n");
             Fault(6);
-            break;
         }
-        if (NgxFailed(CyberpunkVR_NrLastResult)) break;
-        ++CyberpunkVR_NrEvals[eye == 1 ? 1 : 0];
-        g_passesSincePresent.fetch_add(1, std::memory_order_relaxed);
     }
     dev->Release();
 }
@@ -933,11 +808,6 @@ uint32_t HookedEvaluate(void* cmdList, const void* handle, const void* params, v
 }
 
 // ---- the game's NGX teardown: NR's goes first ------------------------------------------------------------------------
-// CLOSING THE GAME WITH NR ON HUNG THE GPU (2026-11-02 23:53: the game's shutdown began, then five driver resets and
-// "device removed" 0x887A0007), with NR's two contexts and its own NGX instance (the snippet's Init_Ext) still alive
-// while the game shut NGX down and destroyed its device. So when the game releases a DLSS feature, NR's context for
-// that handle is released with it, and when it shuts NGX down, every context is released and the snippet is shut
-// down, before the game's own call goes on. The game does either only once its frames using them are done.
 using NgxReleaseHookFn = unsigned (*)(void*);
 using NgxShutdown1HookFn = unsigned (*)(ID3D12Device*);
 using NgxShutdownHookFn = unsigned (*)();
@@ -945,26 +815,12 @@ NgxReleaseHookFn g_origRelease = nullptr;
 NgxShutdown1HookFn g_origShutdown1 = nullptr;
 NgxShutdownHookFn g_origShutdown = nullptr;
 
-unsigned SafeShutdown1(ID3D12Device* device) {
-    unsigned r = 0xDEAD0005u;
-    t_ours = true;
-    __try { r = g_snippetShutdown1(device); }
-    __except (EXCEPTION_EXECUTE_HANDLER) { r = 0xDEAD0005u; }
-    t_ours = false;
-    return r;
-}
-
-void TeardownNr(ID3D12Device* dev, const char* why) {
+void TeardownNr() {
     std::lock_guard lock(g_contextMutex);
     for (unsigned i = 0; i < g_contextCount; ++i)
-        if (g_contexts[i].handle) ReleaseLocked(g_contexts[i], why);
-    if (!g_inited) return;
-    ID3D12Device* device = dev ? dev : g_initDevice;
-    const unsigned r = g_snippetShutdown1 && device ? SafeShutdown1(device) : 0u;
+        if (g_contexts[i].handle) ReleaseLocked(g_contexts[i], "game shuts NGX down");
     g_inited = false;
-    g_initDevice = nullptr;
     CyberpunkVR_NrInited = 0;
-    TestLog("[nr] %s: NR's contexts released, its NGX shut down (0x%08X)\n", why, r);
 }
 
 unsigned HookedRelease(void* handle) {
@@ -976,24 +832,26 @@ unsigned HookedRelease(void* handle) {
     return g_origRelease(handle);
 }
 unsigned HookedShutdown1(ID3D12Device* dev) {
-    if (!t_ours) TeardownNr(dev, "the game shuts NGX down");
+    if (!t_ours) TeardownNr();
     return g_origShutdown1(dev);
 }
 unsigned HookedShutdown() {
-    if (!t_ours) TeardownNr(nullptr, "the game shuts NGX down");
+    if (!t_ours) TeardownNr();
     return g_origShutdown();
 }
 
-// One more export of the core hooked beside the evaluate; a failure is logged and NR goes on without it.
-void HookCore(HMODULE core, const char* name, void* detour, void** original) {
+// Install lifecycle hooks before any evaluation can allocate a context.
+bool HookCore(HMODULE core, const char* name, void* detour, void** original) {
     void* target = reinterpret_cast<void*>(GetProcAddress(core, name));
-    if (!target) return;
-    if (MH_CreateHook(target, detour, original) != MH_OK || MH_EnableHook(target) != MH_OK) {
+    if (!target || MH_CreateHook(target, detour, original) != MH_OK) return false;
+    if (MH_EnableHook(target) != MH_OK) {
+        MH_RemoveHook(target);
         Log("[neural-render] could not hook %s at %p\n", name, target);
         *original = nullptr;
-        return;
+        return false;
     }
     Log("[neural-render] hooked %s at %p\n", name, target);
+    return true;
 }
 
 void Arm() {
@@ -1005,39 +863,38 @@ void Arm() {
         if (target) { found = name; break; }
     }
     if (!target) return;   // NGX not loaded yet: the next Present tries again
-    if (MH_CreateHook(target, reinterpret_cast<void*>(&HookedEvaluate), reinterpret_cast<void**>(&g_origEval)) != MH_OK ||
-        MH_EnableHook(target) != MH_OK) {
-        Log("[neural-render] could not hook %ls!NVSDK_NGX_D3D12_EvaluateFeature at %p\n", found, target);
+    HMODULE core = GetModuleHandleW(found);
+    auto ensure = [core](const char* name, void* hook, void** original) {
+        return *original || HookCore(core, name, hook, original);
+    };
+    if (!ensure("NVSDK_NGX_D3D12_ReleaseFeature", reinterpret_cast<void*>(&HookedRelease),
+                reinterpret_cast<void**>(&g_origRelease)) ||
+        (GetProcAddress(core, "NVSDK_NGX_D3D12_Shutdown1") &&
+         !ensure("NVSDK_NGX_D3D12_Shutdown1", reinterpret_cast<void*>(&HookedShutdown1),
+                 reinterpret_cast<void**>(&g_origShutdown1))) ||
+        (GetProcAddress(core, "NVSDK_NGX_D3D12_Shutdown") &&
+         !ensure("NVSDK_NGX_D3D12_Shutdown", reinterpret_cast<void*>(&HookedShutdown),
+                 reinterpret_cast<void**>(&g_origShutdown))) ||
+        !ensure("NVSDK_NGX_D3D12_EvaluateFeature", reinterpret_cast<void*>(&HookedEvaluate),
+                reinterpret_cast<void**>(&g_origEval))) {
         Fault(8);
         return;
     }
     CyberpunkVR_NrArmed = 1;
-    Log("[neural-render] hooked %ls!NVSDK_NGX_D3D12_EvaluateFeature at %p\n", found, target);
-    if (HMODULE core = GetModuleHandleW(found)) {
-        HookCore(core, "NVSDK_NGX_D3D12_ReleaseFeature", reinterpret_cast<void*>(&HookedRelease),
-                 reinterpret_cast<void**>(&g_origRelease));
-        HookCore(core, "NVSDK_NGX_D3D12_Shutdown1", reinterpret_cast<void*>(&HookedShutdown1),
-                 reinterpret_cast<void**>(&g_origShutdown1));
-        HookCore(core, "NVSDK_NGX_D3D12_Shutdown", reinterpret_cast<void*>(&HookedShutdown),
-                 reinterpret_cast<void**>(&g_origShutdown));
-    }
 }
 
 }  // namespace
 
 void OnPresent() {
+    if (!CyberpunkVR_NrArmed && !CyberpunkVR_NrEnable) return;
     const uint32_t frame = g_presentFrame.fetch_add(1, std::memory_order_relaxed) + 1;
-    ReadTimes(frame);
-    CountFrame();
-    if (CyberpunkVR_NrEnable && !CyberpunkVR_NrArmed && !CyberpunkVR_NrDisabled) Arm();
-    // NR switched off (or stopped by a fault): no evaluate comes to give its contexts back, so they go from here once
-    // stale -- the ~1 GB each is the game's again.
-    if (!CyberpunkVR_NrEnable || CyberpunkVR_NrDisabled) {
+    {
         std::lock_guard lock(g_contextMutex);
-        for (unsigned i = 0; i < g_contextCount; ++i)
-            if (g_contexts[i].handle && frame - g_contexts[i].lastFrame > kStaleFrames)
-                ReleaseLocked(g_contexts[i], "NR off");
+        ReadTimes(frame);
+        CountFrame();
     }
+    if (CyberpunkVR_NrEnable && !CyberpunkVR_NrArmed && !CyberpunkVR_NrDisabled) Arm();
+
 }
 
 }  // namespace cvr::neural_render

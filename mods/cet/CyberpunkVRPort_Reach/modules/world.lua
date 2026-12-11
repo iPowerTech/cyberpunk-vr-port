@@ -68,10 +68,6 @@ local OUTLINE_AIM, OUTLINE_LOCK = 5, 6
 local MOUTH_BELOW, MOUTH_NEAR = 0.09, 0.17   -- m under the eyes, and how near it
 local EAT_WAIT, ASK_WAIT = 1.5, 0.6          -- s the game has to put it in the inventory, and to offer it at the mouth before it is asked anyway
 local HAND_SLOTS = { "WeaponLeft", "WeaponRight" }
--- The [VRReach] lines, one per event, only with F10 > Diagnostics "Verbose log" (shared slot 156).
-local function say(text)
-  if type(GetVRSharedSlot) == "function" and GetVRSharedSlot(156) > 0.5 then print(text) end
-end
 
 local S = { time = 0, things = {}, byId = {}, listAt = -1, hands = { {}, {} }, target = nil, snubbed = {}, edible = {}, eating = nil, swallow = nil,
             uses = 0, pulls = 0, draws = 0, lastAim = false, flight = nil, draw = nil }
@@ -127,6 +123,14 @@ local function holds(pl, hand)
     free = WeaponObject.IsOfType(id, gamedataItemType.Wea_Fists) or WeaponObject.IsOfType(id, gamedataItemType.Cyb_StrongArms)
   end)
   return not free
+end
+
+local function physicalAtPalm(hand)
+  if type(GetMod) ~= "function" then return false end
+  local ok, collision = pcall(GetMod, "CyberpunkVRPort_HandCollision")
+  if not ok or not collision or type(collision.canGrabNear) ~= "function" then return false end
+  local found, near = pcall(collision.canGrabNear, hand - 1)
+  return found and near == true
 end
 
 -- The hand the game draws a weapon into: the left one in the left-handed mode.
@@ -199,13 +203,11 @@ end
 
 ---------------------------------------------------------------- the things round the player
 
--- Loot and containers: what a hand can take. People, vehicles and the player are not, and in this fork neither are
--- devices: their touch -- a button, a terminal, a door, a screen -- is the fork's hand interaction
--- (mods/cet/CyberpunkVRPort_Interact), which in turn leaves things to take to the reach.
+-- Loot, containers and devices: what a hand can take or use. People, vehicles and the player are not.
 local function usable(e)
   local yes = false
   pcall(function()
-    yes = e:IsA("gameItemDropObject") or e:IsA("gameItemObject") or e:IsA("gameLootContainerBase")
+    yes = e:IsA("gameItemDropObject") or e:IsA("gameItemObject") or e:IsA("gameLootContainerBase") or e:IsA("Device")
   end)
   return yes
 end
@@ -260,7 +262,9 @@ local function refresh(pl)
     end
     if n ~= S.saidEdible or kinds ~= S.saidItems then
       S.saidEdible, S.saidItems = n, kinds
-      say("[VRReach] within reach of the list: " .. #list .. " things, " .. kinds .. " items, " .. n .. " to eat or drink")
+      if type(GetVRSharedSlot) == "function" and GetVRSharedSlot(156) > 0.5 then   -- DEBUG logging (slot 156)
+        print("[VRReach] within reach of the list: " .. #list .. " things, " .. kinds .. " items, " .. n .. " to eat or drink")
+      end
     end
   end
   for id, till in pairs(S.snubbed) do
@@ -436,14 +440,6 @@ local function alive(e)
   return ok and yes == true
 end
 
--- Where a thing in the hand goes: the middle of the palm, HOLD_OUT out of its skin on the side the fingers close to.
--- Not H.pos: that is the hand bone's origin (VRPalmModelPos), the wrist, and a thing put there sat on the wrist.
-local HOLD_OUT = 0.03
-local function holdPoint(H)
-  if H.palm ~= nil then return add(H.palm.o, mul(H.palm.d, HOLD_OUT)) end
-  return H.pos
-end
-
 local function place(e, p, q)
   pcall(function()
     local tr = WorldTransform.new()
@@ -464,7 +460,7 @@ local function pull(hand, thing)
                duration = math.max(FLIGHT_MIN, math.min(FLIGHT_MAX, d / FLIGHT_SPEED)), asked = false, landed = nil,
                weapon = hand == weaponHand() and weaponIn(thing) ~= nil }
   S.pulls = S.pulls + 1
-  say(string.format("[VRReach] pulled %s from %.2f m", thing.edible and thing.edible.how or (S.flight.weapon and "a weapon" or "loot"), d))
+  print(string.format("[VRReach] pulled %s from %.2f m", thing.edible and thing.edible.how or (S.flight.weapon and "a weapon" or "loot"), d))
   return true
 end
 
@@ -487,7 +483,7 @@ local function fly(pl, marker)
       to, q, takeAt = hp, slerp(F.q, hq, r * r * (3 - 2 * r)), 1
     end
   end
-  to = to or (H.pos and sub(holdPoint(H), { 0, 0, F.lift })) or F.start
+  to = to or (H.pos and sub(H.pos, { 0, 0, F.lift })) or F.start
   local p = add(add(F.start, mul(sub(to, F.start), k)), { 0, 0, ARC * 4 * k * (1 - k) })
   place(e, p, q)
   local at = { p[1], p[2], p[3] + F.lift }
@@ -506,7 +502,7 @@ local function fly(pl, marker)
     if owner == F.thing.id then
       take(F.hand, F.thing)
       F.asked = true
-      say("[VRReach] flying loot: the game offered it, taken")
+      print("[VRReach] flying loot: the game offered it, taken")
     end
   end
   -- it has arrived, the ray is on it, and the prompt stayed on something beside it
@@ -515,11 +511,11 @@ local function fly(pl, marker)
     if owner ~= nil then
       take(F.hand, F.thing)
       F.asked = true
-      say("[VRReach] flying loot: the prompt is on " .. owner .. ", not on it; pressed anyway")
+      print("[VRReach] flying loot: the prompt is on " .. owner .. ", not on it; pressed anyway")
     end
   end
   if F.landed ~= nil and S.time - F.landed > GIVE_UP then
-    say("[VRReach] flying loot: the game did not take it, back where it lay; asked " .. tostring(F.asked))
+    print("[VRReach] flying loot: the game did not take it, back where it lay; asked " .. tostring(F.asked))
     place(e, F.start, F.q)
     S.snubbed[F.thing.id] = S.time + SNUB
     S.flight = nil
@@ -541,7 +537,7 @@ holdFood = function(hand, thing, start, q)
   local from, turn = placedNow(thing)
   -- how far where() lifts it. Not reckoned from thing.pos: after a flight that is where it lay, not where it is, and the food sat that much above the hand, as far as the table had been below it.
   S.eating = { hand = hand, thing = thing, start = start or from, q = q or turn, since = S.time, attached = false, lift = thing.item and 0.02 or 0.0 }
-  say("[VRReach] holding " .. thing.edible.how .. " " .. thing.id)
+  print("[VRReach] holding " .. thing.edible.how .. " " .. thing.id)
   if type(VRHapticEvent) == "function" then pcall(VRHapticEvent, 20, hand) end
 end
 
@@ -560,7 +556,7 @@ local function eatFrame(pl, marker)
   if not alive(e) then S.eating = nil; return end
   if not H.grip or H.pos == nil then letFoodGo(E, true); return end
   if not E.attached then
-    place(e, sub(holdPoint(H), { 0, 0, E.lift }), E.q)
+    place(e, sub(H.pos, { 0, 0, E.lift }), E.q)
     if S.time - E.since > 0.03 then
       local ok, done = pcall(function()
         local slots = pl:FindComponentByName(CName.new("ItemAttachmentSlots"))
@@ -571,7 +567,7 @@ local function eatFrame(pl, marker)
       if not E.said then
         E.said = true
         local now = placedNow(E.thing)
-        say(string.format("[VRReach] food on the slot: %s, %.3f m from the palm", tostring(E.attached), now and len(sub(now, holdPoint(H))) or -1))
+        print(string.format("[VRReach] food on the slot: %s, %.3f m from the palm", tostring(E.attached), now and len(sub(now, H.pos)) or -1))
       end
     end
   end
@@ -586,7 +582,7 @@ local function eatFrame(pl, marker)
     if E.attached then pcall(VRDetachFromSlot, e) end
     use()
     S.swallow = { item = E.thing.edible.item, how = E.thing.edible.how, till = S.time + EAT_WAIT, hand = E.hand }
-    say("[VRReach] " .. E.thing.edible.how .. ": taken, the game offered " .. tostring(owner == E.thing.id or hub))
+    print("[VRReach] " .. E.thing.edible.how .. ": taken, the game offered " .. tostring(owner == E.thing.id or hub))
     if type(VRHapticEvent) == "function" then pcall(VRHapticEvent, 20, E.hand) end
     S.eating = nil
   end
@@ -602,10 +598,10 @@ local function swallowFrame(pl)
     local ok, err = pcall(function()
       if W.how == "drink" then ItemActionsHelper.DrinkItem(pl, W.item, true) else ItemActionsHelper.EatItem(pl, W.item, true) end
     end)
-    say("[VRReach] " .. W.how .. ": " .. (ok and "done" or tostring(err)))
+    print("[VRReach] " .. W.how .. ": " .. (ok and "done" or tostring(err)))
   elseif S.time > W.till then
     S.swallow = nil
-    say("[VRReach] " .. W.how .. ": the game did not take it")
+    print("[VRReach] " .. W.how .. ": the game did not take it")
   end
 end
 
@@ -666,6 +662,13 @@ local function frame(dt, marker)
     return
   end
   local H = S.hands[hand]
+  -- This also handles the callback order where Reach runs before hand physics.
+  -- A distant hover must not lock the same grip edge that takes a nearby prop.
+  if how ~= "near" and H.grip and not H.gripPrev and physicalAtPalm(hand) then
+    S.target = nil
+    aim(nil)
+    return
+  end
   if T == nil or T.thing.id ~= thing.id or T.hand ~= hand then
     T = { hand = hand, thing = thing, since = S.time, confirmed = false, locked = false }
     S.target = T
@@ -673,7 +676,7 @@ local function frame(dt, marker)
   T.how = how
   if thing.edible and how == "aim" and T.said ~= true then
     T.said = true
-    say("[VRReach] pointed at " .. thing.edible.how .. " " .. thing.id)
+    print("[VRReach] pointed at " .. thing.edible.how .. " " .. thing.id)
   end
   aim(thing.pos)
   -- The game's word on it, a frame after the ray is on it.
@@ -724,7 +727,7 @@ local function frame(dt, marker)
       if speed >= FLICK then
         T.locked = false
         S.target = nil
-        if offered.edible then say("[VRReach] pulled " .. offered.edible.how .. " " .. offered.id) end
+        if offered.edible then print("[VRReach] pulled " .. offered.edible.how .. " " .. offered.id) end
         if not (offered.item and pull(hand, offered)) then take(hand, offered) end
         return
       end
@@ -755,7 +758,7 @@ local function outline(thing, index)
   end)
   if not ok or not S.saidOutline then
     S.saidOutline = true
-    say("[VRReach] outline " .. index .. " on " .. thing.id .. ": " .. (ok and "asked" or tostring(err)))
+    print("[VRReach] outline " .. index .. " on " .. thing.id .. ": " .. (ok and "asked" or tostring(err)))
   end
 end
 

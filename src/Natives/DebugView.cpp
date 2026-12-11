@@ -32,10 +32,6 @@
 #include <mutex>
 
 extern void Log(const char* fmt, ...);
-// Fork: this file's lines are written only with F10 > Diagnostics "Verbose log" (they follow each step, grab and
-// hand); (Log)(...) is a failure said once, written always.
-extern volatile int g_verboseLog;
-#define Log(...) (g_verboseLog ? Log(__VA_ARGS__) : (void)0)
 
 namespace cvr::debugview {
 namespace {

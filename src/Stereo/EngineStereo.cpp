@@ -39,27 +39,35 @@
 #include <RED4ext/RED4ext.hpp>
 #include <RED4ext/Scripting/Natives/inkLayer.hpp>
 
+#if !CVR_RUST_VRIK
 extern void Log(const char* fmt, ...);
+#endif
 float GetDesiredHalfIpd();
+#if !CVR_RUST_VRIK
 extern int g_launcherWidth;    // one eye's render size (Core/VrCore.cpp)
 extern int g_launcherHeight;
 extern "C" __declspec(dllexport) extern int CyberpunkVR_IpdInWorldPos;
 extern "C" void CyberpunkVR_SetVrcamEnabled(uint32_t on);   // src/Stereo/SyncStereo.cpp
-// The startup trace's sources (LogStartupTrace).
-extern volatile int g_menuModeValue;                                        // Core/VrCore.cpp
-extern "C" std::atomic<uint64_t> CyberpunkVR_DebugEngineStereoSdkCalls[2][16];   // Stereo/EngineStereoSdk.cpp
-extern "C" std::atomic<uint64_t> CyberpunkVR_DebugInkCameraEyes[3];        // Hooks/WorldMarkers.cpp
-extern "C" float CyberpunkVR_DebugInkCameraCanvas[3][2];
+#endif
 
+#if !CVR_RUST_VRIK
 extern "C" {
+#endif
+#if CVR_RUST_VRIK
+// Defined in Rust: rust/crates/cvr-render/src/declared_moved_exports.rs.
+#else
 __declspec(dllexport) int32_t CyberpunkVR_EngineStereo = 0;
 __declspec(dllexport) int32_t CyberpunkVR_MonoMode = 0;
 __declspec(dllexport) int32_t CyberpunkVR_MonoView = 0;
 __declspec(dllexport) int32_t CyberpunkVR_Afw = 0;
 __declspec(dllexport) int32_t CyberpunkVR_EngineStereoEyeWindows = 1;
+#endif
 // 1 = the eye cameras turn the TAA jitter into NDC with their own width (half the view's): each eye's samples
 // cover a whole pixel, as the engine's pixel jitter means. 0 = the view's width, as the engine hands it (an eye
 // jitters over half a pixel horizontally). Live: the size is written at every jittered build.
+#if CVR_RUST_VRIK
+// Defined in Rust: rust/crates/cvr-render/src/used_moved_exports.rs.
+#else
 __declspec(dllexport) int32_t CyberpunkVR_EngineStereoEyeJitterWidth = 0;
 // MAIN frames prepared with the engine's stereo off / on.
 __declspec(dllexport) uint64_t CyberpunkVR_DebugEngineStereoFrames[2] = {};
@@ -87,37 +95,23 @@ __declspec(dllexport) uint64_t CyberpunkVR_DebugEngineStereoUiTicks = 0;
 // 1 (default) = the loading screen is shown as one picture on the menu panel while its layer is up (LoadingShown).
 __declspec(dllexport) int32_t CyberpunkVR_EngineStereoLoadingPanel = 1;
 __declspec(dllexport) uint64_t CyberpunkVR_DebugEngineStereoLoadingTicks = 0;
+#endif
 // The loading layer as LoadingShown last read it: presents since the one its last tick counts for (below 0: the frame
 // being built ticked it; INT32_MIN never), its active byte (-1 unread).
+#if CVR_RUST_VRIK
+// Defined in Rust: rust/crates/cvr-render/src/typed_moved_exports.rs.
+#else
 __declspec(dllexport) int32_t CyberpunkVR_DebugEngineStereoLoadingLayer[2] = {INT32_MIN, -1};
+#endif
+#if !CVR_RUST_VRIK
 }
+#endif
 
+// The launch's switch, the C++ build's; the Rust build's is rust/crates/cvr-render/src/engine_stereo.rs (switch).
+#if !CVR_RUST_VRIK
 namespace cvr::engine_stereo {
 namespace {
 
-constexpr uintptr_t SEPARATION_RVA = 0x2284990;
-constexpr uintptr_t WEAPON_SEPARATION_RVA = 0x22849D0;
-constexpr uintptr_t CONVERGENCE_RVA = 0x2284950;
-constexpr uintptr_t WEAPON_CONVERGENCE_RVA = 0x3D31790;   // .data float, read only by sub_1404240DC
-// The view's render feature bits (sub_1404240DC stores them at view+0x25B0); 98 is the stereo frame.
-constexpr size_t kViewFeatures = 0x25B0;
-constexpr int kStereoFeature = 98;
-// Far enough that the off-axis term is noise (P20 ~ 1e-8): both eyes look straight ahead, as a headset's do.
-constexpr float kParallel = 1.0e6f;
-
-using FloatGetterFn = float(__fastcall*)(void*);
-FloatGetterFn g_orig_separation = nullptr;
-FloatGetterFn g_orig_weapon_separation = nullptr;
-FloatGetterFn g_orig_convergence = nullptr;
-
-std::atomic<int> g_rendering{-1};
-// DIAGNOSTIC (LogCaptureDecision): when MAIN was last prepared, and the ink layers ticked lately, by class name.
-std::atomic<uint64_t> g_mainPreparedMs{0};
-struct TickedLayer { char name[48]; uint64_t at; void* layer; };
-TickedLayer g_tickedLayers[16]{};
-std::mutex g_tickedLayersLock;
-// The presents counted when MAIN was last prepared, plus one (as the loading layer's tick below); 0 never.
-std::atomic<uint64_t> g_mainPrepared{0};
 // xr_engine_stereo as the ini asks for it, before the mono mode has its say.
 bool g_requested = false;
 // The launch started in the mono mode.
@@ -172,6 +166,86 @@ bool ReadSwitch() {
     return value != 0;
 }
 
+}  // namespace
+
+bool Enabled() {
+    static const bool enabled = ReadSwitch();
+    return enabled;
+}
+
+bool Requested() {
+    (void)Enabled();
+    return g_requested;
+}
+
+bool MonoLaunch() {
+    (void)Enabled();
+    return g_monoLaunch;
+}
+
+void ApplyMonoMode(bool mono) {
+    CyberpunkVR_MonoMode = mono ? 1 : 0;
+    // Engine stereo is running: this launch keeps it, and the switch takes effect at the next start
+    // (RestartPending). The port's second view does not exist here to be switched.
+    if (Enabled()) return;
+    // A launch that started in mono stays mono: the second view's machinery is installed only for a launch that
+    // may render one (SecondViewWanted), so there is nothing to go back to until the next start.
+    const bool view = mono || g_monoLaunch;
+    static int s_applied = -1;
+    if (s_applied == (view ? 1 : 0)) return;
+    s_applied = view ? 1 : 0;
+    CyberpunkVR_MonoView = view ? 1 : 0;
+    // MAIN at the head centre (the one picture is drawn from between the eyes), and the second view off. Written on
+    // the first apply as well: the VRCAM request outlives a launch in the CET bridge, and a launch in stereo after
+    // one in mono must not inherit "off".
+    // Under AFW MAIN is an eye: Hooks/PatchCamera.cpp puts it at the frame's eye.
+    CyberpunkVR_IpdInWorldPos = (view && !cvr::afw::Launch()) ? 0 : 1;
+    CyberpunkVR_SetVrcamEnabled(view ? 0u : 1u);
+    Log("[mono] %s\n", cvr::afw::Launch() ? "AFW/OSR: MAIN draws the eyes in turn, VRCAM off"
+                        : view ? "ON: one picture from the head centre for both eyes, VRCAM off"
+                               : "OFF: MAIN is one eye, VRCAM the other");
+}
+
+}  // namespace cvr::engine_stereo
+#endif  // !CVR_RUST_VRIK
+
+#if CVR_RUST_VRIK
+// The Rust build's engine stereo is rust/crates/cvr-render/src/engine_stereo.rs: the separation and convergence the
+// engine is handed, each eye camera's window, the first-person plane's eyes, the UI laid out for one eye and the
+// loading layer, and the launch's switch (vrport.ini's xr_engine_stereo, the mono mode, AFW and OSR); its table is
+// built in rust/crates/cvr-render/src/stereo_tables.rs.
+static_assert(sizeof(cvr::engine_stereo::EyePlaces) == 80 && offsetof(cvr::engine_stereo::EyePlaces, valid) == 72,
+              "rust/crates/cvr-render/src/engine_stereo.rs EyePlaces");
+
+namespace cvr::engine_stereo {
+
+
+// The engine stereo detours and their originals register from Rust (rust/crates/cvr-render/src/engine_detours.rs).
+
+}  // namespace cvr::engine_stereo
+#else
+// The C++ build's; the Rust build's is rust/crates/cvr-render/src/engine_stereo.rs.
+namespace cvr::engine_stereo {
+namespace {
+
+constexpr uintptr_t SEPARATION_RVA = 0x2284990;
+constexpr uintptr_t WEAPON_SEPARATION_RVA = 0x22849D0;
+constexpr uintptr_t CONVERGENCE_RVA = 0x2284950;
+constexpr uintptr_t WEAPON_CONVERGENCE_RVA = 0x3D31790;   // .data float, read only by sub_1404240DC
+// The view's render feature bits (sub_1404240DC stores them at view+0x25B0); 98 is the stereo frame.
+constexpr size_t kViewFeatures = 0x25B0;
+constexpr int kStereoFeature = 98;
+// Far enough that the off-axis term is noise (P20 ~ 1e-8): both eyes look straight ahead, as a headset's do.
+constexpr float kParallel = 1.0e6f;
+
+using FloatGetterFn = float(__fastcall*)(void*);
+FloatGetterFn g_orig_separation = nullptr;
+FloatGetterFn g_orig_weapon_separation = nullptr;
+FloatGetterFn g_orig_convergence = nullptr;
+
+std::atomic<int> g_rendering{-1};
+// The presents counted when MAIN was last prepared, plus one (as the loading layer's tick below); 0 never.
+std::atomic<uint64_t> g_mainPrepared{0};
 float Separation() {
     const float sep = 2.0f * GetDesiredHalfIpd();
     return sep > 0.0f && sep < 1.0f ? sep : 0.064f;
@@ -445,9 +519,6 @@ std::atomic<uint64_t> g_presents{0};
 // The presents a loading layer still counts as ticked for: the frames of a load it is skipped in.
 constexpr int64_t kLoadingTickFrames = 30;
 std::atomic<uint64_t> g_loadingTick{0};   // the presents counted when the layer was last ticked, plus one; 0 never
-// The menus' layer, by the clock (MenuLayerShown).
-std::atomic<void*> g_menuLayer{nullptr};
-std::atomic<uint64_t> g_menuTick{0};
 
 bool LayerActive(const uint8_t* layer) {
     __try {
@@ -458,28 +529,8 @@ bool LayerActive(const uint8_t* layer) {
 }
 
 void NoteLayerTick(void* layer) {
-    if (!layer) return;
-    const RED4ext::CName type = static_cast<RED4ext::ink::Layer*>(layer)->GetType()->GetName();
-    {
-        // The layers ticked lately, by class name, for LogCaptureDecision.
-        const char* name = type.ToString();
-        std::lock_guard lock(g_tickedLayersLock);
-        TickedLayer* slot = nullptr;
-        for (auto& seen : g_tickedLayers)
-            if (seen.at && std::strncmp(seen.name, name ? name : "?", sizeof(seen.name) - 1) == 0) slot = &seen;
-        if (!slot)
-            for (auto& seen : g_tickedLayers)
-                if (!slot || seen.at < slot->at) slot = &seen;
-        strncpy_s(slot->name, name ? name : "?", _TRUNCATE);
-        slot->at = GetTickCount64();
-        slot->layer = layer;
-    }
-    if (type == RED4ext::CName("inkMenuLayer")) {
-        g_menuLayer.store(layer, std::memory_order_relaxed);
-        g_menuTick.store(GetTickCount64(), std::memory_order_relaxed);
+    if (!layer || static_cast<RED4ext::ink::Layer*>(layer)->GetType()->GetName() != RED4ext::CName("inkLoadingLayer"))
         return;
-    }
-    if (type != RED4ext::CName("inkLoadingLayer")) return;
     g_loadingLayer.store(layer, std::memory_order_relaxed);
     g_loadingTick.store(g_presents.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
     ++CyberpunkVR_DebugEngineStereoLoadingTicks;
@@ -512,115 +563,9 @@ bool LoadingShown() {
     return active;
 }
 
-// How long ago MAIN was last prepared (NoteMainPrepared); UINT64_MAX before the first.
-uint64_t MainPreparedAgeMs() {
-    const uint64_t at = g_mainPreparedMs.load(std::memory_order_relaxed);
-    return at ? GetTickCount64() - at : UINT64_MAX;
-}
-
-// Whether the menus' layer is up (the main menu itself, not the screen before it).
-bool MenuLayerShown() {
-    if (GetTickCount64() - g_menuTick.load(std::memory_order_relaxed) > 250) return false;
-    const auto* layer = static_cast<const uint8_t*>(g_menuLayer.load(std::memory_order_relaxed));
-    return layer && LayerActive(layer);
-}
-
 bool OnePicture() { return Enabled() && (!Rendering() || LoadingShown()); }
 
-// ...AND ONLY WHILE THE WORLD IS ACTUALLY BEING RENDERED UNDER IT. Rendering() is the last MAIN frame's feature 98,
-// and it keeps that answer when MAIN stops being prepared: through the main menu's sub-screens (load game, settings)
-// and the first part of a load out of them, MAIN was last prepared 7 to 78 seconds earlier, the loading layer was
-// active, the main menu's controller was gone -- and each eye was handed half of a picture ink had drawn once over
-// the whole window, about three times the size and cut at the edges (2026-10-28, [capture-decision]). The world
-// under a loading screen that is drawn per eye renders every frame: MAIN prepared 15 ms before.
-// "NOT UNDER THE MAIN MENU" MEANS UNDER ITS MENU. The main menu's controller is initialised at the start screen
-// ("press B"), before its menu is shown: the stereo armed there, the screen -- the loading layer, a world rendered
-// under it -- was drawn into each half squeezed, and the squeezed window showed it twice side by side until the menu
-// came up (2026-10-28, [startup-trace]: mainMenu=1 loading=1 rendering=1, no inkMenuLayer ticked). The rule holds
-// only while the menus' layer is up over the loading layer, which is drawn once over the window then.
-bool LoadingSideBySide() {
-    return Enabled() && Rendering() && MainPreparedAgeMs() < 250 && !(MainMenuUp() && MenuLayerShown()) &&
-           LoadingShown();
-}
-
-// DIAGNOSTIC (2026-10-28): the pre-game screens and the first part of a load out of the main menu were split into the
-// eyes, three times the size, while the same screens from the pause menu were right. What the capture decided and
-// what it decided it from, logged once per change, with the ink layers ticked in the last half second.
-void LogCaptureDecision(int menuRect, int menuMode, bool split, bool squeeze) {
-    const int state = (menuRect != 0) | (menuMode != 0) << 1 | Rendering() << 2 | LoadingShown() << 3 |
-                      MainMenuUp() << 4 | split << 5 | squeeze << 6 | (MainPreparedAgeMs() < 250) << 7;
-    static std::atomic<int> s_last{-1};
-    if (s_last.exchange(state, std::memory_order_relaxed) == state) return;
-    char layers[512] = {};
-    {
-        std::lock_guard lock(g_tickedLayersLock);
-        const uint64_t now = GetTickCount64();
-        for (const auto& seen : g_tickedLayers)
-            if (seen.at && now - seen.at < 500 && std::strlen(layers) + 48 < sizeof(layers)) {
-                std::strcat(layers, " ");
-                std::strncat(layers, seen.name, 40);
-            }
-    }
-    Log("[capture-decision] menuRect=%d menuMode=%d rendering=%d loading=%d mainMenu=%d -> split=%d squeeze=%d | "
-        "mainAge=%llums layers:%s\n", menuRect, menuMode, Rendering() ? 1 : 0, LoadingShown() ? 1 : 0,
-        MainMenuUp() ? 1 : 0, split ? 1 : 0, squeeze ? 1 : 0,
-        static_cast<unsigned long long>(MainPreparedAgeMs() == UINT64_MAX ? 0 : MainPreparedAgeMs()), layers);
-}
-
-namespace {
-bool ReadLayerSize(const uint8_t* layer, float out[2]) {
-    __try {
-        std::memcpy(out, layer + kLayerSize, 2 * sizeof(float));
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
-}
-}  // namespace
-
-// DIAGNOSTIC (2026-10-28): the intro and the start screen turn into two pictures side by side partway through; the
-// user marks the moment with F11 (Core/LiveControlsPoll.cpp PollHotkeys), and the lines in between say what changed.
-void LogStartupTrace(const char* tag) {
-    const uint64_t now[] = {CyberpunkVR_DebugEngineStereoFrames[0], CyberpunkVR_DebugEngineStereoFrames[1],
-                            CyberpunkVR_DebugInkCameraEyes[0].load(), CyberpunkVR_DebugInkCameraEyes[1].load(),
-                            CyberpunkVR_DebugInkCameraEyes[2].load(), CyberpunkVR_DebugEngineStereoUiResizes[0],
-                            CyberpunkVR_DebugEngineStereoUiResizes[1], CyberpunkVR_DebugEngineStereoUiTicks,
-                            CyberpunkVR_DebugEngineStereoSdkCalls[1][10].load(),
-                            CyberpunkVR_DebugEngineStereoSdkCalls[1][9].load(),
-                            CyberpunkVR_DebugEngineStereoSdkCalls[0][2].load()};
-    static uint64_t s_before[std::size(now)]{};
-    uint64_t d[std::size(now)];
-    for (size_t i = 0; i < std::size(now); ++i) d[i] = now[i] - s_before[i], s_before[i] = now[i];
-    uint8_t cvars[3];
-    CvarBytes(cvars);
-    char layers[1024] = {};
-    {
-        std::lock_guard lock(g_tickedLayersLock);
-        const uint64_t at = GetTickCount64();
-        for (const auto& seen : g_tickedLayers) {
-            if (!seen.at || at - seen.at >= 500 || std::strlen(layers) + 80 >= sizeof(layers)) continue;
-            float size[2] = {};
-            const auto* layer = static_cast<const uint8_t*>(seen.layer);
-            const bool sized = layer && ReadLayerSize(layer, size);
-            char one[96];
-            sprintf_s(one, " %.40s %.0fx%.0f%s", seen.name, sized ? size[0] : 0.0f, sized ? size[1] : 0.0f,
-                      layer && LayerActive(layer) ? "*" : "");
-            strcat_s(layers, one);
-        }
-    }
-    const float(&c)[3][2] = CyberpunkVR_DebugInkCameraCanvas;
-    Log("[startup-trace] %s t=%llums rendering=%d armed=%d mainMenu=%d menuLayer=%d sideBySide=%d menuMode=%d "
-        "loading=%d uiOneEye=%d "
-        "mainAge=%llums cvars=%u/%u/%u | frames mono/stereo +%llu/+%llu ink centre/left/right +%llu/+%llu/+%llu "
-        "canvas %.0fx%.0f %.0fx%.0f %.0fx%.0f uiResize one/full +%llu/+%llu uiTicks +%llu sdk avail/tick/weaver "
-        "+%llu/+%llu/+%llu | layers (* active):%s\n",
-        tag, static_cast<unsigned long long>(GetTickCount64()), Rendering() ? 1 : 0, Armed() ? 1 : 0,
-        MainMenuUp() ? 1 : 0, MenuLayerShown() ? 1 : 0, LoadingSideBySide() ? 1 : 0, g_menuModeValue,
-        LoadingShown() ? 1 : 0, UiOneEye() ? 1 : 0,
-        static_cast<unsigned long long>(MainPreparedAgeMs() == UINT64_MAX ? 0 : MainPreparedAgeMs()), cvars[0],
-        cvars[1], cvars[2], d[0], d[1], d[2], d[3], d[4], c[0][0], c[0][1], c[1][0], c[1][1], c[2][0], c[2][1], d[5],
-        d[6], d[7], d[8], d[9], d[10], layers);
-}
+bool LoadingSideBySide() { return Enabled() && Rendering() && !MainMenuUp() && LoadingShown(); }
 
 float UiViewNarrowing(const void* view) {
     const OneEyeView* own = AsOneEyeView(view);
@@ -711,44 +656,6 @@ float HudDesignRatio(float width, float height) {
 
 float EyeSeparation() { return Separation(); }
 
-bool Enabled() {
-    static const bool enabled = ReadSwitch();
-    return enabled;
-}
-
-bool Requested() {
-    (void)Enabled();
-    return g_requested;
-}
-
-bool MonoLaunch() {
-    (void)Enabled();
-    return g_monoLaunch;
-}
-
-void ApplyMonoMode(bool mono) {
-    CyberpunkVR_MonoMode = mono ? 1 : 0;
-    // Engine stereo is running: this launch keeps it, and the switch takes effect at the next start
-    // (RestartPending). The port's second view does not exist here to be switched.
-    if (Enabled()) return;
-    // A launch that started in mono stays mono: the second view's machinery is installed only for a launch that
-    // may render one (SecondViewWanted), so there is nothing to go back to until the next start.
-    const bool view = mono || g_monoLaunch;
-    static int s_applied = -1;
-    if (s_applied == (view ? 1 : 0)) return;
-    s_applied = view ? 1 : 0;
-    CyberpunkVR_MonoView = view ? 1 : 0;
-    // MAIN at the head centre (the one picture is drawn from between the eyes), and the second view off. Written on
-    // the first apply as well: the VRCAM request outlives a launch in the CET bridge, and a launch in stereo after
-    // one in mono must not inherit "off".
-    // Under AFW MAIN is an eye: Hooks/PatchCamera.cpp puts it at the frame's eye.
-    CyberpunkVR_IpdInWorldPos = (view && !cvr::afw::Launch()) ? 0 : 1;
-    CyberpunkVR_SetVrcamEnabled(view ? 0u : 1u);
-    Log("[mono] %s\n", cvr::afw::Launch() ? "AFW/OSR: MAIN draws the eyes in turn, VRCAM off"
-                        : view ? "ON: one picture from the head centre for both eyes, VRCAM off"
-                               : "OFF: MAIN is one eye, VRCAM the other");
-}
-
 bool Rendering() {
     return g_rendering.load(std::memory_order_relaxed) == 1;
 }
@@ -770,7 +677,6 @@ void NoteMainPrepared(const uint8_t* view) {
     const uint64_t bits = *reinterpret_cast<const uint64_t*>(view + kViewFeatures + (kStereoFeature / 64) * 8);
     const int on = ((bits >> (kStereoFeature % 64)) & 1) ? 1 : 0;
     ++CyberpunkVR_DebugEngineStereoFrames[on];
-    g_mainPreparedMs.store(GetTickCount64(), std::memory_order_relaxed);
     g_mainPrepared.store(g_presents.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
     if (g_rendering.exchange(on, std::memory_order_relaxed) != on) {
         if (on) Log("[engine-stereo] the engine renders both eyes (feature 98 on)\n");
@@ -801,3 +707,4 @@ CVR_DETOUR_IF("[engine-stereo] weapon separation sub_1422849D0", WEAPON_SEPARATI
               g_orig_weapon_separation, &Enabled)
 
 }  // namespace cvr::engine_stereo
+#endif  // CVR_RUST_VRIK

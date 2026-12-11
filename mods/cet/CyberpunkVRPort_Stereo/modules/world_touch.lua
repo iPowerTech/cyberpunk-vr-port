@@ -3,23 +3,10 @@
 local Contact=require('modules/touch_contact')
 local Sources=require('modules/world_touch_sources')
 local Computer=require('modules/computer_touch')
-local Face=require('modules/world_touch_face') -- fork: screens drawn on a mesh off their component's frame
 local M={active=false,error=nil,clicks=0,haptics=0,hands={}}
 local elapsed=0
 local playerID,components,hover=nil,{},{}
 local hands={{},{}}
--- Diagnostics, armed by F10 > Diagnostics "Verbose log" (shared slot 156): one line each time what the fingertip
--- sees CHANGES -- which screens near the eyes are listed or why not, what each offers, how far each finger is from
--- it and over which button, a press and its result -- so a screen that does not answer says where the chain stops.
--- Bounded per session, silent with the box off.
-local DIAG_SLOT,DIAG_MAX=156,1000
-local diagOn,diagLines,diagLast=false,0,{}
-local function diag(key,text)
-    if not diagOn or diagLast[key]==text or diagLines>=DIAG_MAX then return end
-    diagLast[key]=text;diagLines=diagLines+1
-    print('[Stereo.Touch] '..text)
-end
-local HAND_NAME={'left','right'}
 local function visible(w)
     for _=1,32 do
         if not w then return true end
@@ -55,7 +42,7 @@ local function collectButtons(root,gameController)
     if wake then return {wake},scrolls end
     local function walk(w,keypad,depth,path)
         visited=visited+1
-        if not w or visited>1200 or depth>32 or not w:IsVisible() or w:GetOpacity()<=.01 then return end
+        if not w or visited>4096 or depth>32 or not w:IsVisible() or w:GetOpacity()<=.01 then return end
         local controller=w:GetController()
         -- Mail lists, mail text and similar lists: the native wheel/stick scroller.
         -- Collected parent first, so the innermost area comes last.
@@ -64,6 +51,16 @@ local function collectButtons(root,gameController)
             if area then scrolls[#scrolls+1]={control=controller,area=area} end
         end
         if Computer.collect(computer,w,controller,path,result) then return end
+        if controller and controller:IsA('TerminalMainLayoutWidgetController') then
+            local ret=controller:GetReturnButton()
+            if ret then
+                local dup=false
+                for _,ex in ipairs(result) do if ex.widget==ret then dup=true;break end end
+                if not dup then
+                    result[#result+1]={widget=ret,control=ret:GetController(),terminalReturn=true,key=path..'/terminal_return'}
+                end
+            end
+        end
         if controller and controller:IsA('KeypadDeviceController') then keypad=controller end
         local name=NameToString(w:GetName())
         local digit=keypad and (name=='Cancel' or name=='AuthorizeUser' or name:match('^%d$'))
@@ -76,6 +73,12 @@ local function collectButtons(root,gameController)
                 result[#result+1]={widget=target,control=controller,key=path..'/'..name}
             end
             return
+        elseif controller and controller:IsA('DeviceThumbnailWidgetControllerBase') then
+            local target=controller.targetWidget or w
+            if target and target:IsInteractive() then
+                result[#result+1]={widget=target,control=controller,thumbnail=true,key=path..'/'..name}
+            end
+            return
         end
         if w:IsA('inkCompoundWidget') then
             for i=0,w:GetNumChildren()-1 do walk(w:GetWidgetByIndex(i),keypad,depth+1,path..'/'..i) end
@@ -83,6 +86,7 @@ local function collectButtons(root,gameController)
     end
     walk(root,nil,0,'')
     Computer.addWindowClose(computer,result)
+    Computer.addMenuButtons(computer,result)
     return result,scrolls
 end
 local function usable(b)
@@ -90,6 +94,8 @@ local function usable(b)
     if b.computer then return Computer.usable(b) end
     if not b.widget:IsInteractive() then return false end
     if b.keypad then return b.keypad:CanHandleClickAction() end
+    if b.terminalReturn then return true end
+    if b.thumbnail then return b.control and b.control:GetAction()~=nil end
     return b.control:CanExecuteAction() and #b.control:GetActions()>0
 end
 local function rect(w)
@@ -164,101 +170,21 @@ local function glide(state,dt)
     g.v=g.v*math.exp(-GLIDE_DECAY*dt)
     if math.abs(g.v)<GLIDE_STOP or pos<=0 or pos>=1 then state.glide=nil end
 end
--- Fork: the outward normal tick() gives VRWorldTouchPointer (the authored face vector when the screen has one, else -Y).
-local function screenNormal(c,matrix)
-    local face=c.sceneWidgetProperties.faceVector
-    local normal
-    if c.sceneWidgetProperties.useCustomFaceVector then
-        normal=Vector4.new(matrix.X.x*face.x+matrix.Y.x*face.y+matrix.Z.x*face.z,
-            matrix.X.y*face.x+matrix.Y.y*face.y+matrix.Z.y*face.z,
-            matrix.X.z*face.x+matrix.Y.z*face.y+matrix.Z.z*face.z,0)
-    else normal=Vector4.new(-matrix.Y.x,-matrix.Y.y,-matrix.Y.z,0) end
-    local n=math.sqrt(normal.x^2+normal.y^2+normal.z^2)
-    if n<=.001 then return nil end
-    return Vector4.new(normal.x/n,normal.y/n,normal.z/n,0)
-end
--- The device the game itself is offering (the look-at object), when the list did not take its screen: whether its
--- controller is in the native world-screen list at all, and what its screen component says. Diagnostics only.
-local function probeLookAt(listed)
-    local p=Game.GetPlayer();if not p then return end
-    local ok,obj=pcall(function() return Game.GetTargetingSystem():GetLookAtObject(p,false,false) end)
-    if not ok or not obj or not obj:IsA('Device') then return end
-    local hash=tostring(obj:GetEntityID().hash)
-    if listed[hash] then return end
-    local world=Game.VRInkWorldControllers()
-    local mine=0
-    for i=1,#world do
-        local c=world[i]
-        if c then
-            local o=c:GetOwnerEntity()
-            if o and tostring(o:GetEntityID().hash)==hash then mine=mine+1 end
-        end
-    end
-    local view=VRViewWorldPos()
-    -- Against the 15 m owner reach of world_touch_sources.lua, not in metres: a moving lift would print a line a metre.
-    local o=obj:GetWorldPosition()
-    local origin=(o.x-view.x)^2+(o.y-view.y)^2+(o.z-view.z)^2<15*15 and 'within' or 'beyond'
-    for _,component in ipairs(Game.VREntityComponents(obj)) do
-        if component:IsA('WorldWidgetComponent') then
-            local ctrl=component:GetGameController()
-            local owner=ctrl and ctrl:GetOwnerEntity()
-            local centre=component:GetLocalToWorld().W
-            local d2=(centre.x-view.x)^2+(centre.y-view.y)^2+(centre.z-view.z)^2
-            diag('lookat/'..hash..'/'..NameToString(component:GetName()),string.format(
-                'look-at %s %s/%s not listed: origin %s 15 m of the eyes, enabled=%s interactable=%s centre %s, widget=%s '
-                ..'controller=%s (owner %s); %d controller(s) of this object in the native world-screen list',
-                NameToString(obj:GetClassName()),hash,NameToString(component:GetName()),origin,tostring(component:IsEnabled()),
-                tostring(component.sceneWidgetProperties.isInteractable),d2<2.25 and 'within 1.5 m' or 'beyond 1.5 m',
-                tostring(component:GetWidget()~=nil),ctrl and NameToString(ctrl:GetClassName()) or 'none',
-                owner and (tostring(owner:GetEntityID().hash)==hash and 'this object' or NameToString(owner:GetClassName())) or 'none',
-                mine))
-        end
-    end
-end
 local function discover()
     components={}
-    local listedOwners={}
     for _,source in ipairs(Sources.resolve(VRViewWorldPos())) do
-        listedOwners[source.owner]=true
-        local cls=diagOn and source.entity and NameToString(source.entity:GetClassName()) or '?'
         local component=source.component
         local root=component:GetWidget()
         local controller=component:GetGameController()
         if root and controller and controller:IsA('DeviceInkGameControllerBase') and visible(root) and not controller:IsInteractivityBlocked() then
             local buttons,scrolls=collectButtons(root,controller)
             if #buttons>0 or #scrolls>0 then components[#components+1]={component=component,root=root,controller=controller,buttons=buttons,
-                scrolls=scrolls,key=source.key,owner=source.owner,contact=source.dropPoint and Contact.dropPoint or nil,
-                bound=Face.binding(component)} end
-            if diagOn then
-                local names={}
-                for i,b in ipairs(buttons) do
-                    if i>8 then names[#names+1]='...';break end
-                    local ok,u=pcall(usable,b)
-                    names[#names+1]=tostring(b.key)..(ok and u and '' or ' (not usable)')
-                end
-                diag(source.key,string.format('screen %s %s (%s): %d button(s) %s, %d scroll area(s)',cls,source.key,
-                    NameToString(controller:GetClassName()),#buttons,table.concat(names,', '),#scrolls))
-            end
-        elseif diagOn then
-            diag(source.key,string.format('screen %s %s not used: widget=%s controller=%s visible=%s blocked=%s',cls,source.key,
-                tostring(root~=nil),controller and NameToString(controller:GetClassName()) or 'none',tostring(root~=nil and visible(root)),
-                tostring(controller~=nil and controller:IsA('DeviceInkGameControllerBase') and controller:IsInteractivityBlocked())))
+                scrolls=scrolls,key=source.key,owner=source.owner,contact=source.dropPoint and Contact.dropPoint or nil} end
         end
     end
-    if diagOn then
-        local ok,err=pcall(probeLookAt,listedOwners)
-        if not ok then diag('lookat-error','look-at probe failed: '..tostring(err)) end
-    end
 end
-local pressSeq=0
 local function activate(panel,b,hand)
-    pressSeq=pressSeq+1
-    if panel.controller:IsInteractivityBlocked() or not usable(b) then
-        diag('press'..pressSeq,string.format('press %d, %s finger on %s %s: refused (blocked=%s usable=%s)',pressSeq,HAND_NAME[hand],
-            panel.key,b.key,tostring(panel.controller:IsInteractivityBlocked()),tostring(usable(b))))
-        return false
-    end
-    diag('press'..pressSeq,string.format('press %d, %s finger on %s %s: sent',pressSeq,HAND_NAME[hand],panel.key,b.key))
+    if panel.controller:IsInteractivityBlocked() or not usable(b) then return false end
     local animate=b.control and b.control:IsA('DeviceButtonLogicControllerBase')
     if animate then b.control:TriggerOnPressAnimations() end
     if b.computer then
@@ -267,6 +193,14 @@ local function activate(panel,b,hand)
         -- Same per-key handler as OnMouseButtonReleased; retains digit limits,
         -- authorization, password checks, sounds and native door action callbacks.
         b.keypad:HandleButtonClicked(b.widget)
+    elseif b.thumbnail then
+        local action=b.control:GetAction()
+        if not action then return false end
+        panel.controller:ExecuteAction(action,Game.GetPlayer())
+    elseif b.terminalReturn then
+        local owner=panel.controller:GetOwnerEntity()
+        if not owner then return false end
+        owner:QueueEvent(RequestBreadCrumbBarUpdateEvent.new())
     else
         b.widget:CallCustomCallback('OnExecuteButtonAction')
     end
@@ -281,14 +215,10 @@ local function activate(panel,b,hand)
     return true
 end
 local function tick(dt,overlayOpen)
-    local okd,flag=false,0
-    if type(GetVRSharedSlot)=='function' then okd,flag=pcall(GetVRSharedSlot,DIAG_SLOT) end
-    diagOn=okd and (flag or 0)>.5
     local p=allowed(overlayOpen)
-    diag('gate',(p and type(VRWorldTouchPointer)=='function') and 'touch on' or 'touch off: a menu or overlay is open, or no player')
     if not p or type(VRWorldTouchPointer)~='function' then clear();return end
     local id=tostring(p:GetEntityID().hash)
-    if id~=playerID then clear();Sources.reset();Face.reset();playerID=id end
+    if id~=playerID then clear();Sources.reset();playerID=id end
     elapsed=elapsed+dt
     if elapsed>=.1 then elapsed=0;discover() end
     local chosen={}
@@ -297,19 +227,6 @@ local function tick(dt,overlayOpen)
         local c=panel.component
         if c:IsEnabled() and visible(panel.root) and not panel.controller:IsInteractivityBlocked() then
             local matrix=c:GetLocalToWorld();local centre=matrix.W
-            -- Fork: a screen drawn on a mesh (world_touch_face.lua) takes its glass's centre and outward normal once found,
-            -- and is probed for them meanwhile from within the wider reach of its component's origin.
-            local glass=panel.bound and Face.get(panel.key,matrix)
-            if panel.bound and Face.pending(panel.key) then
-                local ox,oy,oz=centre.x-view.x,centre.y-view.y,centre.z-view.z
-                local own=ox*ox+oy*oy+oz*oz<Face.REACH_SQ and type(VRMenuPointer)=='function' and screenNormal(c,matrix)
-                if own then
-                    SetVRDiagCapture(1)
-                    local ok,err=pcall(Face.probe,panel.key,panel.bound,c,matrix,view,own,dt,diag)
-                    if not ok then diag('face-error/'..panel.key,'face probe failed: '..tostring(err)) end
-                end
-            end
-            if glass then centre=glass.centre end
             local dx,dy,dz=centre.x-view.x,centre.y-view.y,centre.z-view.z
             if dx*dx+dy*dy+dz*dz<2.25 then
                 SetVRDiagCapture(1)
@@ -324,25 +241,13 @@ local function tick(dt,overlayOpen)
                 else normal=Vector4.new(-matrix.Y.x,-matrix.Y.y,-matrix.Y.z,0) end
                 local n=math.sqrt(normal.x^2+normal.y^2+normal.z^2)
                 if n>.001 then
-                    normal=glass and glass.normal or Vector4.new(normal.x/n,normal.y/n,normal.z/n,0)
+                    normal=Vector4.new(normal.x/n,normal.y/n,normal.z/n,0)
                     local samples=VRWorldTouchPointer(c,centre,normal)
                     for h=1,2 do
                         local sample=samples[h*2-1]
                         if sample and sample.w>.5 and (not chosen[h] or math.abs(sample.z)<math.abs(chosen[h].sample.z)) then
                             chosen[h]={sample=sample,point=samples[h*2],panel=panel,button=hit(panel.buttons,sample.x,sample.y)}
                         end
-                    end
-                    if diagOn then
-                        -- Centimetres in front of the glass (negative = behind it) and the button under each finger;
-                        -- "none" = the pointer found no contact within reach of that finger.
-                        local function finger(h)
-                            local s=samples[h*2-1]
-                            if not s or s.w<=.5 then return 'none' end
-                            local b=hit(panel.buttons,s.x,s.y)
-                            return string.format('%.0f cm over %s',s.z*100,b and b.key or 'blank glass')
-                        end
-                        diag('near/'..panel.key,#samples==0 and string.format('screen %s in reach: the pointer answers nothing',panel.key)
-                            or string.format('screen %s in reach: left %s | right %s',panel.key,finger(1),finger(2)))
                     end
                 end
             end
@@ -404,9 +309,6 @@ local function tick(dt,overlayOpen)
         end
         if c then M.hands[h]={x=c.sample.x,y=c.sample.y,d=c.sample.z,button=b and b.key or nil,armed=state.armed,down=state.down,
             drag=drag and (drag.moved and 'drag' or 'touch') or nil,glide=state.glide and state.glide.v or nil} end
-        -- Armed = the finger came from 2.5 cm or more in front; down = it has crossed the 4 mm press line.
-        diag('hand'..h,c and string.format('%s finger: screen %s button %s armed=%s down=%s',HAND_NAME[h],c.panel.key,
-            b and b.key or 'none',tostring(state.armed),tostring(state.down)) or HAND_NAME[h]..' finger: no screen')
         if press then
             activate(c.panel,b,h)
             -- Two fingers landing together on the same button are one click.
@@ -420,7 +322,7 @@ end
 function M.tick(dt,overlayOpen)
     local ok,err=pcall(tick,math.max(tonumber(dt) or 0,0),overlayOpen)
     M.error=not ok and tostring(err) or nil
-    if not ok then M.lastError=tostring(err);M.errors=(M.errors or 0)+1;clear();diag('error','error, touch stood down: '..M.lastError) end
+    if not ok then M.lastError=tostring(err);M.errors=(M.errors or 0)+1;clear() end
 end
 function M.shutdown() clear();playerID=nil;elapsed=0 end
 return M

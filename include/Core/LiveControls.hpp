@@ -27,20 +27,17 @@ struct LiveControls {
     volatile int xrHudPanel = 1;
     volatile float xrHudFollowDeg = 60.0f;
     volatile int xrInteractionPanel = 1;
-    // Fork: a dialogue's answers on the left wrist (CyberpunkVRPort_Menu/modules/dialog_wrist.lua); 0: the game's list
-    // in front as before. F10 > HUD > INTERACTIONS / DIALOGS, xr_dialog_wrist.
-    volatile int xrDialogWrist = 1;
     volatile float xrInteractionFollowDeg = 0.0f; // 0 = head-locked
     volatile float xrLootFollowDeg = 0.0f;
     volatile float xrInteractionDistance = 2.0f;
     volatile float xrInteractionFov = 75.0f;
-    volatile float xrHudFov = 65.4f;
+    volatile float xrHudFov = 70.0f;
     volatile float xrHudDistance = 1.5f;
     volatile int xrHudFollowMode = 0; // 0=head cone, 1=physical body
     volatile int xrHudStereoDepth = 1; // 0=same angular position for both eyes
     volatile float xrHudBrightness = 1.0f;
     volatile float xrHudShadow = 1.0f;
-    volatile float xrHudGlow = 1.0f;
+    volatile float xrHudGlow = 0.0f;
     volatile int xr3DofMovement;
     // 1 = this is still the first launch, i.e. the shipped UserSettings.json has not been
     // installed yet. ApplyFirstLaunchGameSettings CLEARS it to 0 once it has, so a player's own
@@ -65,10 +62,9 @@ struct LiveControls {
     volatile float xrSnapTurnAngleDeg; // degrees per snap pulse
     volatile int xrMovementSource;  // 0 = Game, 1 = HMD, 2 = LeftHand, 3 = RightHand
     volatile int xrMovementSpeedMode = 0; // 0=current fixed speed, 1=analog on foot
-    // xr_sprint_mode: 0 (default) the left stick held at the stop sprints, 1 a click of the left stick sprints until
-    // the stick is let go, 2 a push of the right stick to the stop forward does the same in place of the click, and a
-    // second quick push dashes (Hooks/XInput.cpp, the sprint gesture)
-    volatile int xrSprintMode = 0;
+    // xr_sprint_mode: 0 the left stick held at the stop sprints, 1 (default) a click of the left stick sprints until
+    // the stick is let go (Hooks/XInput.cpp, the sprint gesture)
+    volatile int xrSprintMode = 1;
     volatile float xrLeftStickDeadzone = .15f;
     volatile float xrRightStickDeadzone = .15f;
     volatile float xrMaxInputThreshold = .90f;
@@ -93,6 +89,8 @@ struct LiveControls {
     volatile float xrVehHeadOffsetX;
     volatile float xrVehHeadOffsetY;
     volatile float xrVehHeadOffsetZ;
+    // ON A MOTORCYCLE its own trio, used INSTEAD of the car's while a bike is mounted: the rider sits higher and
+    // further forward than a driver, so the car's correction is the wrong one there. 0 by default.
     volatile float xrBikeHeadOffsetX;
     volatile float xrBikeHeadOffsetY;
     volatile float xrBikeHeadOffsetZ;
@@ -134,64 +132,29 @@ struct LiveControls {
     volatile int xrLeftHandedBindings = 2;
     volatile int xrLadderAutoFinish = 1;
     volatile float xrLadderFinishDistance = 1.0f;
-    // X and A swapped on the physical controllers, gameplay and on foot only. See the block in
-    // src/Hooks/XInput.cpp for what it does not touch and why. 0 off; 1 always; 2 (default) only while the game shows
-    // an interaction's or a dialogue's choices -- else A jumps and X reloads.
-    volatile int xrSwapXA = 2;
-    // Both hands flicked up from the belly to the shoulders = Jump, so the gesture costs no thumb.
-    // See mods/cet/CyberpunkVRPort_Jump/init.lua for what separates it from the other hands-go-up
-    // gestures this port has.
-    volatile int xrJumpGesture = 1;
-    // HOW HIGH THE HANDS MUST FINISH for the jump flick to count, metres relative to the eyes
-    // (negative = below the eyes). The Jump module's END_ABOVE. Toward 0 = must reach higher = harder
-    // to fire. The rise, parallelism and continuity are what actually say "hop"; this is a sanity
-    // bound. Published to the CET side on vrshared::kJumpGestureHeight.
-    volatile float xrJumpGestureHeight = -0.30f;
-    // HOW FAST THE HANDS MUST GO for the flick to count, m/s of the slower hand at its peak: the swing for
-    // momentum, not a plain raise of both hands. Published to the CET side on vrshared::kJumpGestureSpeed.
-    volatile float xrJumpGestureSpeed = 1.5f;
-    // HAND INTERACTION (Hooks/HandInteract.cpp, mods/cet/CyberpunkVRPort_Interact): the look-at ray leaves the
-    // pointing hand, so what the hand points at is what the game offers; a touch presses a device, a squeeze of
-    // the grip takes an item. The axis is the palm bone's finger axis on this rig (0..5 = +X,-X,+Y,-Y,+Z,-Z; -X
-    // confirmed in the headset), the hold how long an acquired target survives a ray miss.
-    volatile int xrHandInteract = 1;
-    volatile int xrHandInteractAxis = 1;
-    volatile int xrHandTargetHoldMs = 350;
     // 1 (default) = the right grip held and swept straight down opens or closes the VR menu (never while that
     // hand holds the steering wheel). 0 = only L3 + R3 does.
     volatile int xrMenuGesture = 1;
-    // Master switch (xr_vr_interface, 1 = on): the SAO menu, shops and storage in VR. 0 = none of them open and the
-    // game's own flat menus take their place; F10 stays. Keeps the individual gesture preferences.
+    // Master switches preserve individual gesture, collision and grab preferences.
     volatile int xrVrInterface = 1;
-    // PHYSICS HANDS master switch (xr_hand_physics, Natives/PhysHands.cpp + CyberpunkVRPort_HandCollision): each hand a
-    // PhysX body that stops at the world, pushes and takes things. Fork: 0 (off) by default; keeps the switches below.
-    volatile int xrHandPhysics = 0;
+    volatile int xrHandPhysics = 1;
+    // 1 (default) = holding Y opens the port's weapon wheel in front of the body and the game keeps running; a
+    // tap is still the game's next weapon. 0 = the game's own wheel (it slows time). Hooks/WeaponWheelHold.hpp.
+    volatile int xrVrWeaponWheel = 1;
     // 1 (default) = hands and arms stop at the body, each other and the world, in CyberpunkVRPort_HandCollision.
     volatile int xrHandCollision = 1;
     // 1 (default) = ...at the body and each other in a vehicle too. Only moves arm targets, so it cannot move the car.
     volatile int xrHandCollisionVehicle = 1;
     // 1 (default) = an empty hand clear of the body shoves loose objects, by capsules in the player's template.
     volatile int xrHandPush = 1;
+    volatile int xrFingerContact = 0;   // unused: the fingers no longer stop at surfaces (VrMenu.cpp, bit 16)
     volatile int xrPropGrab = 1;
     // 1 = the collision view: capsules, PhysX shapes and rays drawn in the world. Never saved on: it costs frames.
     volatile int xrDebugView = 0;
     volatile int xrCarryPicture = 1;          // a carried thing is drawn on the hand, its body following
     volatile float xrCarryLead = 0.03f;       // s a carried thing is put ahead of the hand
     volatile float xrContactMargin = 0.01f;   // m kept from a surface, because the collision is smaller than the mesh
-    // Fork: m/s a hand's body must be stopped by for its controller to tap (xr_contact_haptic_speed). 0.05 is the least
-    // the physics calls a touch, so every touch is felt; 0 = no tap.
-    volatile float xrContactHapticSpeed = 0.05f;
-    // 1 (default) = holding Y opens the port's weapon wheel in front of the body and the game keeps running; a
-    // tap is still the game's next weapon. 0 = the game's own wheel (it slows time). Hooks/WeaponWheelHold.hpp.
-    volatile int xrVrWeaponWheel = 1;
-    // STEERING WHEEL GRABBING in a car. 1 (default) = natural grab: anywhere on the rim, the hand kept where it took
-    // hold and riding the cabin wheel (Anim/WheelGrab.cpp RimGrabMode). 0 = fixed hand location: a grab at the animated
-    // hand gives the arm to the driving animation, the hand where the game holds the wheel. Bikes always grab fixed.
     volatile int xrWheelAnywhere = 1;
-    // A MOTORCYCLE'S TWIST GRIP (Anim/BikeThrottle.hpp): 1 (default) = the right hand on the bars rolled back opens the
-    // throttle, the higher of it and the trigger. Full throttle at xrBikeThrottleFullDeg of roll (15..60, default 30).
-    volatile int xrBikeTwistThrottle = 1;
-    volatile float xrBikeThrottleFullDeg = 30.0f;
 };
 
 extern LiveControls g_liveControls;

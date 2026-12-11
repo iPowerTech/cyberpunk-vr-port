@@ -33,4 +33,3 @@ const Fsr3DilateOutputs* Fsr3Dilate_Run(ID3D12GraphicsCommandList* cmdList, int 
                                                  float motionVectorScaleY, bool invertedDepth);
 
 void Fsr3Dilate_Shutdown();
-

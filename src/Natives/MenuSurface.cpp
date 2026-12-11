@@ -1,3 +1,4 @@
+#if !CVR_RUST_VRIK   // the Rust build compiles nothing of this file: what it defined is Rust's
 // Dedicated native ink surfaces. The engine still renders the menu's world geometry with
 // each eye's scene depth. Only its UI allocation changes: no shared-atlas slot or coverage LOD.
 #include "Natives/MenuSurface.hpp"
@@ -19,11 +20,24 @@
 #include <unordered_map>
 #include <vector>
 
+#if !CVR_RUST_VRIK
 extern void Log(const char*,...);
-extern volatile int g_verboseLog;   // F10 Diagnostics "Verbose log"
+#endif
 // Allocations, native updates, readiness polls, armed polls, recorded writes,
 // submitted producer fences, completed surfaces, currently retained surfaces.
+#if CVR_RUST_VRIK
+// Defined in Rust: rust/crates/cvr-render/src/render_moved_exports.rs.
+#else
 extern "C" __declspec(dllexport) std::atomic<uint64_t> CyberpunkVR_MenuSurfaceStats[8]{};
+#endif
+#if CVR_RUST_VRIK
+// The surfaces, the two hooks, the readiness watch and VRMenuSurfaceReady are
+// rust/crates/cvr-rig/src/vrik/menu_surface.rs; the counters above, the registration and the names the command-list
+// hooks call stay.
+#if !CVR_RUST_VRIK   // registered from rust/crates/cvr-render/src/hook_table.rs
+CVR_HOOK("MenuSurface",::cvr::hooks::Stage::Boot,83,cvr_hook_menu_surface_install);
+#endif
+#else
 namespace cvr::menu_surface {
 namespace {
 using namespace RED4ext;
@@ -55,9 +69,7 @@ Handle<WorldWidgetComponent> Component(void* entry) {
     if(!wrapper)return {};
     auto component=At<WeakHandle<WorldWidgetComponent>>(wrapper.GetPtr(),8).Lock();
     // The VR menu's screens, and the VR lobby's terminal (mods/cet/CyberpunkVRPort_Lobby modules/terminal.lua).
-    // Fork: and the dialogue's screen on the left wrist, a component of the player (tools/ent/add_wrist_screen.py).
-    if(!component || (component->name!=CName("vrp_menu_ui") && component->name!=CName("vrp_lobby_ui") &&
-                      component->name!=CName("vrp_wrist_ui")) ||
+    if(!component || (component->name!=CName("vrp_menu_ui") && component->name!=CName("vrp_lobby_ui")) ||
        !component->GetType()->IsA(CRTTISystem::Get()->GetClass("WorldWidgetComponent")))return {};
     return component;
 }
@@ -140,7 +152,7 @@ bool Create(Surface& s,const std::array<uint32_t,2>& size) {
     reinterpret_cast<CreateFn>(base+0x5EA8A4)(&s.texture,&d);
     if(!s.texture)return false;
     ++CyberpunkVR_MenuSurfaceStats[0];
-    if(g_verboseLog)Log("[menu-surface] native target %ux%u component=%p texture=%p\n",size[0],size[1],
+    Log("[menu-surface] native target %ux%u component=%p texture=%p\n",size[0],size[1],
         s.component.Lock().GetPtr(),s.texture.GetPtr());
     return true;
 }
@@ -339,3 +351,5 @@ void VRMenuSurfaceReady(RED4ext::IScriptable*,RED4ext::CStackFrame* stack,bool* 
     const bool ready=cvr::menu_surface::Ready(component,root);
     if(out)*out=ready;
 }
+#endif
+#endif

@@ -24,3 +24,5 @@ bool Fsr3Extrapolate_Init(ID3D12Device* device);
 bool Fsr3Extrapolate_Run(ID3D12GraphicsCommandList* list, ID3D12Resource* color, ID3D12Resource* motion,
                          ID3D12Resource* output, int displayWidth, int displayHeight, int renderWidth,
                          int renderHeight, float factor);
+
+void Fsr3Extrapolate_Shutdown();

@@ -1,3 +1,4 @@
+#if !CVR_RUST_VRIK   // the Rust build compiles nothing of this file: what it defined is Rust's
 // The prompts' buttons (include/Hooks/PromptButtons.hpp): the part of the controller icon atlas the game wants to
 // show, mapped onto the physical button that produces that pad button through the port's XInput merge, and the
 // native that hands it to the game's UI scripts (mods/redscript/CyberpunkVRPort_Prompts).
@@ -21,18 +22,24 @@
 #include <mutex>
 #include <set>
 
+#if !CVR_RUST_VRIK
 extern "C" __declspec(dllexport) int32_t CyberpunkVR_VehicleDialogConfirmOnA;   // src/Hooks/XInput.cpp
+#endif
 
+#if CVR_RUST_VRIK
+// The icon lookup, the refresh and VRPromptPart are rust/crates/cvr-rig/src/vrik/input_prompts.rs; the registration
+// stays (the refresh's game state is rust/crates/cvr-ffi/src/plugin.rs's).
+#if !CVR_RUST_VRIK   // registered from rust/crates/cvr-render/src/hook_table.rs
+CVR_HOOK("PromptIcons", ::cvr::hooks::Stage::Boot, 84, cvr_hook_prompt_icons_install);
+#endif
+#else
 namespace cvr::input {
 
 PromptLayout CurrentPromptLayout() {
     PromptLayout layout;
     const auto seat = VehicleButtonPolicy(g_isInVehicle, g_vehicleState.load(std::memory_order_relaxed));
-    // The seat's mirrored prompts are for a layout where a held X leaves the car. This fork's leaves on a held B
-    // (Hooks/VehicleButtons.hpp exitHold) and keeps X the horn, so its prompts name the buttons as they are.
-    layout.vehicle = seat.confirmOnA && seat.exitHold == 0x4000 && CyberpunkVR_VehicleDialogConfirmOnA != 0;
+    layout.vehicle = seat.confirmOnA && seat.exitOnX && CyberpunkVR_VehicleDialogConfirmOnA != 0;
     layout.leftHanded = g_liveControls.xrLeftHanded != 0;
-    layout.swapXA = SwapXAActive();
     layout.bindings = g_liveControls.xrLeftHandedBindings;
     return layout;
 }
@@ -51,10 +58,6 @@ std::string PromptPart(std::string_view part, const PromptLayout& layout) {
     if (layout.vehicle) {
         if (base == "x") physical = "a";        // DialogConfirm / Choice1: A mirrors X while seated
         else if (base == "b") physical = "x";   // ExitVehicle: a held X becomes B
-    } else if (layout.swapXA) {
-        // On foot the merge swaps the two (src/Hooks/XInput.cpp): Interact and Reload are the A button, Jump is X.
-        if (base == "x") physical = "a";
-        else if (base == "a") physical = "x";
     }
     std::string out(physical);
     out += state;
@@ -80,7 +83,7 @@ char __fastcall IconLookup_(void* mapping, void* key, uint8_t* out, int device) 
     const int kind = device ? device : *reinterpret_cast<const int32_t*>(static_cast<const uint8_t*>(mapping) + 504);
     if (kind == 1) return found;
     const PromptLayout layout = CurrentPromptLayout();
-    if (!layout.vehicle && !layout.leftHanded && !layout.swapXA) return found;
+    if (!layout.vehicle && !layout.leftHanded) return found;
     auto& part = *reinterpret_cast<RED4ext::CName*>(out + 24);
     const char* text = part.ToString();
     if (!text || !*text) return found;
@@ -92,8 +95,8 @@ char __fastcall IconLookup_(void* mapping, void* key, uint8_t* out, int device) 
         static std::set<std::string> logged;
         std::lock_guard lock(mutex);
         if (logged.size() < 64 && logged.insert(std::string(text) + ">" + mapped).second)
-            Log("[prompt-icon] %s -> %s (vehicle=%d left-handed=%d swap-xa=%d)\n", text, mapped.c_str(),
-                layout.vehicle, layout.leftHanded, layout.swapXA);
+            Log("[prompt-icon] %s -> %s (vehicle=%d left-handed=%d)\n", text, mapped.c_str(), layout.vehicle,
+                layout.leftHanded);
     }
     part = RED4ext::CName(mapped.c_str());
     return found;
@@ -137,11 +140,11 @@ bool UpdatePromptIcons(RED4ext::CGameApplication*) {
     // The layout the icons on screen were looked up with; a widget made later looks its key up itself.
     static PromptLayout shown;
     const PromptLayout now = CurrentPromptLayout();
-    if (now == shown) return false;
+    if (now.vehicle == shown.vehicle && now.leftHanded == shown.leftHanded && now.bindings == shown.bindings)
+        return false;
     if (RefreshPromptIcons()) {
         if (cvr::RuntimeDiagnosticsEnabled())
-            Log("[prompt-icon] refreshed (vehicle=%d left-handed=%d swap-xa=%d)\n", now.vehicle, now.leftHanded,
-                now.swapXA);
+            Log("[prompt-icon] refreshed (vehicle=%d left-handed=%d)\n", now.vehicle, now.leftHanded);
         shown = now;
     }
     return false;
@@ -161,3 +164,5 @@ void VRPromptPart(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, RED4ext::
     const std::string mapped = cvr::input::PromptPart(text, cvr::input::CurrentPromptLayout());
     if (mapped != text) *aOut = RED4ext::CName(mapped.c_str());
 }
+#endif
+#endif

@@ -138,7 +138,7 @@ local CFG = {
     -- The mod calls these black / green / FDE tan, but every element mesh carries its OWN material table
     -- under the same appearance name, so what an index looks like is a question for the eye: 02 reads
     -- yellow on the magazine pouch. Indexes kept, labels honest.
-    variant_names = { "01 dark", "02 khaki", "03 tan", "NCPD (наш)" },
+    variant_names = { "01 dark", "02 khaki", "03 tan", "NCPD (default)" },
     variant = 4,
     -- BUMP THIS WHEN THE LIST CHANGES. belt.cfg keeps the chosen index, which is right -- it is the
     -- player's choice -- but an index means nothing once the list under it has moved, and a file
@@ -351,20 +351,21 @@ local CFG = {
         ucbeltammo_shell1   = { -0.1476,  0.0782,  1.0463 },
         ucbeltammo_shell2   = { -0.1253,  0.0933,  1.0480 },
         ucbeltammo_shell3   = { -0.1029,  0.1084,  1.0496 },
-        ucbeltgrenade       = {  0.1431,  0.1178,  1.0797 },
-        ucbeltgrenade_flash = {  0.1251,  0.1098,  1.0810 },
-        ucbeltgrenade_incendiary = {  0.1371,  0.1138,  1.0890 },
-        ucbeltgrenade_biohazard = {  0.1351,  0.1218,  1.0890 },
-        ucbeltgrenade_smoke     = {  0.1411,  0.1098,  1.1050 },
-        ucbeltgrenade_recon     = {  0.1211,  0.1298,  1.0950 },
-        ucbeltgrenade_cutting   = {  0.1331,  0.1238,  1.0790 },
+        -- Grenades follow the front of the strap. The left-handed mesh mirrors X about the body.
+        ucbeltgrenade       = {  0.0761,  0.1538,  1.1047 },
+        ucbeltgrenade_flash = {  0.0581,  0.1458,  1.1060 },
+        ucbeltgrenade_incendiary = {  0.0701,  0.1498,  1.1140 },
+        ucbeltgrenade_biohazard = {  0.0681,  0.1578,  1.1140 },
+        ucbeltgrenade_smoke     = {  0.0741,  0.1458,  1.1300 },
+        ucbeltgrenade_recon     = {  0.0541,  0.1658,  1.1200 },
+        ucbeltgrenade_cutting   = {  0.0661,  0.1598,  1.1040 },
         -- The EMP -- the game calls it the sonic grenade, `w_explosives_009__sonic`. It rides the
         -- same pouch as the six before it, so it inherits their centre rather than getting a new
         -- one guessed at: its belt mesh was rebound with the recon's own bone matrices.
-        ucbeltgrenade_emp       = {  0.1211,  0.1218,  1.1030 },
+        ucbeltgrenade_emp       = {  0.0541,  0.1578,  1.1280 },
         -- Ozob's Nose sits where the flashbang sits -- its belt mesh was given that element's
         -- binding verbatim, so it inherits a seat that is already tuned.
-        ucbeltgrenade_ozob      = {  0.1251,  0.1118,  1.0970 },
+        ucbeltgrenade_ozob      = {  0.0581,  0.1478,  1.1220 },
     },
 
     -- The element the hand is reaching for lights up. OFF: this ran per frame in the session that
@@ -417,8 +418,7 @@ local CFG = {
     -- is drawn on top of it, so the grenade covered the fingers that hold it. Measured 2026-10-09 with
     -- the per-type props, right hand, no weapon, simulator screenshots: in the scene plane the grenade is
     -- drawn and the back of the hand covers it as it should; in the weapon plane it is drawn over the
-    -- hand. A grenade is only taken with no weapon in hand, so it starts in the scene plane, and follows
-    -- the player into the weapon plane if a weapon comes out in the other hand.
+    -- hand. A grenade in the support hand follows the plane of the drawn weapon.
     grenade_grab_plane = 0,
     -- THE RECORDED FINGER POSE, ON. It was switched off for a while on suspicion of a crash, and it was
     -- innocent: the fault was a plane check asking the held prop `GetItemID`, which is a weapon's
@@ -970,6 +970,7 @@ local S = {
     lit = nil,           -- what is lit right now, as a name, for the panel and the log only
     litOn = {},          -- host -> true for every host actually lit
     litHand = {},        -- side (0/1) -> the host THAT hand holds; two hands, two marks
+    grenadeHover = {},   -- cosmetic only; grip and holster arbitration read litHand
     litFrom = {},        -- host -> the appearance it wore before, for the no-twin fallback
     grab = { side = nil, slot = nil, host = nil, plane = nil, at = 0.0, was = {} },
     hlAcc = 0.0,
@@ -989,6 +990,18 @@ local S = {
     state = { grenade = false, weapon = false, inhand = false, tier = 0 },
     want = {},           -- name -> bool, what we last asked for
 }
+
+-- THE RUST BUILD RUNS THE BELT (rust/crates/cvr-ffi/src/mechanics/belt.rs with belt_grenade.rs and belt_flight.rs, bit 27
+-- of VRRustMechanics): the equip, the pieces and elements, the reach and the marks, the props and the grenade in the
+-- hand. It reads belt.cfg as loadCfg does and again when the overlay saves it; the overlay and the offset files stay
+-- here, and the reload's questions (S.api below) go to it. The reference build has no such native, and everything runs
+-- here. A field of S and not a local: this main chunk carries many locals already.
+function S.rust()
+    if S.rustOwned == nil then
+        S.rustOwned = type(VRRustMechanics) == "function" and math.floor(VRRustMechanics() / 134217728) % 2 == 1
+    end
+    return S.rustOwned
+end
 
 local memo = {}
 local startupClothing = require("startup_clothing").new()
@@ -1333,6 +1346,7 @@ local overlay = false
 local function clearGarmentCache()
     S.belt = nil
     S.beltHash = nil
+    S.beltMirrored = false
     S.comps = {}
     S.want = {}
     S.dumped = false
@@ -1344,7 +1358,7 @@ local function clearGarmentCache()
     S.beltComp = nil
     S.beltCompName = nil
     S.dressed = {}
-    S.litOn, S.litFrom, S.litHand = {}, {}, {}
+    S.litOn, S.litFrom, S.litHand, S.grenadeHover = {}, {}, {}, {}
     S.lit = nil
     S.toDress, S.settleAt, S.recheck = false, nil, nil
 end
@@ -1517,6 +1531,7 @@ local function beltComponents()
     pcall(function() obj = ts:GetItemInSlot(pl, slotID()) end)
     if obj == nil then
         S.belt, S.beltHash, S.comps = nil, nil, {}
+        S.beltMirrored = false
         return nil
     end
     S.belt = obj
@@ -1528,6 +1543,10 @@ local function beltComponents()
     local stale = (h ~= S.beltHash) or (entityHash(pl) ~= S.compsFor) or (next(S.comps) == nil)
         or (os.clock() - (S.recheck or 0.0)) > 5.0
     if not stale then return S.comps end
+
+    -- The garment meshes come from the equipped record, including when the
+    -- wardrobe manages it or the player has disabled forced appearance changes.
+    S.beltMirrored = ItemID.GetTDBID(obj:GetItemID()) == TweakDBID.new(LEFT_HANDED_BELT["Items.vrp_belt"])
 
     -- THE PLAYER'S OWN IDENTITY IS PART OF THE TEST. Loading another save destroys the player and
     -- builds a new one; every component in `S.comps` then belongs to the entity that is gone, while the
@@ -1699,8 +1718,6 @@ local function forceBeltAppearance(pl, ts)
     local now = nil
     pcall(function() now = tostring(o:GetCurrentAppearanceName().value) end)
     now = now or ""
-    -- What the belt wears, not what was asked: its elements are where its appearance put them.
-    S.beltMirrored = string.find(now, "_lh_&", 1, true) ~= nil
     local want = string.format("%s&%s&TPP", stem, body)
     if now == want then
         if S.appSaid ~= now then
@@ -1723,7 +1740,7 @@ local function forceBeltAppearance(pl, ts)
     end
     S.appAsked = w
     pcall(function() o:ScheduleAppearanceChange(CName.new(w)) end)
-    logDebug("belt appearance: было %s, прошу %s", now, w)
+    logDebug("belt appearance: was %s, requesting %s", now, w)
 end
 
 -- THE ITEM'S REAL ID, out of the player's own inventory.
@@ -2649,6 +2666,9 @@ local function litAppearanceFor(host, cur)
         if string.sub(name, -#LIT) == LIT then return name end
         return name .. LIT
     end
+    -- The flash garment asks for militech, which its mesh renders using its
+    -- default skin. Restore the garment's original CName when the hand leaves.
+    if host == "ucbeltgrenade_flash" and cur == "militech" then return "default_lit" end
     if ours(host) then return marked(cur) end
     local el = elementOn(host)
     if el ~= nil and el.hl ~= nil and el.hl ~= "" then
@@ -2886,6 +2906,13 @@ end
 local function propMesh(i, obj)
     local c = propS.mesh[i]
     if c ~= nil then return c end
+    -- On grenade props the skinned source precedes the plain mesh that is
+    -- actually drawn. Only the latter has the belt placement in world space.
+    if CFG.props[i].follow == "grenade" then
+        c = obj:FindComponentByName(CName.new("mag_mesh"))
+        propS.mesh[i] = c
+        return c
+    end
     pcall(function()
         for _, x in ipairs(Game.VREntityComponents(obj)) do
             if string.find(tostring(x:GetClassName()), "MeshComponent") then c = x return end
@@ -3218,8 +3245,8 @@ local function ensureGrenadeRecords()
             TweakDB:SetFlat(path .. ".entityName", CName.new(entity))
             TweakDB:SetFlat(path .. ".placementSlots", {
                 TweakDBID.new("AttachmentSlots.VRPortBelt6"),
-                TweakDBID.new("AttachmentSlots.WeaponLeft"),
-                TweakDBID.new("AttachmentSlots.WeaponRight"),
+                TweakDBID.new("AttachmentSlots.VRPortGrenadeLeft"),
+                TweakDBID.new("AttachmentSlots.VRPortGrenadeRight"),
             })
             TweakDB:Update(path)
         end)
@@ -3332,38 +3359,19 @@ end
 --
 -- Uncached, for the grenade grab: a grenade must never go into a hand slot a weapon is still in (see
 -- grenade.lua, the free-hand branch). playerPlane below is the cached reading of the same thing.
-local function weaponInHands(pl)
+local function weaponInHands(pl, side)
     local ts = transactions()
     if ts == nil or pl == nil then return nil end
-    -- OUR OWN PROPS DO NOT COUNT AS A WEAPON. The test above asks "is there an item in a hand slot",
-    -- and a grenade taken off the belt is exactly that -- so without this exclusion, putting one in an
-    -- empty hand would make this function answer RPl_Weapon and move the whole belt into the weapon
-    -- plane, on the strength of the very object whose plane it is being asked about. A loop, and one
-    -- that only appears once something of ours can be held.
-    -- WE KNOW WHAT WE PUT THERE, so nothing has to be asked of the object.
-    --
-    -- The first version of this read the item back -- GetItemID, then GetTDBID, then ToStringDEBUG --
-    -- to see whether the thing in the hand was ours. It crashed the game about a second after a
-    -- grenade went into the hand, twice, with an access violation reading 0x8 and 0x10: our prop is not
-    -- a weapon, and asking a weapon's question of it dereferences a null. A second, because this
-    -- function is cached for 0.2 s and the props tick reaches it a few frames later.
-    --
-    -- The bookkeeping answers the same question for free: `S.grab.slot` is the hand slot this module
-    -- filled, and there is never more than one.
+    -- Held props and pending flights use their own slots. Query weapon slots by presence only.
     local function realWeapon(slot)
-        -- NEITHER OF OUR TWO. `grab.slot` holds the prop the player is looking at; `grab.armSlot` holds
-        -- the live grenade waiting to be thrown, which is invisible and is not a weapon by any reading
-        -- -- but it IS an item in a hand slot, and this function's whole test is that.
-        if S.grab.slot == slot then return false end
-        if S.grab.armSlots ~= nil and S.grab.armSlots[slot] then return false end
         local o = ts:GetItemInSlot(pl, TweakDBID.new(slot))
         return IsDefined(o)
     end
-    local armed = false
-    pcall(function()
-        armed = realWeapon("AttachmentSlots.WeaponRight") or realWeapon("AttachmentSlots.WeaponLeft")
+    local ok, armed = pcall(function()
+        if side ~= nil then return realWeapon(side == 0 and "AttachmentSlots.WeaponLeft" or "AttachmentSlots.WeaponRight") end
+        return realWeapon("AttachmentSlots.WeaponRight") or realWeapon("AttachmentSlots.WeaponLeft")
     end)
-    return armed
+    if ok then return armed end
 end
 
 local function playerPlane(pl, now)
@@ -3664,7 +3672,7 @@ local GRENADE = (function()
     m.setup({
         CFG = CFG, S = S, log = log,
         propItem = propItem, propAllowSlot = propAllowSlot, playerPlane = playerPlane,
-        weaponInHands = weaponInHands,
+        weaponInHands = weaponInHands, leftHanded = leftHanded,
         activeGrenade = activeGrenadeName,
         eulerQuat = eulerQuat, transactions = transactions,
     })
@@ -3809,27 +3817,23 @@ local function markReach()
 end
 
 local function updateHighlight(dt)
-    if not CFG.highlight then
-        if S.lit ~= nil then S.litHand[0], S.litHand[1] = nil, nil applyLit({}) end
+    local hx, hy, hz, qi, qj, qk, qr
+    if CFG.highlight then
+        S.hlAcc = S.hlAcc + (dt or 0.016)
+        if S.hlAcc < 1.0 / math.max(1.0, CFG.highlight_rate_hz) then return end
+        S.hlAcc = 0.0
+        if CFG.probe_devices then S.probeCount = reassertDevices() end
+        if next(S.comps) and type(VRPalmModelPos) == "function" then
+            hx, hy, hz, qi, qj, qk, qr = hipsModelFrame()
+        end
+    end
+    if hx == nil then
+        S.grenadeHover[0], S.grenadeHover[1] = nil, nil
+        S.litHand[0], S.litHand[1] = nil, nil
+        S.ringAt[0], S.ringAt[1] = nil, nil
+        if next(S.litOn) then applyLit({}) end
         return
     end
-    S.hlAcc = S.hlAcc + (dt or 0.016)
-    local period = 1.0 / math.max(1.0, CFG.highlight_rate_hz)
-    if S.hlAcc < period then return end
-    S.hlAcc = 0.0
-
-    if CFG.probe_devices then
-        S.probeCount = reassertDevices()
-    end
-
-    if next(S.comps) == nil then
-        if S.lit ~= nil then S.litHand[0], S.litHand[1] = nil, nil applyLit({}) end
-        return
-    end
-    if type(VRPalmModelPos) ~= "function" then return end
-
-    local hx, hy, hz, qi, qj, qk, qr = hipsModelFrame()
-    if hx == nil then return end
 
     -- EACH HAND KEEPS ITS OWN ELEMENT. The two are resolved independently and the results are unioned,
     -- so reaching for a grenade with one hand and a magazine with the other lights both.
@@ -3837,18 +3841,15 @@ local function updateHighlight(dt)
     local leave = enter + (CFG.highlight_release_m or 0.03)
     local nearest = nil
     local targets = nil
-    -- WITH A WEAPON IN HAND THE GRENADES ARE NOT ON OFFER. A lit holder is what lets a grip take one
-    -- (grenade.lua starts a grab only at the holder this hand has lit), and a grenade put into the hand
-    -- slot the gun is in pushed the gun out of the slot behind the equipment system's back: the hand was
-    -- left in the pistol grip with nothing in it and the holster could not draw again. So the holders
-    -- simply do not light until the weapon is put away.
+    -- Occupied hands can highlight the garment, but only a free hand can grab.
     local plNow = Game.GetPlayer()
-    local noGrenades = plNow ~= nil and playerPlane(plNow, os.clock()) == 2
+    local weaponDrawn = plNow ~= nil and playerPlane(plNow, os.clock()) == 2
     local litBefore = { [0] = S.litHand[0], [1] = S.litHand[1] }
 
     for side = 0, 1 do
         local p = palmPoint(side)
         if p ~= nil then
+            local noGrenades = weaponDrawn and weaponInHands(plNow, side) ~= false
             -- Both hands test the same components in the same hips frame.
             -- Read their enabled state and centres once per highlight tick,
             -- lazily after a valid palm. The snapshot contains only names and
@@ -3858,7 +3859,6 @@ local function updateHighlight(dt)
                 for host, comp in pairs(S.comps) do
                     local ex, ey, ez = elementCentre(host)
                     local eligible = ex ~= nil and markable(host)
-                        and not (noGrenades and string.find(host, "ucbeltgrenade", 1, true) == 1)
                     local on = nil
                     if eligible or PERFORMANCE.legacyHighlightScan then
                         local okE, v = pcall(isEnabled, comp)
@@ -3868,30 +3868,41 @@ local function updateHighlight(dt)
                         local ax, ay, az = toHipsFrame(ex, ey, ez)
                         local wx, wy, wz = qrot(qi, qj, qk, qr, ax, ay, az)
                         targets[#targets + 1] = {host = host, x = hx + wx, y = hy + wy, z = hz + wz,
-                                                 ax = ax, ay = ay, az = az}
+                                                 ax = ax, ay = ay, az = az,
+                                                 grenade = string.sub(host, 1, 13) == "ucbeltgrenade"}
                     end
                 end
             end
             local best, bestD = nil, nil
+            local hover, hoverD = nil, nil
+            local held, heldGrenadeD = S.litHand[side], nil
             for _, target in ipairs(targets) do
                 local dx, dy, dz = target.x - p.x, target.y - p.y, target.z - p.z
                 local d = math.sqrt(dx * dx + dy * dy + dz * dz)
-                if bestD == nil or d < bestD then best, bestD = target.host, d end
+                if target.grenade then
+                    if target.host == held then heldGrenadeD = d end
+                    local radius = S.grenadeHover[side] == target.host and leave or enter
+                    if d <= radius and (hoverD == nil or d < hoverD) then hover, hoverD = target.host, d end
+                end
+                if not (noGrenades and target.grenade) and (bestD == nil or d < bestD) then
+                    best, bestD = target.host, d
+                end
             end
+            S.grenadeHover[side] = hover
             -- The row a piece belongs to is what the hand is really reaching for.
             if best ~= nil then best = OFFSET_GROUP[best] or best end
             -- Hysteresis is per hand: it holds what THIS hand already has until that one is left
             -- behind, which is what stops a mark flickering between two elements of equal distance.
-            local held = S.litHand[side]
-            -- ...and one this hand already had lit is let go of too: it is no longer a target, so the
-            -- hysteresis below would otherwise keep holding it whenever nothing else is within reach.
-            if noGrenades and held ~= nil and string.find(held, "ucbeltgrenade", 1, true) == 1 then
+            -- A different nearest pouch may already be outside its entry radius.
+            -- Release the old grenade by its own distance even in that case.
+            if held and string.sub(held, 1, 13) == "ucbeltgrenade"
+                and (noGrenades or heldGrenadeD == nil or heldGrenadeD > leave) then
                 S.litHand[side], held = nil, nil
             end
             -- A HOLSTERED WEAPON NEARER THAN THE GRENADE IS WHAT THE HAND REACHES FOR. The grenades ride the front
             -- of the belt on the drawing side, a hand-span from the pistol at the hip; a lit holder takes the grip
             -- (and the holster stands down for it), so a grenade that lit on the way to the pistol's grip took
-            -- the hand that was drawing. Nearer to the palm, the holster's weapon wins and no grenade lights for
+            -- the hand that was drawing. Nearer to the palm, the holster's weapon wins the grip for
             -- that hand (the holster's H.near: within its reach, nil when none).
             if best ~= nil and string.find(best, "ucbeltgrenade", 1, true) == 1 then
                 local okNear, holD = pcall(function()
@@ -3931,6 +3942,7 @@ local function updateHighlight(dt)
             S.hand = p
         else
             S.litHand[side] = nil
+            S.grenadeHover[side] = nil
             S.ringAt[side] = nil
         end
     end
@@ -3951,7 +3963,9 @@ local function updateHighlight(dt)
     local want = {}
     for side = 0, 1 do
         local h = S.litHand[side]
-        if h ~= nil then want[h] = true end
+        if h ~= nil and string.sub(h, 1, 13) ~= "ucbeltgrenade" then want[h] = true end
+        local hover = S.grenadeHover[side]
+        if hover ~= nil then want[hover] = true end
     end
     applyLit(want)
 end
@@ -4023,6 +4037,10 @@ local function upgradeHighlightRadiusCfg()
         CFG.highlight_radius_m, CFG.crouch_reach_scale, CFG.highlight_release_m)
 end
 
+-- THE RUST BUILD HOOKS THESE ITSELF (rust/crates/cvr-ffi/src/mechanics/game_hooks.rs, bit 1 of VRRustMechanics2).
+local function rustHooks()
+  return type(VRRustMechanics2) == 'function' and math.floor(VRRustMechanics2() / 2) % 2 == 1
+end
 registerForEvent("onInit", function()
     loadCfg()
     -- A migration is written back at once: belt.cfg was saved only when the overlay closed, so each one ran (and
@@ -4037,7 +4055,12 @@ registerForEvent("onInit", function()
     ensureGrenadeRecords()
     -- Player entity IDs can be reused across saves (the live player is 1ULL).
     -- Reset on the actual attach event as well as nil/player-change detection.
-    Observe("PlayerPuppet", "OnGameAttached", function() memoDrop() end)
+    if not rustHooks() then
+    Observe("PlayerPuppet", "OnGameAttached", function()
+        memoDrop()
+        if S.rust() then pcall(VRBeltAttached) end
+    end)
+    end
     S.ready = true
     logDebug("ready; item=%s slot=%s auto_equip=%s", CFG.variants[CFG.variant], CFG.slot, tostring(CFG.auto_equip))
 end)
@@ -4068,7 +4091,7 @@ local function dropIfPlayerChanged(pl, who)
     S.beltPartsFor = nil
     S.beltComp = nil
     S.beltCompName = nil
-    S.litOn, S.litFrom, S.litHand = {}, {}, {}
+    S.litOn, S.litFrom, S.litHand, S.grenadeHover = {}, {}, {}, {}
     S.lit = nil
     S.beltHash = nil
     memo.magByEnt = nil
@@ -4077,6 +4100,11 @@ end
 registerForEvent("onUpdate", function(dt)
     -- First, before any return: the once-a-frame caches (hipsModelFrame, palmPoint) hold for one tick at most.
     S.frame = (S.frame or 0) + 1
+    -- Rust runs the belt (see S.rust): only the overlay's offset files are written here.
+    if S.rust() then
+        writeOffsets(os.clock())
+        return
+    end
     if not S.ready or not CFG.enabled then return end
     -- The main menu and character creation have a player of their own, the menu world's puppet, and the
     -- belt is not worn there. Attaching to it crashed: a request superseded there had the item factory free the
@@ -4190,6 +4218,7 @@ registerForEvent("onDraw", function()
         ImGui.SetNextWindowPos(w * 0.21, h * 0.04, ImGuiCond.FirstUseEver)
         ImGui.SetNextWindowSize(w * 0.24, h * 0.91, ImGuiCond.FirstUseEver)
         ImGui.Begin("VR tactical belt")
+        if S.rust() then ImGui.Text("runs in Rust (mechanics/belt.rs): settings apply when the overlay closes") end
 
         CFG.enabled = ImGui.Checkbox("enabled", CFG.enabled)
         CFG.auto_equip = ImGui.Checkbox("keep it equipped", CFG.auto_equip)
@@ -4257,7 +4286,7 @@ registerForEvent("onDraw", function()
         ImGui.Text(string.format("   in hand: %s  slot %s  plane %s  parts %s",
             tostring(S.grab.host or "-"), tostring(S.grab.slot or "-"), tostring(S.grab.plane or "-"),
             S.grab.parts and tostring(#S.grab.parts) or "-"))
-        if ImGui.CollapsingHeader("как граната сидит в руке") then
+        if ImGui.CollapsingHeader("grenade hold pose") then
             -- WHOSE HOLD IS BEING EDITED, said out loud: these sliders move the type currently held and
             -- nothing else. With one shared set, every fix for one grenade broke another.
             local hk = S.grab.kind
@@ -4269,34 +4298,34 @@ registerForEvent("onDraw", function()
                                                   rx = g.rx or 0.0, ry = g.ry or 0.0, rz = g.rz or 0.0 }
                 end
             end
-            ImGui.Text(string.format("   правится: %s", hk or "общая (ничего в руке)"))
+            ImGui.Text(string.format("   editing: %s", hk or "default (nothing in hand)"))
             -- THE THING HAS TO BE IN THE HAND TO BE AIMED AT. Gripping puts it there and releasing
             -- takes it away, which is exactly wrong for tuning: the sliders are on the other side of
             -- the overlay and both hands are needed for them. These put it there and leave it.
-            if ImGui.Button("в правую руку") then
+            if ImGui.Button("right hand") then
                 if GRENADE then GRENADE.pin(1, grenadeElementShowing()) end
             end
             ImGui.SameLine()
-            if ImGui.Button("в левую") then
+            if ImGui.Button("left hand") then
                 if GRENADE then GRENADE.pin(0, grenadeElementShowing()) end
             end
             ImGui.SameLine()
-            if ImGui.Button("убрать") then
+            if ImGui.Button("unpin") then
                 if GRENADE then GRENADE.unpin() end
             end
-            ImGui.Text(string.format("   закреплена: %s   до чеки %s   тяга %s",
-                (GRENADE and GRENADE.pinned()) and "да" or "нет",
+            ImGui.Text(string.format("   pinned: %s   to pin %s   pull %s",
+                (GRENADE and GRENADE.pinned()) and "yes" or "no",
                 S.grab.pinDist and string.format("%.3f", S.grab.pinDist) or "-",
                 S.grab.pinPull and string.format("%.3f", S.grab.pinPull) or "-"))
-            ImGui.Text(string.format("   вдоль оси: %s м   скорость: %s м/с",
+            ImGui.Text(string.format("   along axis: %s m   speed: %s m/s",
                 S.grab.pinAlong and string.format("%.3f", S.grab.pinAlong) or "-",
                 S.grab.pinSpeed and string.format("%.2f", S.grab.pinSpeed) or "-"))
-            CFG.grenade_pin = ImGui.Checkbox("чека выдёргивается свободной рукой", CFG.grenade_pin)
-            CFG.grenade_pin_preview_m = ImGui.DragFloat("preview, м##pin",
+            CFG.grenade_pin = ImGui.Checkbox("pull pin with free hand", CFG.grenade_pin)
+            CFG.grenade_pin_preview_m = ImGui.DragFloat("preview, m##pin",
                 CFG.grenade_pin_preview_m, 0.005, 0.05, 0.50, "%.3f")
-            CFG.grenade_pin_grip_m = ImGui.DragFloat("захват, м##pin",
+            CFG.grenade_pin_grip_m = ImGui.DragFloat("grab, m##pin",
                 CFG.grenade_pin_grip_m, 0.005, 0.02, 0.40, "%.3f")
-            CFG.grenade_pin_slide_m = ImGui.DragFloat("выход чеки, м##pin",
+            CFG.grenade_pin_slide_m = ImGui.DragFloat("pin slide, m##pin",
                 CFG.grenade_pin_slide_m, 0.001, 0.000, 0.05, "%.4f")
             -- THE AXIS BELONGS TO THE TYPE IN THE HAND. Tuning it while holding an incendiary must not
             -- move the frag's, which is already right; the incendiary's pin came out the wrong way.
@@ -4309,44 +4338,44 @@ registerForEvent("onDraw", function()
                 end
                 pa = CFG.grenade_pin_axis_kind[kind]
             end
-            ImGui.Text(string.format("   направление выхода (куда едет чека) -- %s",
-                kind or "по умолчанию"))
-            pa.x = ImGui.DragFloat("выход x##pin", pa.x, 0.01, -1.0, 1.0, "%.3f")
-            pa.y = ImGui.DragFloat("выход y##pin", pa.y, 0.01, -1.0, 1.0, "%.3f")
-            pa.z = ImGui.DragFloat("выход z##pin", pa.z, 0.01, -1.0, 1.0, "%.3f")
+            ImGui.Text(string.format("   pin pull axis -- %s",
+                kind or "default"))
+            pa.x = ImGui.DragFloat("pull x##pin", pa.x, 0.01, -1.0, 1.0, "%.3f")
+            pa.y = ImGui.DragFloat("pull y##pin", pa.y, 0.01, -1.0, 1.0, "%.3f")
+            pa.z = ImGui.DragFloat("pull z##pin", pa.z, 0.01, -1.0, 1.0, "%.3f")
 
             ImGui.Separator()
-            ImGui.Text(string.format("   рычаг: %s",
+            ImGui.Text(string.format("   lever: %s",
                 S.grab.lever and string.format("%.2f", S.grab.lever) or "-"))
-            CFG.grenade_lever = ImGui.Checkbox("триггер прожимает рычаг", CFG.grenade_lever)
-            CFG.grenade_trigger_block = ImGui.Checkbox("не стрелять, пока граната в руке",
+            CFG.grenade_lever = ImGui.Checkbox("trigger presses spoon lever", CFG.grenade_lever)
+            CFG.grenade_trigger_block = ImGui.Checkbox("block firing while holding grenade",
                 CFG.grenade_trigger_block)
-            CFG.grenade_lever_speed = ImGui.DragFloat("скорость прожатия##lev",
+            CFG.grenade_lever_speed = ImGui.DragFloat("lever press speed##lev",
                 CFG.grenade_lever_speed, 0.5, 1.0, 30.0, "%.1f")
-            CFG.grenade_lever_open = ImGui.DragFloat("раскрытие рычага##lev",
+            CFG.grenade_lever_open = ImGui.DragFloat("lever release angle##lev",
                 CFG.grenade_lever_open, 0.05, -2.0, 0.0, "%.2f")
 
             ImGui.Separator()
-            ImGui.Text(string.format("   рука: %s м/с   пик: %s м/с",
+            ImGui.Text(string.format("   hand: %s m/s   peak: %s m/s",
                 S.grab.throwSpeed and string.format("%.2f", S.grab.throwSpeed) or "-",
                 S.grab.throwPeak and string.format("%.2f", S.grab.throwPeak) or "-"))
-            CFG.grenade_throw = ImGui.Checkbox("бросок: отпустить грип с выдернутой чекой", CFG.grenade_throw)
-            ImGui.Text("   1.0 = ровно как кисть,  3.5 = как кидает игра (19-25 м/с)")
-            CFG.grenade_throw_gain = ImGui.DragFloat("сила броска##thr",
+            CFG.grenade_throw = ImGui.Checkbox("throw: release grip with pin pulled", CFG.grenade_throw)
+            ImGui.Text("   1.0 = raw hand velocity,  3.5 = native throw speed (19-25 m/s)")
+            CFG.grenade_throw_gain = ImGui.DragFloat("throw gain##thr",
                 CFG.grenade_throw_gain, 0.05, 0.2, 5.0, "%.2f")
-            CFG.grenade_throw_min = ImGui.DragFloat("мин, м/с##thr",
+            CFG.grenade_throw_min = ImGui.DragFloat("min, m/s##thr",
                 CFG.grenade_throw_min, 0.1, 0.0, 10.0, "%.1f")
-            CFG.grenade_throw_max = ImGui.DragFloat("макс, м/с##thr",
+            CFG.grenade_throw_max = ImGui.DragFloat("max, m/s##thr",
                 CFG.grenade_throw_max, 0.5, 5.0, 60.0, "%.1f")
-            CFG.grenade_throw_window = ImGui.DragFloat("окно пика, с##thr",
+            CFG.grenade_throw_window = ImGui.DragFloat("peak window, s##thr",
                 CFG.grenade_throw_window, 0.01, 0.05, 0.60, "%.2f")
-            CFG.grenade_throw_consume = ImGui.Checkbox("списывать гранату из инвентаря",
+            CFG.grenade_throw_consume = ImGui.Checkbox("consume grenade from inventory",
                 CFG.grenade_throw_consume)
-            ImGui.Text(string.format("   гранат в инвентаре: %s",
+            ImGui.Text(string.format("   grenades in inventory: %s",
                 (S.state and S.state.gcount) and tostring(S.state.gcount) or "-"))
 
             ImGui.Separator()
-            CFG.grenade_sound = ImGui.Checkbox("звуки гранаты", CFG.grenade_sound)
+            CFG.grenade_sound = ImGui.Checkbox("grenade sounds", CFG.grenade_sound)
             -- Each name is playable on its own, so a candidate can be heard without doing the gesture
             -- that fires it -- which is the only way to tell a wrong name from a silent one.
             for _, k in ipairs({ "grab", "pin", "lever", "leverOff", "throw", "stow" }) do
@@ -4360,9 +4389,9 @@ registerForEvent("onDraw", function()
                     end)
                 end
             end
-            CFG.grenade_pin_pull_m = ImGui.DragFloat("рывок сверх упора, м##pin",
+            CFG.grenade_pin_pull_m = ImGui.DragFloat("pull past stop, m##pin",
                 CFG.grenade_pin_pull_m, 0.005, 0.01, 0.30, "%.3f")
-            CFG.grenade_pin_speed = ImGui.DragFloat("рывок, м/с##pin",
+            CFG.grenade_pin_speed = ImGui.DragFloat("pull speed, m/s##pin",
                 CFG.grenade_pin_speed, 0.05, 0.0, 6.0, "%.2f")
             -- WHERE the hand takes hold is not the same as WHERE the pin goes, and the two are easy to
             -- confuse: ring z only moves the hand's magnet higher. It does, and the labels now say so.
@@ -4376,22 +4405,22 @@ registerForEvent("onDraw", function()
                 end
                 po = CFG.grenade_pin_off_kind[kind]
             end
-            ImGui.Text(string.format("   точка хвата (где встаёт рука) -- %s", kind or "по умолчанию"))
-            po.x = ImGui.DragFloat("хват x##pin", po.x, 0.002, -0.10, 0.10, "%.4f")
-            po.y = ImGui.DragFloat("хват y##pin", po.y, 0.002, -0.10, 0.10, "%.4f")
-            po.z = ImGui.DragFloat("хват z##pin", po.z, 0.002, -0.10, 0.10, "%.4f")
+            ImGui.Text(string.format("   pin grab point -- %s", kind or "default"))
+            po.x = ImGui.DragFloat("grab x##pin", po.x, 0.002, -0.10, 0.10, "%.4f")
+            po.y = ImGui.DragFloat("grab y##pin", po.y, 0.002, -0.10, 0.10, "%.4f")
+            po.z = ImGui.DragFloat("grab z##pin", po.z, 0.002, -0.10, 0.10, "%.4f")
             -- The numbers have to be able to LEAVE the session: belt.cfg keeps them, but baking one
             -- into the defaults means reading it, and a slider position is not readable.
-            if ImGui.SmallButton("в лог##pin") then
-                log("pin %s  хват %.4f %.4f %.4f   выход %.3f %.3f %.3f",
+            if ImGui.SmallButton("log##pin") then
+                log("pin %s  grab %.4f %.4f %.4f   pull %.3f %.3f %.3f",
                     kind or "default", po.x or 0.0, po.y or 0.0, po.z or 0.0,
                     pa.x or 0.0, pa.y or 0.0, pa.z or 0.0)
             end
             ImGui.SameLine()
-            if ImGui.SmallButton("все в лог##pin") then
+            if ImGui.SmallButton("log all##pin") then
                 for k2, v2 in pairs(CFG.grenade_pin_off_kind or {}) do
                     local a2 = (CFG.grenade_pin_axis_kind or {})[k2] or CFG.grenade_pin_axis
-                    log("pin %s  хват %.4f %.4f %.4f   выход %.3f %.3f %.3f",
+                    log("pin %s  grab %.4f %.4f %.4f   pull %.3f %.3f %.3f",
                         k2, v2.x or 0.0, v2.y or 0.0, v2.z or 0.0,
                         a2.x or 0.0, a2.y or 0.0, a2.z or 0.0)
                 end
@@ -4408,7 +4437,7 @@ registerForEvent("onDraw", function()
                 o.x, o.y, o.z, o.rx, o.ry, o.rz = 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
             end
             ImGui.SameLine()
-            if ImGui.Button("в лог##gh") then
+            if ImGui.Button("log##gh") then
                 log("grenade_hold  %.4f %.4f %.4f   %.1f %.1f %.1f", o.x, o.y, o.z, o.rx, o.ry, o.rz)
             end
         end
@@ -4424,18 +4453,18 @@ registerForEvent("onDraw", function()
         for side = 0, 1 do
             local h = (S.handSide or {})[side]
             ImGui.Text(string.format("   %s: %s   %s m",
-                side == 1 and "правая" or "левая",
+                side == 1 and "right" or "left",
                 h and tostring(h.best or "-") or "-",
                 (h and h.d) and string.format("%.3f", h.d) or "-"))
         end
         CFG.highlight_radius_m = ImGui.DragFloat("radius##hl", CFG.highlight_radius_m, 0.005, 0.03, 0.40, "%.3f")
         CFG.crouch_reach_scale = ImGui.DragFloat("x crouched##hl", CFG.crouch_reach_scale or 1.2, 0.05, 1.0, 3.0, "%.2f")
 
-        ImGui.Text("точка на руке: костяшка среднего пальца + смещение в осях ладони (м)")
+        ImGui.Text("hand reference point: middle knuckle + palm-frame offset (m)")
         local ho = CFG.highlight_hand_off
-        ho.x = ImGui.DragFloat("поперёк ладони##hoff", ho.x or 0.0, 0.002, -0.20, 0.20, "%.3f")
-        ho.y = ImGui.DragFloat("вдоль пальцев##hoff", ho.y or 0.0, 0.002, -0.20, 0.20, "%.3f")
-        ho.z = ImGui.DragFloat("из ладони##hoff", ho.z or 0.0, 0.002, -0.20, 0.20, "%.3f")
+        ho.x = ImGui.DragFloat("across palm##hoff", ho.x or 0.0, 0.002, -0.20, 0.20, "%.3f")
+        ho.y = ImGui.DragFloat("along fingers##hoff", ho.y or 0.0, 0.002, -0.20, 0.20, "%.3f")
+        ho.z = ImGui.DragFloat("out of palm##hoff", ho.z or 0.0, 0.002, -0.20, 0.20, "%.3f")
         if ImGui.SmallButton("0##hoff") then ho.x, ho.y, ho.z = 0.0, 0.0, 0.0 end
 
         ImGui.Separator()
@@ -4463,11 +4492,11 @@ registerForEvent("onDraw", function()
         -- THE TABLE IN FORCE, not always the male one: the two bodies wear different meshes, so
         -- editing the wrong one looks like the panel doing nothing.
         local fem = (bodyTag() == "wa")
-        ImGui.Text(fem and "тело: женское (i1_016_wa_belt__police_eq)"
-                        or "тело: мужское (куски i1_016_ma_belt__police*)")
-        local aio = ImGui.Checkbox("пояс целиком (с подсумками)", beltAllInOne())
+        ImGui.Text(fem and "body: female (i1_016_wa_belt__police_eq)"
+                        or "body: male (pieces i1_016_ma_belt__police*)")
+        local aio = ImGui.Checkbox("full belt (with pouches)", beltAllInOne())
         if fem then CFG.belt_all_in_one_female = aio else CFG.belt_all_in_one = aio end
-        ImGui.Text("отдельные куски (галка = показать)")
+        ImGui.Text("individual pieces (check = show)")
         local bp = beltPieceTable()
         if type(bp) ~= "table" then
             bp = {}
@@ -4479,9 +4508,9 @@ registerForEvent("onDraw", function()
             bp[k] = ImGui.Checkbox(k .. "##piece", bp[k] == true)
             if bp[k] == true then shown = shown + 1 end
         end
-        ImGui.Text(string.format("   включено кусков: %d   компонентов найдено: %d",
+        ImGui.Text(string.format("   pieces enabled: %d   components found: %d",
             shown, (function() local n = 0 for _ in pairs(S.beltParts or {}) do n = n + 1 end return n end)()))
-        if ImGui.SmallButton("голый ремень##piece") then
+        if ImGui.SmallButton("bare strap##piece") then
             -- On the female body the pieces do not exist, so the bare belt there is the all-in-one
             -- with its pouches masked off, not a strap component.
             for _, k in ipairs(BELT_PIECES) do bp[k] = false end
@@ -4493,20 +4522,20 @@ registerForEvent("onDraw", function()
             end
         end
         ImGui.SameLine()
-        if ImGui.SmallButton("вернуть как было##piece") then
+        if ImGui.SmallButton("restore defaults##piece") then
             for _, k in ipairs(BELT_PIECES) do bp[k] = false end
             if fem then CFG.belt_all_in_one_female = true else CFG.belt_all_in_one = true end
         end
         ImGui.SameLine()
-        if ImGui.SmallButton("в лог##piece") then
+        if ImGui.SmallButton("log##piece") then
             local on = {}
             for _, k in ipairs(BELT_PIECES) do if bp[k] == true then on[#on + 1] = k end end
-            log("belt pieces: целиком=%s, куски [%s]", tostring(CFG.belt_all_in_one ~= false),
+            log("belt pieces: all_in_one=%s, pieces [%s]", tostring(CFG.belt_all_in_one ~= false),
                 table.concat(on, ","))
         end
 
         ImGui.Separator()
-        ImGui.Text("куски пояса (галка = спрятать)")
+        ImGui.Text("belt mesh chunks (check = hide)")
         local off = beltChunkTable()
         if type(off) ~= "table" then
             off = {}
@@ -4520,16 +4549,16 @@ registerForEvent("onDraw", function()
         for i = 0, 31 do
             if off[i + 1] ~= true then m = m + 2 ^ i end
         end
-        ImGui.Text(string.format("   маска: %.0f   действует на: %s", m,
+        ImGui.Text(string.format("   mask: %.0f   applies to: %s", m,
             tostring(S.beltCompName or "-")))
-        if ImGui.SmallButton("все видны##chunk") then
+        if ImGui.SmallButton("show all##chunk") then
             for i = 1, 32 do off[i] = false end
         end
         ImGui.SameLine()
-        if ImGui.SmallButton("в лог##chunk") then
+        if ImGui.SmallButton("log##chunk") then
             local hid = {}
             for i = 0, 31 do if off[i + 1] == true then hid[#hid + 1] = tostring(i) end end
-            log("belt chunks: маска %.0f, спрятаны [%s]", m, table.concat(hid, ","))
+            log("belt chunks: mask %.0f, hidden [%s]", m, table.concat(hid, ","))
         end
 
         ImGui.Separator()
@@ -4626,7 +4655,7 @@ registerForEvent("onDraw", function()
             -- EVERY BELT COMPONENT, THREE SLIDERS EACH. The list is whatever is actually on the
             -- player right now, so it covers the belt's own pouches and anything the port added.
             -- Values are metres in entity space: x right, y forward, z up.
-            if ImGui.CollapsingHeader("положение элементов пояса") then
+            if ImGui.CollapsingHeader("belt element offsets") then
                 -- NO SLIDERS FOR THE MARK TWINS. A `*_lit` component draws the same mesh as the
                 -- element it marks, so it is moved by the same bake and there is nothing to tune on it
                 -- separately -- a second set of sliders for it is a way to put the mark somewhere its
@@ -4660,7 +4689,7 @@ registerForEvent("onDraw", function()
                     elseif string.sub(x, 1, 10) == "ucbeltmag_" then nmag = nmag + 1
                     elseif string.sub(x, 1, 11) == "ucbeltammo_" then nam = nam + 1 end
                 end
-                ImGui.Text(string.format("в списке %d: гранат %d, магазинов %d, патронов %d, на теле %d",
+                ImGui.Text(string.format("listed %d: grenades %d, mags %d, ammo %d, worn %d",
                     #names, ng, nmag, nam, liveCount))
                 -- A FILTER INSTEAD OF FORTY-SIX COLLAPSING HEADERS.
                 --
@@ -4675,25 +4704,25 @@ registerForEvent("onDraw", function()
                 -- whose presence and signature this module has never verified in this CET build, so it
                 -- is the one that gets the guard; the buttons below reach every row without it.
                 local okf, txt = pcall(function()
-                    return ImGui.InputText("фильтр##off", S.offFilter, 64)
+                    return ImGui.InputText("filter##off", S.offFilter, 64)
                 end)
                 if okf and type(txt) == "string" then
                     S.offFilter = txt
                 elseif not okf then
-                    ImGui.Text("(поле ввода недоступно -- пользуйся кнопками)")
+                    ImGui.Text("(text input unavailable -- use the buttons)")
                 end
-                if ImGui.SmallButton("всё##offfilter") then S.offFilter = "ucbelt" end
+                if ImGui.SmallButton("all##offfilter") then S.offFilter = "ucbelt" end
                 ImGui.SameLine()
-                if ImGui.SmallButton("на теле##offfilter") then S.offFilter = "" end
+                if ImGui.SmallButton("worn##offfilter") then S.offFilter = "" end
                 ImGui.SameLine()
-                if ImGui.SmallButton("маг##offfilter") then S.offFilter = "ucbeltmag_" end
+                if ImGui.SmallButton("mag##offfilter") then S.offFilter = "ucbeltmag_" end
                 ImGui.SameLine()
-                if ImGui.SmallButton("гран##offfilter") then S.offFilter = "ucbeltgrenade" end
+                if ImGui.SmallButton("gren##offfilter") then S.offFilter = "ucbeltgrenade" end
                 ImGui.SameLine()
-                if ImGui.SmallButton("патр##offfilter") then S.offFilter = "ucbeltammo_" end
-                ImGui.Text(string.format("фильтр = [%s]", tostring(S.offFilter)))
-                if ImGui.SmallButton("в лог##offlist") then
-                    log("offsets list: всего %d, гранат %d, магазинов %d, патронов %d, на теле %d",
+                if ImGui.SmallButton("ammo##offfilter") then S.offFilter = "ucbeltammo_" end
+                ImGui.Text(string.format("filter = [%s]", tostring(S.offFilter)))
+                if ImGui.SmallButton("log##offlist") then
+                    log("offsets list: total %d, grenades %d, mags %d, ammo %d, worn %d",
                         #names, ng, nmag, nam, liveCount)
                     log("offsets list: %s", table.concat(names, ", "))
                 end
@@ -4730,7 +4759,7 @@ registerForEvent("onDraw", function()
                                  or (f == "" and i <= liveCount)
                     if open then
                     local label = nm
-                    if i <= liveCount then label = label .. "  <- на теле" end
+                    if i <= liveCount then label = label .. "  <- worn" end
                     if tuned then label = label .. "  *" end
                     ImGui.Text(label)
                     o.x = ImGui.DragFloat("x##" .. nm, o.x, 0.002, -0.6, 0.6, "%.4f")
@@ -4750,9 +4779,9 @@ registerForEvent("onDraw", function()
                     ImGui.Separator()
                     end
                 end
-                if ImGui.Button("записать offsets.json") then S.offDirty = 0.0 end
+                if ImGui.Button("save offsets.json") then S.offDirty = 0.0 end
                 ImGui.SameLine()
-                if ImGui.Button("напечатать всё в лог") then
+                if ImGui.Button("print all to log") then
                     for _, nm in ipairs(names) do
                         local o = CFG.offsets[nm] or {}
                         local qi, qj, qk, qr = eulerQuat(o.rx, o.ry, o.rz)
@@ -4809,20 +4838,16 @@ end)
 -- is -- no shared slot, no redscript field, no per-frame file.
 --
 -- Everything here is a read of state this module computes anyway; nothing starts work of its own.
-return {
+S.api = {
     performance = PERFORMANCE,
     -- What the belt last read of the player (readState): the weapon whose ammunition it carries, the grenade, ...
     state = function() return S.state end,
     -- THE GRIP AT A LIT GRENADE HOLDER BELONGS TO THE GRENADE. The holster's right-hip zone reaches the
     -- grenade holders, so one squeeze there used to draw (or put away) a weapon AND take a grenade into
-    -- the same hand slot. The holster asks this and stands down while it is true. It is false whenever
-    -- a weapon is in hand -- the holders do not light then -- so putting the weapon away still works.
-    -- A grenade already in that hand, or a grab of it waiting on the weapon, counts too: the two mods run
-    -- in no fixed order, and the belt may have taken this very squeeze earlier in the same frame.
+    -- the same hand. The holster yields only for the hand reaching for or carrying the grenade.
     grenadeReach = function(side)
         if not CFG.grenade_grab then return false end
         if S.grab.slot ~= nil then return S.grab.side == side end
-        if S.grab.pending ~= nil then return S.grab.pending.side == side end
         local h = S.litHand[side]
         return h ~= nil and string.sub(h, 1, 13) == "ucbeltgrenade"
     end,
@@ -4903,3 +4928,38 @@ return {
         end
     end,
 }
+
+-- THE RELOAD'S QUESTIONS, in the Rust build: Rust's answers (VRBeltReach, VRBeltMagTaken, VRBeltShellTaken).
+do
+    local lua = { magKey = S.api.magKey, magDist = S.api.magDist, magRadius = S.api.magRadius, shellDist = S.api.shellDist,
+                  shellRadius = S.api.shellRadius, shellTaken = S.api.shellTaken, magTaken = S.api.magTaken }
+    local function reach(what, side)
+        local ok, v = pcall(VRBeltReach, what, side or 0)
+        if not ok or v == nil then return nil end
+        return v
+    end
+    local function dist(what, side)
+        local d = reach(what, side)
+        if d == nil or d < 0 then return nil end
+        return d
+    end
+    S.api.magKey = function()
+        if not S.rust() then return lua.magKey() end
+        local i = reach(0, 0)
+        if i == nil or i < 0 then return nil end
+        return WEAPON_MAG[math.floor(i + 0.5) + 1]
+    end
+    S.api.magDist = function(side) if S.rust() then return dist(1, side) end return lua.magDist(side) end
+    S.api.magRadius = function() if S.rust() then return reach(3, 0) end return lua.magRadius() end
+    S.api.shellDist = function(side) if S.rust() then return dist(2, side) end return lua.shellDist(side) end
+    S.api.shellRadius = function() if S.rust() then return reach(3, 0) end return lua.shellRadius() end
+    S.api.shellTaken = function(on, side)
+        if S.rust() then pcall(VRBeltShellTaken, on and true or false, side or 0) return end
+        return lua.shellTaken(on, side)
+    end
+    S.api.magTaken = function(on)
+        if S.rust() then pcall(VRBeltMagTaken, on and true or false) return end
+        return lua.magTaken(on)
+    end
+end
+return S.api

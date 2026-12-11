@@ -1,4 +1,5 @@
 #include "Utils/DebugGate.hpp"
+#include "Natives/NativeFunctions.hpp"  // the natives defined here, with C linkage in the Rust build
 // Native ink paint/primitive ownership, verified in world-markers-20260923.md.
 #include "Stereo/WorldMarkers.hpp"
 #include "Stereo/StereoInternal.hpp"
@@ -28,30 +29,38 @@
 #include <unordered_map>
 #include <vector>
 
+#if !CVR_RUST_VRIK
 extern void Log(const char*,...);
-extern volatile int g_verboseLog;   // F10 Diagnostics "Verbose log"
 extern "C" float CyberpunkVRPort_HalfIpd();
 extern "C" float GetGameRenderFovDeg();
 extern "C" float CyberpunkVR_MainAdsZoomFactor;
 extern "C" int CyberpunkVR_MainIsRightEye;
 extern "C" int CyberpunkVR_StereoSubmit;
 extern "C" void CvrWorldMarkerTextPublishDetour();
+#endif
+#if !CVR_RUST_VRIK   // the Rust build's is rust/crates/cvr-render/src/world_markers.rs's
 extern "C" { uintptr_t CvrWorldMarkerTextPublishTarget{}; }   // the native publication the thunk jumps on to
+#endif
+#if !CVR_RUST_VRIK
 extern "C" int GetMenuMode();
+#endif
 extern "C" float CyberpunkVR_HudRootWidth, CyberpunkVR_HudRootHeight;   // Natives/HudPanel.cpp
+#if !CVR_RUST_VRIK
 extern int g_launcherWidth;
 extern int g_launcherHeight;
+#endif
+#if !CVR_RUST_VRIK
 extern "C" {
+#endif
+#if CVR_RUST_VRIK
+// Defined in Rust: rust/crates/cvr-render/src/input_exports.rs.
+#else
 __declspec(dllexport) std::atomic<int32_t> CyberpunkVR_WorldMarkerStereo{1};
 __declspec(dllexport) std::atomic<uint64_t> CyberpunkVR_WorldMarkerRoots{0};
 __declspec(dllexport) std::atomic<uint64_t> CyberpunkVR_WorldMarkerQuads{0};
 __declspec(dllexport) std::atomic<uint64_t> CyberpunkVR_WorldMarkerTexts{0};
 __declspec(dllexport) std::atomic<uint64_t> CyberpunkVR_WorldMarkerCameraUploads[2]{};
 __declspec(dllexport) std::atomic<uint64_t> CyberpunkVR_WorldMarkerTextUploads[2]{};
-// DIAGNOSTIC (startup trace, Stereo/EngineStereo.hpp LogStartupTrace): ink canvas camera uploads by the block's eye
-// field (0 the centre's single pass, 1 left, 2 right) and the canvas size each last had. Counted always.
-__declspec(dllexport) std::atomic<uint64_t> CyberpunkVR_DebugInkCameraEyes[3]{};
-__declspec(dllexport) float CyberpunkVR_DebugInkCameraCanvas[3][2]{};
 __declspec(dllexport) std::atomic<uint64_t> CyberpunkVR_WorldMarkerMappinStages[7]{};
 __declspec(dllexport) std::atomic<uint64_t> CyberpunkVR_WorldMarkerProjectionStages[5]{};
 // 1 = under the asymmetric projection, move each view's flat HUD by that view's own projection shift
@@ -98,8 +107,26 @@ __declspec(dllexport) uint64_t CyberpunkVR_WorldMarkerLayerRoot=0;
 __declspec(dllexport) std::atomic<uint32_t> CyberpunkVR_WorldMarkerLayerCount{0};
 __declspec(dllexport) uint64_t CyberpunkVR_WorldMarkerLayerWords[64][4]{};
 __declspec(dllexport) float CyberpunkVR_WorldMarkerLayerFloats[64][8]{};
+#endif
+#if !CVR_RUST_VRIK
+}
+#endif
+
+#if CVR_RUST_VRIK
+// The Rust build's markers are rust/crates/cvr-render/src/world_markers.rs (their arithmetic world_marker_math.rs, the
+// natives VRWorldMarkerAnchor/ScreenPoint/Projection and CvrWorldMarkerTextTag there too); this file keeps the exports
+// above, the hook's registration and the constant upload's forwarder. The edge clamp's switch is exported by its C
+// name here.
+extern "C" {
+#if CVR_RUST_VRIK
+// Defined in Rust: rust/crates/cvr-render/src/input_exports.rs.
+#else
+__declspec(dllexport) std::atomic<int32_t> CyberpunkVR_WorldMarkerEdgeClamp{0};
+#endif
 }
 
+
+#else
 namespace cvr::markers {
 namespace {
 using namespace RED4ext;
@@ -1132,10 +1159,6 @@ bool RewriteConstants(uint32_t size,const void* source,void* scratch,uint32_t* s
     const bool engineStereo=cvr::engine_stereo::Enabled();
     if(IsInkCamera(source,size)) {
         const auto* p=static_cast<const float*>(source);
-        if(const int field=InkCameraEye(source); field>=0 && field<3) {
-            CyberpunkVR_DebugInkCameraEyes[field].fetch_add(1,std::memory_order_relaxed);
-            CyberpunkVR_DebugInkCameraCanvas[field][0]=p[188];CyberpunkVR_DebugInkCameraCanvas[field][1]=p[189];
-        }
         // The engine's stereo draws the UI once per eye; its centre (eye 0) draws none of the headset's.
         const int eye=engineStereo ? InkCameraEye(source)-1 : -1;
         const int slot=engineStereo ? eye : side;
@@ -1227,3 +1250,4 @@ void VRWorldMarkerProjection(RED4ext::IScriptable*,RED4ext::CStackFrame* stack,v
     RED4ext::GetParameter(stack,&widget);RED4ext::GetParameter(stack,&projection);stack->code++;
     cvr::markers::RegisterProjection(widget,projection);
 }
+#endif

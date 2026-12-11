@@ -1,45 +1,90 @@
 #pragma once
-#include "Framegen/Framegen.hpp"
 #include "Framegen/FramePolicy.hpp"
-#include "Framegen/Inputs.hpp"
-#include <memory>
+#include "Framegen/Generator.hpp"
 #include <openxr/openxr.h>
+#include <cstddef>
 
+#if CVR_RUST_VRIK
+extern "C" {
+// The frame loop's newest captured pair (rust/crates/cvr-render/src/framegen_presenter.rs CapturedSelectIn): the main
+// eye's picture and the second eye's, the eyes' poses, FOVs, labels, the serial and capture time (written back with the
+// selected frame's), the frame generator's inputs references (handed over).
+struct CvrXrFramegenSelectIn {
+    ID3D12Device* device;
+    ID3D12CommandQueue* queue;
+    ID3D12Fence* submitFence;
+    ID3D12Resource* color;
+    ID3D12Resource* second;
+    XrPosef* poses;
+    XrFovf* fovs;
+    uint64_t* poseIds;
+    uint64_t* serial;
+    double* capturedMs;
+    const cvr::framegen::Inputs* inputs[2];
+    uint64_t origin;
+    uint32_t viewCount, mainEye;
+    bool gameplay;
+};
+// What the frame loop gets back of the cycle's selection (SelectedOut): the pictures it shows, synthetic or not.
+struct CvrXrFramegenSelected {
+    ID3D12Resource* color[2];
+    bool synthetic;
+};
+// The cycle's selection (cvr_xr_framegen_select): false without a pair (the presenter reset).
+bool cvr_xr_framegen_select(const CvrXrFramegenSelectIn* input, CvrXrFramegenSelected* out);
+}
+static_assert(sizeof(CvrXrFramegenSelectIn) == 120 && offsetof(CvrXrFramegenSelectIn, inputs) == 80 &&
+              offsetof(CvrXrFramegenSelectIn, gameplay) == 112,
+              "mirrored by CapturedSelectIn in rust/crates/cvr-render/src/framegen_presenter.rs");
+static_assert(sizeof(CvrXrFramegenSelected) == 24, "mirrored by SelectedOut in rust/crates/cvr-render/src/framegen_presenter.rs");
 namespace cvr::framegen {
+// The presenter is Rust's (rust/crates/cvr-render/src/framegen_presenter.rs), the one there is, the XR thread's: the frame
+// loop hands it its captured pair (cvr_xr_framegen_select), the cycle's end (Rust's) tells it the submission. This face is
+// OpenXRManager's member for the cycle that ends without its copies and for the shutdown.
+class Presenter {
+public:
+    void Submitted(ID3D12Fence*,uint64_t,bool accepted);
+    void Reset();
+    bool Pending() const;
+};
+}
+#else
+namespace cvr::framegen {
+struct ReadLease {
+    using Release=void (*)(void*,ID3D12Resource*,uint64_t);
+    void* owner{};Release release{};
+    ID3D12Resource* resources[2]{};
+    uint64_t fence{};
+    ~ReadLease() {if(release)for(auto* resource:resources)if(resource)release(owner,resource,fence);}
+};
 struct Frame {
     Identity identity;
     ID3D12Resource* color[2]{};
     XrPosef pose[2]{};
     XrFovf fov[2]{};
     std::shared_ptr<const Inputs> inputs[2];
+    std::shared_ptr<ReadLease> lease;
 };
 struct Selection {
     Frame frame;
-    Next kind=Next::Real;
-    bool synthetic=false;   // FSR3's interpolated frame
+    Cadence::Next kind=Cadence::Next::Real;
+    // Sources read by generation even when its displayed image is synthetic.
+    std::shared_ptr<ReadLease> generatedFrom;
+    bool synthetic=false;
 };
-// Picks what the XR submission shows for the capture the XR loop took. The loop hands it every capture once,
-// in the order the game made them (Runtimes/OpenXRManager.hpp, m_captureQueue); with FSR3's frames shown,
-// the frame interpolated between the real frame shown last and this capture goes first, then -- on the
-// loop's next cycle, `midpointShown` -- the capture itself. `midpointFits`: the game's next capture is not due
-// before the display period the real one moves to (the XR loop decides); else only the capture goes. No real
-// frame is replaced or given up here.
-//
-// `extrapolated` (mode extrapolation, both eyes or null): the real frame shown last, moved half a game frame ahead.
-// Handed in on the cycle the XR loop runs for it, with the capture shown last as `current`; it goes with that
-// frame's pose moved ahead as far, along the head's motion from the real frame before it.
 class Presenter {
 public:
-    Selection Select(Frame,bool gameplay,bool midpointShown,bool midpointFits=true,ID3D12Resource* const* extrapolated=nullptr);
-    void Submitted(const Selection&,bool accepted);
+    Selection Select(ID3D12Device*,ID3D12CommandQueue*,Frame,bool gameplay);
+    void Submitted(const Selection&,ID3D12Fence*,uint64_t,bool accepted);
     void Reset();
+    bool Pending() const {return cadence.Pending()!=0;}
 private:
-    // The last real frame shown: a midpoint sits halfway between it and the next one.
-    uint64_t shownSerial{},shownOrigin{};
-    XrPosef shownPose[2]{};
-    double shownCapturedMs{};
-    // And the one before it: the head's motion an extrapolated frame continues.
-    uint64_t previousSerial{};
-    XrPosef previousPose[2]{};
+    Cadence cadence;
+    Generator generator;
+    Frame pending;
+    Frame previous;
+    bool primed{};
+    uint64_t generatedSerial{},sdkFrame{};
 };
 }
+#endif

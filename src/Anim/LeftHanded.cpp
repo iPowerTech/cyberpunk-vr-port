@@ -43,11 +43,11 @@ extern "C" __declspec(dllexport) extern int CyberpunkVR_CarryLeft;  // Anim/TwoH
 
 // Twins found when the rig was armed (fingers, then 1 for the hands), and the worst reflection residual among them
 // -- the largest entry by which a solved S missed its snapped permutation.
-extern "C" __declspec(dllexport) int   CyberpunkVR_DebugLeftHandedTwins = 0;
-extern "C" __declspec(dllexport) float CyberpunkVR_DebugLeftHandedResidual = 0.0f;
+extern "C" __declspec(dllexport) extern int   CyberpunkVR_DebugLeftHandedTwins;      // src/Anim/CharacterRigState.cpp
+extern "C" __declspec(dllexport) extern float CyberpunkVR_DebugLeftHandedResidual;
 // How far each hand's fingers are curled off the reference pose, mean degrees: [0..1] left/right as the animation
 // left them, [2..3] as drawn after every finger layer.
-extern "C" __declspec(dllexport) float CyberpunkVR_DebugFingerFlex[4] = {};
+extern "C" __declspec(dllexport) extern float CyberpunkVR_DebugFingerFlex[4];
 // Held up by the reload mod while the game reports a gun in each hand (src/Hooks/XInput.cpp).
 extern "C" volatile uint64_t CyberpunkVR_DualWieldUntil;
 
@@ -259,15 +259,9 @@ void LeftHandedArmRig(const char* const* names, int count) {
     CyberpunkVR_DebugLeftHandedTwins = g_fingerCount + 1;
     CyberpunkVR_DebugLeftHandedResidual = worst;
     const auto& h = g_hands.s.m;
-    // Once a session, then only with Verbose log: the twins are found again on every rebind of the rig (233 identical
-    // lines in an eight-minute session, 2026-11-12).
-    static bool s_twinsLogged = false;
-    if (!s_twinsLogged || g_verboseLog) {
-        s_twinsLogged = true;
-        Log("[left-handed] twins: hands, %d fingers; residual %.3f, mirror %.1f mm; S hand [%g %g %g|%g %g %g|%g %g %g]\n",
-            g_fingerCount, worst, worstMirror * 1000.0f, h[0][0], h[0][1], h[0][2], h[1][0], h[1][1], h[1][2], h[2][0],
-            h[2][1], h[2][2]);
-    }
+    Log("[left-handed] twins: hands, %d fingers; residual %.3f, mirror %.1f mm; S hand [%g %g %g|%g %g %g|%g %g %g]\n",
+        g_fingerCount, worst, worstMirror * 1000.0f, h[0][0], h[0][1], h[0][2], h[1][0], h[1][1], h[1][2], h[2][0],
+        h[2][1], h[2][2]);
 }
 
 void NoteFingerFlex(const uint8_t* boneBuf, bool drawn) {

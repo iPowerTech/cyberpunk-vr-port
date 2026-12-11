@@ -47,6 +47,9 @@ PORT_LUA = sorted(n for n in os.listdir(os.path.join(REPO, 'mods', 'cet'))
 LUA_SKIP = ('db.sqlite3', '.log', '.bak', '.orig', '.rar', '.zip', '.md')
 # The plugin's one folder (include/Core/Paths.hpp) and the folder an earlier release used.
 PLUGIN = 'red4ext/plugins/cyberpunkvrport'
+MERGED_ARCHIVES = [f'{folder}/{name}.archive'
+                   for folder in (PLUGIN + '/archive', 'archive/pc/mod')
+                   for name in ('cpvr_blade_mark', 'cpvr_scope_housings', 'cpvr_lobby_controls')]
 LEGACY_PLUGIN = 'red4ext/plugins/CyberpunkVR_Stereo'
 # The DirectX shader compiler single-pass stereo loads beside the plugin (dxc\), as tools/vr_bench deploys it.
 DXC_SOURCE = r'C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64'
@@ -112,6 +115,14 @@ def port_files(a):
     # redscript's compiler, built with the plugin, for a game without redscript installed
     for n in ('scc_lib.dll', 'LICENSE.txt'):
         files[PLUGIN + '/redscript/' + n] = os.path.relpath(os.path.join(dll, 'redscript', n), REPO)
+    # ANR FG's dlssg folder beside the plugin, unchanged (cmake/NativeFramegen.cmake); its logs stay
+    anr = os.path.join(dll, 'anr', 'dlssg')
+    for d, _, ns in os.walk(anr):
+        for n in ns:
+            if n.startswith('nr_fg-') and n.endswith('.log'):
+                continue
+            p = os.path.join(d, n)
+            files[PLUGIN + '/anr/dlssg/' + os.path.relpath(p, anr).replace('\\', '/')] = os.path.relpath(p, REPO)
     # the TweakDB's record names, for the Lua host (src/Lua)
     for n in ('tweakdbstr.kark', 'usedhashes.kark', 'LICENSE.txt'):
         files[PLUGIN + '/config/tweakdb/' + n] = os.path.relpath(os.path.join(dll, 'config', 'tweakdb', n), REPO)
@@ -163,6 +174,13 @@ def port_files(a):
         for n in sorted(os.listdir(full)):
             if n.endswith('.dxil'):
                 files[PLUGIN + '/shaders/' + plugin_folder + '/' + n] = 'src/Shaders/%s/%s' % (folder, n)
+    # Debug Draw (externals/cp2077_debug_draw, built by tools/debug_draw/build.py into its game_dir, laid out as the
+    # game is): the game's own debug renderer for drawing in the world, its own RED4ext plugin
+    debug_draw = os.path.join(REPO, 'externals', 'cp2077_debug_draw', 'game_dir')
+    for d, _, ns in os.walk(debug_draw):
+        for n in ns:
+            p = os.path.join(d, n)
+            files[os.path.relpath(p, debug_draw).replace('\\', '/')] = os.path.relpath(p, REPO)
     return files
 
 
@@ -214,7 +232,8 @@ def deploy_port(a):
     stamp = time.strftime('%Y%m%d-%H%M%S')
     keep = os.path.join(REPO, 'build', 'patchday', 'deploy', stamp)
     files = port_files(a)
-    rows, stale = [], []
+    rows = []
+    stale = [rel for rel in MERGED_ARCHIVES if os.path.isfile(os.path.join(GAME, rel))]
     retired = retire_legacy_plugin(keep)
     old_scripts = retire_legacy_scripts(keep)
     shaders = PLUGIN + '/shaders/'
@@ -308,6 +327,16 @@ def install(a):
         shutil.copy2(src, dst)
         journal['port'].append(row)
         json.dump(journal, open(JOURNAL, 'w', encoding='utf-8'), indent=1)
+    for rel in MERGED_ARCHIVES:
+        old = os.path.join(GAME, rel)
+        if os.path.isfile(old):
+            saved = os.path.join(keep, rel)
+            os.makedirs(os.path.dirname(saved), exist_ok=True)
+            previous = dict(sha256=sha(old), kept=os.path.relpath(saved, REPO))
+            shutil.copy2(old, saved)
+            journal['port'].append(dict(rel=rel, previous=previous))
+            json.dump(journal, open(JOURNAL, 'w', encoding='utf-8'), indent=1)
+            os.remove(old)
     print(f'installed: {len(journal["frameworks"])} framework files, {len(journal["port"])} port files; '
           f'journal {JOURNAL}')
 

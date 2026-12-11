@@ -1,3 +1,4 @@
+#if !CVR_RUST_VRIK   // the Rust build registers this file's hook from rust/crates/cvr-render/src/hook_table.rs
 // OnFootMoveXY -- one hook, one file. It registers itself at the bottom; Hooks/Hook.hpp says why the
 // stage and order are declared here rather than in a boot function.
 //
@@ -20,6 +21,12 @@
 #include <cstdint>
 #include <cstddef>
 
+#if CVR_RUST_VRIK
+// THE HOOK IS RUST'S (rust/crates/cvr-rig/src/vrik/on_foot_move_xy.rs: the callback and the stub); the registration stays
+// here, so the install order holds.
+extern "C" bool cvr_hook_on_foot_move_xy_install();
+CVR_HOOK("OnFootMoveXY", ::cvr::hooks::Stage::Boot, 78, cvr_hook_on_foot_move_xy_install);
+#else
 extern "C" void OnOnFootMoveXYCallback(void* moveStruct) {
     if (g_telemetry) {
         CVR_DIAGNOSTIC(++g_telemetry->moveXYHits);
@@ -27,15 +34,10 @@ extern "C" void OnOnFootMoveXYCallback(void* moveStruct) {
     }
     cvr::swimming::BindNativeInput(moveStruct);
     if(cvr::ladder::Active())return; // ladder MoveY is up/down, independent of gaze yaw
-    int src = g_liveControls.xrMovementSource;
+    const int src = g_liveControls.xrMovementSource;
 
     // Game means forward in the character's own frame. The native solver uses
     // that same frame by default; HMD/hand are explicit choices in the panel.
-    // WITH THE BODY TURNING ON ITS OWN, GAME WALKS THE GAZE. The body then lags the head on purpose (the free-look
-    // cone, the catch-up), or follows the torso the controllers report, and walking in its frame went off to the
-    // side of where the player looks and stayed off by the body's offset (2026-10-28). Any body rotation mode
-    // makes Game the HMD source, as the fork's physical body rotation did.
-    if (src <= 0 && g_liveControls.xrBodyRotationMode != 0) src = 1;   // 0: cvr::body::RotationMode::Off
     if (src <= 0) return;
     if (g_menuModeValue != 0) return;
     if (!moveStruct) return;
@@ -137,3 +139,5 @@ bool InstallOnFootMoveXYHook() {
     return true;
 }
 CVR_HOOK("OnFootMoveXY", ::cvr::hooks::Stage::Boot, 78, InstallOnFootMoveXYHook);
+#endif
+#endif

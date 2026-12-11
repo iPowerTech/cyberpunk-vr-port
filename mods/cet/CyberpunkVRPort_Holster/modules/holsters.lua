@@ -1024,11 +1024,6 @@ local function gripOwnedElsewhere(pl, left)
   if okSmoke and smoking then return true end
   local wheelArmed = GetVRSharedSlot(163)
   if wheelArmed and (math.floor(wheelArmed / (left and 2 or 1)) % 2) == 1 then return true end
-  -- The fork's hand interaction (CyberpunkVRPort_Interact): shared[179] bit0 = the right hand is on something
-  -- the game offers an X interaction for, bit1 the left. Reaching for a crate at hip height is a reach into a
-  -- holster as far as this module can tell, and drawing a pistol instead of opening the crate is the failure.
-  local interactArmed = GetVRSharedSlot(179)
-  if interactArmed and (math.floor(interactArmed / (left and 2 or 1)) % 2) == 1 then return true end
   local okBelt, grenade = pcall(function()
     local belt = GetMod("CyberpunkVRPort_TacticalBelt")
     return belt ~= nil and belt.grenadeReach ~= nil and belt.grenadeReach(left and 0 or 1)

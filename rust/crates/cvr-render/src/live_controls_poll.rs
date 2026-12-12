@@ -763,12 +763,24 @@ extern "C" fn subsystems_apply(which: i32, p: *const c_void) {
             0 => cvr_settings::hud_layout::cvr_hud_layout_set_settings(s.hud_elements.as_ptr()),
             1 => cvr_gpu::framegen_core::cvr_framegen_set_settings(&s.framegen),
             2 => {
-                crate::foveated::cvr_foveated_set_settings(s.foveated);
+                // Reconcile and apply FOVEATED and VRS together against one consistent FSR mode snapshot, applying
+                // INI-loaded settings immediately (no 1 s UI drag-debounce on startup or external config reloads) so
+                // FSR/DLSS/VRS do not allocate resources for the default 70x65 region on Frame 1 before switching.
                 crate::eye_gaze::apply_pending();
                 crate::foveated_fsr::apply_pending();
                 crate::foveated_lighting::apply_pending();
+                let fsr_mode = crate::foveated_fsr::mode();
+                let (foveated, vrs) = crate::foveated::reconcile_vrs_region(
+                    s.foveated,
+                    s.vrs,
+                    fsr_mode,
+                );
+                crate::foveated::set_settings_immediate(foveated);
+                crate::fixed_vrs::set_settings_immediate(vrs);
             }
-            3 => crate::fixed_vrs::cvr_vrs_set_settings(s.vrs),
+            3 => {
+                // Reconciled and applied atomically with FOVEATED in arm 2.
+            }
             4 => hidden_area_set_settings(s.hidden_area),
             5 => cvr_body::vr_overlay::cvr_vrui_set_settings(&s.overlay),
             _ => {}
@@ -803,6 +815,10 @@ fn fork_foveation_switch(line: *const c_char) -> bool {
             | b"xr_foveated_ssr"
             | b"xr_foveated_lights_vrs"
             | b"xr_foveated_light_buffers"
+            | b"xr_foveated_fog"
+            | b"xr_foveated_rt_filter"
+            | b"xr_foveated_rt_trace"
+            | b"xr_foveated_rt_tighten"
     )
 }
 
@@ -829,7 +845,14 @@ pub unsafe extern "C" fn cvr_cpp_settings_parse_subsystem(which: i32, line: *con
                     || crate::foveated_fsr::parse_setting(line)
                     || crate::foveated_lighting::parse_setting(line)
             }
-            3 => fork_foveation_switch(line) || crate::vrs::cvr_vrs_parse_setting(line, &mut s.vrs),
+            3 => {
+                if fork_foveation_switch(line) {
+                    return true;
+                }
+                let (matched, vrs_mask) = crate::vrs::parse_setting_with_mask(line, &mut s.vrs);
+                s.foveated.parsed_dimensions |= vrs_mask;
+                matched
+            }
             4 => crate::hidden_area::cvr_hidden_area_parse_setting(line, &mut s.hidden_area),
             5 => cvr_body::vr_overlay::cvr_vrui_parse_setting(line, &mut s.overlay),
             _ => false,
@@ -877,7 +900,7 @@ const HIDDEN_AREA: i32 = 4;
 const OVERLAY: i32 = 5;
 
 /// The revision of the submit chain's defaults an ini has (see the C++ half's note at kSubmitChainRev).
-const SUBMIT_CHAIN_REV: i32 = 1;
+const SUBMIT_CHAIN_REV: i32 = cvr_settings::live_controls::SUBMIT_CHAIN_REV;
 static SUBMIT_CHAIN_REV_WRITE: AtomicBool = AtomicBool::new(false);
 static APPLIED_STAGE_REPLAY: AtomicI32 = AtomicI32::new(-1);
 static APPLIED_GBUFFER_PARTITIONS: AtomicI32 = AtomicI32::new(-1);
@@ -928,6 +951,15 @@ pub extern "C" fn cvr_poll_live_controls() {
 
 fn apply(v: &mut LiveControlsValues, sub: &Subsystems) {
     let r = rt();
+    if cvr_settings::live_controls::migrate_defaults(v) {
+        SUBMIT_CHAIN_REV_WRITE.store(true, Relaxed);
+        log(&format!(
+            "Live controls: xr_submit_chain_rev {} -> {SUBMIT_CHAIN_REV}: xr_submit_chain={}, xr_defer_present={}, xr_physical_crouch_depth={:.3}.\n",
+            v.xrSubmitChainRev, v.xrSubmitChain, v.xrDeferPresent, v.xrPhysicalCrouchDepth
+        ));
+    }
+    // SAFETY: the C++ half's int.
+    unsafe { *r.submit_chain_rev = SUBMIT_CHAIN_REV };
     // The globals the loop writes directly.
     // SAFETY: the C++ half's int.
     unsafe { *r.vive_trackers_setting = v.g_viveTrackersSetting };
@@ -1482,17 +1514,6 @@ fn apply(v: &mut LiveControlsValues, sub: &Subsystems) {
     };
     s!(CyberpunkVR_ScopeGraphDag, (v.xrScopeGraphDag != 0) as u32);
     crate::scope_resolution::FULL_RESOLUTION.store(v.xrScopeRrFullResolution != 0, Relaxed);
-    if v.xrSubmitChainRev < SUBMIT_CHAIN_REV {
-        v.xrSubmitChain = 1;
-        v.xrDeferPresent = 1;
-        SUBMIT_CHAIN_REV_WRITE.store(true, Relaxed);
-        log(&format!(
-            "Live controls: xr_submit_chain_rev {} -> {SUBMIT_CHAIN_REV}: xr_submit_chain=1, xr_defer_present=1.\n",
-            v.xrSubmitChainRev
-        ));
-    }
-    // SAFETY: the C++ half's int.
-    unsafe { *r.submit_chain_rev = SUBMIT_CHAIN_REV };
     s!(CyberpunkVR_DeferPresentSetting, v.xrDeferPresent);
     if APPLIED_DEFER_PRESENT.load(Relaxed) != g!(CyberpunkVR_DeferPresentSetting) {
         // SAFETY: the C++ half's atomic.

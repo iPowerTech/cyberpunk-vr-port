@@ -211,7 +211,7 @@ extern "C" __declspec(dllexport) int CyberpunkVR_GtSkipRenderQueueSetting = 0;
 // the chain (1) and the deferred present (1) once, and is written back with the revision; a player's own
 // choice after that stays. 0 = not seen yet (no key, or no poll so far).
 #if !CVR_RUST_VRIK
-static constexpr int kSubmitChainRev = 1;
+static constexpr int kSubmitChainRev = 2;
 #endif
 #if CVR_RUST_VRIK   // named: the UI's table (rust/crates/cvr-render/src/live_controls_ui.rs) reads it
 #else
@@ -894,6 +894,18 @@ void PollLiveControls() {
         g_liveControls.xrRuntime != xrRuntime ||
         g_liveControls.xrDepthSubmit != xrDepthSubmit;
 
+    if (xrSubmitChainRev < kSubmitChainRev) {
+        if (xrSubmitChainRev < 1) {
+            xrSubmitChain = 1;
+            xrDeferPresent = 1;
+        }
+        if (std::fabs(xrPhysicalCrouchDepth - 0.45f) < 0.005f) xrPhysicalCrouchDepth = 0.35f;
+        g_submitChainRevWrite = true;
+        Log("Live controls: xr_submit_chain_rev %d -> %d: xr_submit_chain=%d, xr_defer_present=%d, xr_physical_crouch_depth=%.3f.\n",
+            xrSubmitChainRev, kSubmitChainRev, xrSubmitChain, xrDeferPresent, xrPhysicalCrouchDepth);
+    }
+    g_submitChainRev = kSubmitChainRev;
+
     overlay::g_drawBarrelCross = xrWeaponLaserDot;
     g_liveControls.xrHeadOffsetX = xrHeadOffsetX;
     g_liveControls.xrHeadOffsetY = xrHeadOffsetY;
@@ -1071,13 +1083,6 @@ void PollLiveControls() {
     CyberpunkVR_ScopeGbufferPartitionsSetting = xrScopeGbufferPartitions ? 1 : 0;
     CyberpunkVR_ScopeGbufferPartitionsConfigure(CyberpunkVR_ScopeGbufferPartitionsSetting);
     CyberpunkVR_ScopeGraphDag = xrScopeGraphDag ? 1u : 0u;
-    if (xrSubmitChainRev < kSubmitChainRev) {
-        xrSubmitChain = 1;
-        xrDeferPresent = 1;
-        g_submitChainRevWrite = true;
-        Log("Live controls: xr_submit_chain_rev %d -> %d: xr_submit_chain=1, xr_defer_present=1.\n", xrSubmitChainRev, kSubmitChainRev);
-    }
-    g_submitChainRev = kSubmitChainRev;
     CyberpunkVR_DeferPresentSetting = xrDeferPresent;
     if (g_appliedDeferPresent != CyberpunkVR_DeferPresentSetting) {
         CyberpunkVR_SubmitChainDeferPresent.store(uint32_t(CyberpunkVR_DeferPresentSetting), std::memory_order_relaxed);

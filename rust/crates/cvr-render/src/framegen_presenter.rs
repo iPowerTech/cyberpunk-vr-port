@@ -269,6 +269,8 @@ struct Selection {
     /// Sources read by generation even when its displayed image is synthetic.
     generated_from: Option<Lease>,
     synthetic: bool,
+    /// Display cycle `xrWaitFrame` return time when this selection was built (for consumer-parity pacing).
+    cycle_ms: f64,
 }
 
 struct Presenter {
@@ -903,6 +905,7 @@ impl Presenter {
             self.pause(if gameplay { "the tracking origin changed" } else { "not gameplay (a menu or an untracked view)" }, &settings, gameplay);
         }
         self.idle = !settings.enabled && !self.retire_generator && fsr3_released;
+        let cycle_ms = core_fg::display_cycle_ms();
         if self.cadence.pending != 0 {
             gen_diag::add(gen_diag::PENDING);
             return Selection {
@@ -910,6 +913,7 @@ impl Presenter {
                 kind: Next::PendingReal,
                 generated_from: None,
                 synthetic: false,
+                cycle_ms,
             };
         }
         // a cycle without a new capture given the extrapolated frame (pending_endpoint): shown as it is
@@ -920,7 +924,7 @@ impl Presenter {
             self.predict_next = 0;
             let mut frame = current;
             frame.identity.native_frame = self.previous.identity.native_frame;
-            return Selection { frame, kind: Next::Extrapolated, generated_from: None, synthetic: true };
+            return Selection { frame, kind: Next::Extrapolated, generated_from: None, synthetic: true, cycle_ms };
         }
         let kind = self.cadence.select(current.identity.serial, false, false);
         let mut result = Selection {
@@ -928,6 +932,7 @@ impl Presenter {
             kind,
             generated_from: None,
             synthetic: false,
+            cycle_ms,
         };
         if !settings.enabled
             && gameplay
@@ -1082,7 +1087,7 @@ impl Presenter {
             return result;
         }
         self.generated_serial = current.identity.serial;
-        core_fg::cvr_framegen_pacing_ready(true);
+        core_fg::cvr_framegen_pacing_ready(settings.auto_pace);
         if interpolate && generated {
             gen_diag::add(gen_diag::GENERIC);
             result.kind = Next::Midpoint;
@@ -1172,12 +1177,14 @@ impl Presenter {
         display_period_ms: f64,
     ) -> Selection {
         let serial = current.identity.serial;
+        let cycle_ms = core_fg::display_cycle_ms();
         let kind = self.cadence.select(serial, false, false);
         let mut result = Selection {
             frame: current.clone(),
             kind,
             generated_from: None,
             synthetic: false,
+            cycle_ms,
         };
         core_fg::cvr_framegen_publish_active_backend(backend);
         if !crate::fsr3::enabled() {
@@ -1383,6 +1390,11 @@ impl Presenter {
         }
         self.cadence
             .accepted(result.kind, result.frame.identity.serial);
+        if result.kind == Next::Midpoint
+            || (self.active_backend == crate::fsr3::EXTRAPOLATION && result.kind == Next::Real)
+        {
+            core_fg::on_consumer_cycle(result.cycle_ms);
+        }
         if core_fg::cvr_framegen_metrics_enabled() {
             core_fg::cvr_framegen_on_submitted(
                 result.frame.identity.serial,

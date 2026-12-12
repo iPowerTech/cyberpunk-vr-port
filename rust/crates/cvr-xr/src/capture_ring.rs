@@ -6,32 +6,38 @@
 use core::cell::UnsafeCell;
 use core::ffi::c_void;
 
+/// How many command allocators and lists the capture's ring holds: a GPU-bound game with a 3-backbuffer DXGI swapchain
+/// typically queues 2.5-3 frames ahead on the game's DIRECT queue (~30-35 ms at 80 FPS), so with 5 a capture does not
+/// wait for the one whose allocator it would take. The captured pictures are the fork's own ordered queue
+/// (cvr-render xr_capture_state.rs).
+pub const CAPTURE_SLOTS: usize = 5;
+
 #[repr(C)]
 pub struct CaptureRing {
     /// ID3D12CommandAllocator*, ID3D12GraphicsCommandList* (each holding the reference made for it).
-    pub allocators: [*mut c_void; 3],
-    pub lists: [*mut c_void; 3],
+    pub allocators: [*mut c_void; CAPTURE_SLOTS],
+    pub lists: [*mut c_void; CAPTURE_SLOTS],
     /// ID3D12Fence*, the fence's event (HANDLE).
     pub fence: *mut c_void,
     pub fence_event: *mut c_void,
     pub fence_value: u64,
-    pub allocator_fences: [u64; 3],
+    pub allocator_fences: [u64; CAPTURE_SLOTS],
     pub allocator_index: u32,
 }
 const _: () = assert!(
-    core::mem::size_of::<CaptureRing>() == 104
-        && core::mem::offset_of!(CaptureRing, fence_value) == 64
-        && core::mem::offset_of!(CaptureRing, allocator_index) == 96,
+    core::mem::size_of::<CaptureRing>() == 152
+        && core::mem::offset_of!(CaptureRing, fence_value) == 96
+        && core::mem::offset_of!(CaptureRing, allocator_index) == 144,
     "mirrored by include/Runtimes/OpenXRManager.hpp"
 );
 impl CaptureRing {
     pub const EMPTY: CaptureRing = CaptureRing {
-        allocators: [core::ptr::null_mut(); 3],
-        lists: [core::ptr::null_mut(); 3],
+        allocators: [core::ptr::null_mut(); CAPTURE_SLOTS],
+        lists: [core::ptr::null_mut(); CAPTURE_SLOTS],
         fence: core::ptr::null_mut(),
         fence_event: core::ptr::null_mut(),
         fence_value: 0,
-        allocator_fences: [0; 3],
+        allocator_fences: [0; CAPTURE_SLOTS],
         allocator_index: 0,
     };
     /// OpenXRManager::Shutdown's part for the ring: its lists released, its fence's event closed, then `between` (the

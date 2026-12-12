@@ -773,6 +773,7 @@ unsafe fn cycle_picture(c: &CycleSubmitIn, s: &mut Submit) -> bool {
         let runtime_queue = if own_queue { cvr_xr::runtime_queue::runtime_queue() } else { c.queue };
         let current_fg = core_fg::cvr_framegen_enabled();
         let finished_capture = finished_capture();
+        core_fg::set_finished_capture(finished_capture);
         // The other runtimes with generation: the newest capture, generated from and copied on the runtime's queue
         // ordered after it on the GPU (CyberpunkVR_XrGenerateOnRuntimeQueue).
         let newest_on_runtime = own_queue

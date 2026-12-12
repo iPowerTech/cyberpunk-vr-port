@@ -7,7 +7,7 @@
 /// The release this build is: the fork's GitHub tag, which the launcher's update check looks itself up by
 /// (iPowerTech/cyberpunk-vr-port; "Version-X.Y.Z", X.Y.Z = the one-click installer's MyAppVersion). Cargo's own
 /// version stays three-part semver.
-pub const RELEASE: &str = "Version-2.5.4";
+pub const RELEASE: &str = "Version-2.51.1";
 
 pub mod debug_gate;
 pub mod fast;

@@ -123,6 +123,8 @@ pub fn present(now: i64) {
         single_pass_once: once,
         single_pass_twice: twice,
     };
+    #[cfg(feature = "rust-build")]
+    second(&record, now);
     let n = CyberpunkVR_FrameProfileCount.load(Relaxed);
     // SAFETY: one writer (the game's Present); the reader takes the count after the record (Release below).
     unsafe { (*(&raw mut CyberpunkVR_FrameProfileRing))[(n % RING as u64) as usize] = record };
@@ -131,6 +133,64 @@ pub fn present(now: i64) {
     if (n + 1) % 1800 == 0 && crate::engine_single_pass::CyberpunkVR_EngineSinglePass.load(Relaxed) != 0 {
         crate::engine_single_pass::report();
     }
+}
+
+/// The records of the last second summed, and how many of their frames the player sat in a vehicle.
+#[cfg(feature = "rust-build")]
+struct Second {
+    start: i64,
+    frames: u64,
+    in_vehicle: u64,
+    nodes: u64,
+    /// interval, game thread, render CPU, render span, GPU frame (us)
+    sums: [u64; 5],
+}
+/// Once a second with the verbose log on, a "[frame-cost]" line: where a frame's time went (the game thread, the render
+/// graph's CPU and its critical path, the GPU frame timer) and whether the player was in a vehicle -- to tell what grows
+/// when the frame slows in a car (2026-12-12, game 2.51).
+#[cfg(feature = "rust-build")]
+fn second(r: &FrameRecord, now: i64) {
+    use std::sync::Mutex;
+    static S: Mutex<Second> = Mutex::new(Second { start: 0, frames: 0, in_vehicle: 0, nodes: 0, sums: [0; 5] });
+    let mut s = S.lock().unwrap_or_else(|e| e.into_inner());
+    if s.start == 0 {
+        s.start = now;
+    }
+    s.frames += 1;
+    s.in_vehicle += u64::from(crate::vrcore_exports::g_isInVehicle.load(Relaxed));
+    s.nodes += u64::from(r.render_nodes);
+    for (sum, v) in s.sums.iter_mut().zip([r.interval_us, r.game_us, r.render_cpu_us, r.render_span_us, r.gpu_us]) {
+        *sum += u64::from(v);
+    }
+    if now - s.start < frequency() {
+        return;
+    }
+    let done = core::mem::replace(&mut *s, Second { start: now, frames: 0, in_vehicle: 0, nodes: 0, sums: [0; 5] });
+    drop(s);
+    #[allow(non_upper_case_globals)]
+    unsafe extern "C" {
+        /// volatile int g_verboseLog (src/Core/VrCore.cpp): F10's and the launcher's "Verbose log".
+        #[link_name = "?g_verboseLog@@3HC"]
+        static g_verboseLog: i32;
+    }
+    // SAFETY: the C++ half's volatile int.
+    if unsafe { core::ptr::read_volatile(&raw const g_verboseLog) } == 0 {
+        return;
+    }
+    let n = done.frames.max(1) as f64;
+    let ms = |i: usize| done.sums[i] as f64 / n / 1000.0;
+    cvr_host::log::write(&format!(
+        "[frame-cost] {} frames: interval {:.2} ms, game thread {:.2} ms, render CPU {:.2} ms (critical path {:.2} ms, {:.0} nodes), GPU frame {:.2} ms; in a vehicle {} of {}\n",
+        done.frames,
+        ms(0),
+        ms(1),
+        ms(2),
+        ms(3),
+        done.nodes as f64 / n,
+        ms(4),
+        done.in_vehicle,
+        done.frames
+    ));
 }
 
 #[cfg(test)]

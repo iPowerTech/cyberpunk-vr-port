@@ -12,9 +12,22 @@ Repository: <https://github.com/dariulone/cyberpunk-vr-port>
 > ⚠️ Experimental community mod. Not affiliated with CD PROJEKT RED. Use at your own risk and keep backups of your
 > saves.
 
-**Contents:** [Installation](#installation) · [Controls](#controls) · [Features](#features) ·
+**Contents:** [New in 2.51.1](#new-in-2511) · [Installation](#installation) · [Controls](#controls) · [Features](#features) ·
 [Settings](#settings) · [Logs and uninstall](#logs-and-uninstall) · [Test hardware](#test-hardware) ·
 [Donations](#donations) · [Credits](#credits)
+
+## New in 2.51.1
+
+- **Cyberpunk 2077 2.51**, and upstream's 0.2.9 and 0.3.0 with the fork's own features kept (FSR 3, DLSS 5 NR and DFR,
+  the controls, the dialogue on the wrist).
+- **No more freezes of 1 to 3 seconds:** upstream's fix to the thread that shows the game's frames.
+- **Picture fixes for 2.51:** exposure, underwater, reflections in the right eye, white fog from particles.
+- **The game's own settings in the VR menu**, grouped and translated as in the game, and a button that takes a piece of
+  cyberware off at the ripperdoc.
+- **Body and weapons:** running and strafing hips, climbing, holsters, the crosshair of Smart weapons, a better
+  two-handed hold of the SOR-22.
+- **The view recenters on you** when you have taken the seat of a car or a motorcycle.
+- **Limit FPS to the headset refresh rate** (F10 overlay): unticked, it now really lifts the game's limit.
 
 ## Installation
 

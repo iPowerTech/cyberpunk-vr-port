@@ -15,7 +15,7 @@
 use super::engine_haptics;
 use super::reload_handoff::clock_qpc;
 use super::weapon_arm::cvr_anim_weapon_in_left_hand;
-use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering::{Acquire, Relaxed, Release}};
 use cvr_body::cmath::clamp;
 use cvr_input::engine_beats::EngineBeats;
 use cvr_settings::haptic_route::{self, dual_toolkit_shot, safe_gain, vehicle_fresh, PulseRequest, HAPTIC_ROUTE, PULSE0};
@@ -81,8 +81,12 @@ struct State {
 /// 0 left, 1 right.
 static STATE: Mutex<State> = Mutex::new(State { hand: [ENVELOPE0; 2], pulse: [PULSE0; 2], engine: EngineBeats::NEW });
 static mut QPC_FREQ: i64 = 0;
+/// STATE holds nothing since the last clear (set and reset under its lock), so a disabled tick need not lock it.
+static CLEARED: AtomicBool = AtomicBool::new(false);
 fn state() -> std::sync::MutexGuard<'static, State> {
-    STATE.lock().unwrap_or_else(|e| e.into_inner())
+    let g = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    CLEARED.store(false, Release);
+    g
 }
 
 unsafe fn qpc_freq() -> i64 {
@@ -173,10 +177,11 @@ pub unsafe fn pulse(hand: i32, amplitude: f32, duration_ms: i32) {
 /// Everything pending or playing dropped (the switch off, the session's end).
 #[no_mangle]
 pub unsafe extern "C" fn cvr_haptics_clear() {
-    let mut s = state();
+    let mut s = STATE.lock().unwrap_or_else(|e| e.into_inner());
     s.hand = [ENVELOPE0; 2];
     s.pulse = [PULSE0; 2];
     s.engine = EngineBeats::NEW;
+    CLEARED.store(true, Release);
     drop(s);
     haptic_route::clear_vehicle_haptics();
     engine_haptics::clear();
@@ -286,7 +291,11 @@ pub unsafe extern "C" fn cvr_haptics_play(event: i32, handMask: i32) {
 #[no_mangle]
 pub unsafe extern "C" fn cvr_haptics_tick() {
     if CyberpunkVR_Haptics == 0 || scale() <= 0.0 {
-        cvr_haptics_clear();
+        if CLEARED.load(Acquire) {
+            haptic_route::clear_vehicle_haptics();
+        } else {
+            cvr_haptics_clear();
+        }
         return;
     }
     // (amplitude, seconds, a blade's slide)

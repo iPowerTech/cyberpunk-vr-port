@@ -214,6 +214,7 @@ pub(crate) mod fsr3_shaders;
 #[cfg(feature = "rust-build")]
 pub mod dlssg_native;
 pub mod eye_gaze;
+pub mod foveated_lighting;
 pub mod foveated;
 // The fork's dynamic foveated rendering (the DFR page): the pure parts.
 pub mod dfr;
@@ -931,4 +932,6 @@ pub mod world_marker_shader;
 pub mod optics_surface;
 #[cfg(feature = "rust-build")]
 pub mod world_markers;
+#[cfg(feature = "rust-build")]
+pub mod ink_vram;
 pub mod vrs;

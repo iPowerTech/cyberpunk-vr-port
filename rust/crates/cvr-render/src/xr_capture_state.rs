@@ -16,7 +16,7 @@
 //! (main's 0.2.4) FSR3's interpolation lost one capture in six at 60 fps, and its history with each.
 use cvr_host::fast::FastMap;
 use core::ffi::c_void;
-use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::collections::VecDeque;
 use std::sync::{LazyLock, Mutex, MutexGuard};
 
@@ -1111,20 +1111,31 @@ pub extern "C" fn cvr_xr_capture_shutdown() {
 /// sharpening the real captures go through (rust/crates/cvr-gpu/src/sharpen_pass.rs).
 struct Resources {
     menu_window: Option<ID3D12Resource>,
+    menu_window_fence: u64,
     menu_blit: *mut cvr_gpu::color_blit::Blit,
     eye_blit: *mut cvr_gpu::color_blit::Blit,
     sharpen: *mut cvr_gpu::sharpen_pass::Pass,
 }
 // SAFETY: the blits are the capture's own, used under the lock or by the capture thread alone.
 unsafe impl Send for Resources {}
+static MENU_WINDOW_LIVE: AtomicBool = AtomicBool::new(false);
 static RESOURCES: Mutex<Resources> = Mutex::new(Resources {
     menu_window: None,
+    menu_window_fence: 0,
     menu_blit: core::ptr::null_mut(),
     eye_blit: core::ptr::null_mut(),
     sharpen: core::ptr::null_mut(),
 });
 fn resources() -> MutexGuard<'static, Resources> {
     RESOURCES.lock().unwrap_or_else(|e| e.into_inner())
+}
+fn capture_ring_fence_and_completed() -> (u64, u64) {
+    // SAFETY: cvr-xr's ring block; its fence a live object or null.
+    let ring = unsafe { &*cvr_xr::capture_ring::cvr_xr_capture_ring() };
+    let fence = ring.fence;
+    let completed = unsafe { ID3D12Fence::from_raw_borrowed(&fence) }
+        .map_or(0, |f| unsafe { f.GetCompletedValue() });
+    (ring.fence_value, completed)
 }
 
 /// THE MENU WINDOW under engine stereo (EnsureMenuWindow): the whole window of `width` x `height` in `format`, made
@@ -1143,6 +1154,8 @@ pub fn menu_window(
     let have = r.menu_window.as_ref().map(|w| unsafe { w.GetDesc() });
     if have.is_none_or(|d| d.Width != width || d.Height != height || d.Format != format) {
         r.menu_window = None;
+        r.menu_window_fence = 0;
+        MENU_WINDOW_LIVE.store(false, Relaxed);
         let desc = D3D12_RESOURCE_DESC {
             Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
             Width: width,
@@ -1185,6 +1198,7 @@ pub fn menu_window(
             format.0 as u32
         ));
         r.menu_window = Some(window);
+        MENU_WINDOW_LIVE.store(true, Relaxed);
     }
     if r.menu_blit.is_null() {
         r.menu_blit = cvr_gpu::color_blit::cvr_gpu_color_blit_new();
@@ -1199,7 +1213,32 @@ pub fn menu_window(
             height,
         )
     };
+    if ready {
+        let (fence_value, _) = capture_ring_fence_and_completed();
+        r.menu_window_fence = fence_value.saturating_add(1);
+    }
     ready.then(|| (raw(&r.menu_window), r.menu_blit as *const c_void))
+}
+
+/// Release `OpenXR_engine_stereo_menu_window` (111-239 MiB committed full-backbuffer staging texture)
+/// once the GPU capture fence from its last menu/loading use has retired.
+pub fn release_menu_window_if_idle() {
+    if !MENU_WINDOW_LIVE.load(Relaxed) {
+        return;
+    }
+    let mut r = resources();
+    if r.menu_window.is_none() {
+        MENU_WINDOW_LIVE.store(false, Relaxed);
+        return;
+    }
+    let (_, completed) = capture_ring_fence_and_completed();
+    if completed == u64::MAX || completed < r.menu_window_fence {
+        return;
+    }
+    r.menu_window = None;
+    r.menu_window_fence = 0;
+    MENU_WINDOW_LIVE.store(false, Relaxed);
+    log("OpenXRManager: released idle engine stereo menu window\n");
 }
 
 /// The second eye's blit (made on first use).
@@ -1234,6 +1273,8 @@ fn release_resources() {
         }
     }
     r.menu_window = None;
+    r.menu_window_fence = 0;
+    MENU_WINDOW_LIVE.store(false, Relaxed);
     if !r.sharpen.is_null() {
         // SAFETY: the capture's pass, released once.
         unsafe { cvr_gpu::sharpen_pass::cvr_gpu_sharpen_pass_free(r.sharpen) };

@@ -158,6 +158,9 @@ extern "C" {
     fn cvr_xr_acquire_camera_pose_frame(head: *mut HeadPose, consumed: *mut Vec2, sequence: *mut u64) -> bool;
     fn cvr_xr_locate_head_pose_at(time: i64, out: *mut HeadPose) -> bool;
     fn cvr_xr_get_head_pose(out: *mut HeadPose) -> bool;
+    /// xr_auto_recenter.
+    static CyberpunkVR_AutoRecenter: i32;
+    fn cvr_xr_request_seat_recenter();
     fn cvr_cpp_xr_push_render_head_pose(pose: *const HeadPose);
     fn cvr_cpp_patch_fast_path() -> usize;
     fn cvr_cpp_telemetry_patch_hits() -> usize;
@@ -353,6 +356,8 @@ struct Compose {
     veh_exit_until_qpc: i64,
     /// Debounced vehicle mount/dismount edges.
     mount: MountEdges,
+    /// Mounted, the seat not reached yet: the entry still plays.
+    seat_due: bool,
 }
 static COMPOSE: Mutex<Option<Compose>> = Mutex::new(None);
 /// Last MAIN camera quaternion/position written by PatchCamera vs the last clean native engine values, used to detect
@@ -464,6 +469,7 @@ impl Compose {
             veh_exit_yaw: None,
             veh_exit_until_qpc: 0,
             mount: MountEdges::default(),
+            seat_due: false,
         }
     }
     /// A CAMERA THE GAME TAKES (a scene, an interaction, a vehicle's seat) STARTS FROM THE BODY'S YAW, and the head-led
@@ -492,13 +498,17 @@ impl Compose {
     }
     /// Vehicle mount/dismount edges: a fresh seat latches a fresh turn; a seat lost without an exit state (a crash or
     /// fall) drops the held turn, view and stale on-foot offset, which the tumble made meaningless.
-    fn track_mount(&mut self, in_vehicle: bool, veh_state: i32, now_s: f64) {
+    /// True once per mount, when the player sits (the entry over): what the room kept from the walk there -- the head off
+    /// the recenter point, the body's turn -- would hold the view off the seat and turned from it for the whole drive.
+    fn track_mount(&mut self, in_vehicle: bool, veh_state: i32, now_s: f64) -> bool {
         let step = self.mount.step(in_vehicle, veh_state == 4 || veh_state == 7, now_s);
         if step.mounted {
             self.taken = None;
             self.veh_exit_yaw = None;
+            self.seat_due = true;
         }
         if let Some(abnormal) = step.dismounted {
+            self.seat_due = false;
             if abnormal {
                 clear_last_offset();
                 self.taken = None;
@@ -509,6 +519,12 @@ impl Compose {
             }
         }
         set_abnormal_dismount(self.mount.abnormal_pending());
+        // gamePSMVehicle: 0 on foot, 4 Transition (the entry), any other a seat.
+        let seated = self.seat_due && in_vehicle && veh_state > 0 && veh_state != 4;
+        if seated {
+            self.seat_due = false;
+        }
+        seated
     }
     fn absorb_into_taken(&mut self, player: usize, origin: u64, delta: f32) {
         if !delta.is_finite() || delta.abs() <= 1e-5 {
@@ -720,7 +736,9 @@ unsafe fn patch(camera_state: *mut f32, owner: usize) {
         let c = guard.get_or_insert_with(Compose::new);
         let (now_m, freq_m) = qpc();
         let now_s = if freq_m > 0 { now_m as f64 / freq_m as f64 } else { 0.0 };
-        c.track_mount(g_isInVehicle, cvr_cpp_pose_vehicle_state(), now_s);
+        if c.track_mount(g_isInVehicle, cvr_cpp_pose_vehicle_state(), now_s) && CyberpunkVR_AutoRecenter != 0 {
+            cvr_xr_request_seat_recenter();
+        }
         let mut body_tracking_yaw = 0.0f32;
         let have_body_tracking_yaw = cvr_body_read_tracking_yaw(&mut body_tracking_yaw);
         let current_player = cvr_roomscale_player_identity();

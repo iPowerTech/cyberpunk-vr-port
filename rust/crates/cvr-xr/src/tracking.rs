@@ -58,8 +58,13 @@ pub extern "C" fn cvr_xr_head_shared() -> *const HeadShared {
     &HEAD
 }
 
+/// A seat was taken (cvr_xr_request_seat_recenter), and where the player faces.
+static SEAT_RECENTER: AtomicBool = AtomicBool::new(false);
+static FACING: std::sync::Mutex<crate::head::Facing> = std::sync::Mutex::new(crate::head::Facing::NEW);
+
 /// The base for this frame, under the render-pose lock: captured yaw-only from `head` (crate::head::yaw_only_base, its
-/// log line, a new tracking origin) when there is none yet, a recenter was asked or an external reset is pending.
+/// log line, a new tracking origin) when there is none yet, a recenter was asked or an external reset is pending; moved
+/// to the seat's (crate::head::seat_base, a new origin too) when a seat was taken.
 /// Returns whether it was captured now.
 ///
 /// # Safety
@@ -74,21 +79,47 @@ pub unsafe extern "C" fn cvr_xr_take_base(head: *const Pose, external_reset_pend
     let pose = HEAD.base_pose.get(&guard);
     // !set || recenter || pending, short-circuiting as the C++ did: the request is consumed only with a base set.
     let reset = !*set || HEAD.recenter_requested.swap(false, Ordering::Relaxed) || external_reset_pending;
+    // A full recenter covers the seat's; taken either way, so it never waits for a later seat.
+    let seat = SEAT_RECENTER.swap(false, Ordering::Relaxed) && !reset;
+    // SAFETY: the caller's pose.
+    let located = unsafe { *head };
+    let mut facing = FACING.lock().unwrap_or_else(|p| p.into_inner());
+    if reset {
+        // The tracking space may have moved under the average.
+        *facing = crate::head::Facing::NEW;
+    }
+    facing.step(&located, now_ms());
     if reset {
         // SAFETY: the caller's pose; the base written under the lock.
         unsafe { crate::head::cvr_xr_capture_base(head, pose) };
         *set = true;
+    } else if seat {
+        let before = *pose;
+        let yaw = facing.yaw().unwrap_or_else(|| crate::head::yaw_only_base(&located).1);
+        *pose = crate::head::seat_base(&before, &located, yaw);
+        let (right, right_cm, ahead_cm) = crate::head::base_move(&before, pose);
+        cvr_host::log!(
+            "OpenXRManager: a vehicle's seat taken -> recentered on the player: {right:.1} deg to the right, {right_cm:.1} cm right, {ahead_cm:.1} cm ahead.\n"
+        );
+    }
+    if reset || seat {
         HEAD.tracking_origin_serial.fetch_add(1, Ordering::AcqRel);
     }
     // SAFETY: the caller's out pose.
     unsafe { base.write(*pose) };
-    reset
+    reset || seat
 }
 
 /// OpenXRManager::RequestRecenter: the next frame captures a new base.
 #[no_mangle]
 pub extern "C" fn cvr_xr_request_recenter() {
     HEAD.recenter_requested.store(true, Ordering::Relaxed);
+}
+
+/// A vehicle's seat was taken: the next frame moves the base to the player (xr_auto_recenter).
+#[no_mangle]
+pub extern "C" fn cvr_xr_request_seat_recenter() {
+    SEAT_RECENTER.store(true, Ordering::Relaxed);
 }
 
 /// OpenXRManager::RotateBaseYaw: the base turned about the vertical, so the head's base-relative yaw shifts by

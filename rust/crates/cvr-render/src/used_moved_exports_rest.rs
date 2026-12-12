@@ -557,7 +557,7 @@ pub static mut CyberpunkVR_StageReplayCameraDiag: [u64; 12] = [0; 12];
 #[no_mangle]
 pub static mut CyberpunkVR_PoseLerpSpeed: f32 = 30.0;
 /// 1 = recenter automatically when the player puts the headset back on (xr_auto_recenter, see
-/// Runtimes/PresenceRecenter.hpp). 0 = only F7 / the controller gesture / the runtime's own recenter.
+/// Runtimes/PresenceRecenter.hpp) and on taking a vehicle's seat. 0 = only F7 / the controller gesture / the runtime's own recenter.
 #[no_mangle]
 pub static mut CyberpunkVR_AutoRecenter: i32 = 1;
 /// THE FILTER'S SPEED FOLLOWS WHAT IS IN THE HAND, and that is the honest axis for it: the filter trades

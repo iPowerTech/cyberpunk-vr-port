@@ -29,6 +29,55 @@ pub fn yaw_only_base(head: &Pose) -> (Pose, f32) {
     (base, yaw)
 }
 
+/// How long the head's heading is averaged for a seat's recenter (seconds).
+const FACING_TAU_S: f32 = 0.5;
+/// Where the player faces: the head's horizontal forward averaged over the last moments, so a glance aside as a seat is
+/// taken is not taken for the way the player sits.
+#[derive(Clone, Copy, Debug)]
+pub struct Facing {
+    x: f32,
+    z: f32,
+    at_ms: f64,
+}
+impl Facing {
+    pub const NEW: Facing = Facing { x: 0.0, z: 0.0, at_ms: 0.0 };
+    pub fn step(&mut self, head: &Pose, now_ms: f64) {
+        let (_, yaw) = yaw_only_base(head);
+        let dt = ((now_ms - self.at_ms) / 1000.0) as f32;
+        // the first head, or none for a while: start again from this one
+        let follow = if self.at_ms == 0.0 || !(0.0..0.5).contains(&dt) { 1.0 } else { 1.0 - exp(-dt / FACING_TAU_S) };
+        self.x += (-sin(yaw) - self.x) * follow;
+        self.z += (-cos(yaw) - self.z) * follow;
+        self.at_ms = now_ms;
+    }
+    /// The averaged yaw; none while the head is turning round (the average has no direction).
+    pub fn yaw(&self) -> Option<f32> {
+        (self.x * self.x + self.z * self.z > 0.25).then(|| atan2(-self.x, -self.z))
+    }
+}
+
+/// The base for a seat just taken: the player's neck where it is, the eyes ahead of it along `yaw`, and the height of
+/// the base before -- the standing calibration is not the seat's to change.
+pub fn seat_base(before: &Pose, head: &Pose, yaw: f32) -> Pose {
+    let q = head.orientation;
+    let orientation = Quat { x: 0.0, y: sin(yaw * 0.5), z: 0.0, w: cos(yaw * 0.5) };
+    let now = cvr_body::roomscale::eye_from_neck(q.x, q.y, q.z, q.w);
+    let level = cvr_body::roomscale::eye_from_neck(0.0, orientation.y, 0.0, orientation.w);
+    Pose {
+        orientation,
+        position: Vec3 { x: head.position.x - now.x + level.x, y: before.position.y, z: head.position.z + now.y - level.y },
+    }
+}
+
+/// How far `after` stands from `before`, in `before`'s own axes: degrees to the right, centimetres right and ahead.
+pub fn base_move(before: &Pose, after: &Pose) -> (f32, f32, f32) {
+    let yaw_of = |p: &Pose| 2.0 * atan2(p.orientation.y, p.orientation.w);
+    let old = yaw_of(before);
+    let (s, c) = (sin(old), cos(old));
+    let (dx, dz) = (after.position.x - before.position.x, after.position.z - before.position.z);
+    (-cvr_body::native_heading::wrap(yaw_of(after) - old).to_degrees(), (dx * c - dz * s) * 100.0, (-dx * s - dz * c) * 100.0)
+}
+
 #[cfg(not(test))]
 extern "system" {
     #[link_name = "xrLocateSpace"]
@@ -352,6 +401,59 @@ mod tests {
     use super::*;
     fn yaw_quat(yaw: f32) -> Quat {
         Quat { x: 0.0, y: (yaw * 0.5).sin(), z: 0.0, w: (yaw * 0.5).cos() }
+    }
+    fn at(x: f32, z: f32, yaw: f32) -> Pose {
+        Pose { orientation: yaw_quat(yaw), position: Vec3 { x, y: 1.2, z } }
+    }
+    #[test]
+    fn a_glance_aside_is_not_where_the_player_faces() {
+        let mut f = Facing::NEW;
+        let mut t = 1000.0;
+        for _ in 0..200 {
+            f.step(&at(0.0, 0.0, 0.3), t);
+            t += 11.0;
+        }
+        assert!((f.yaw().unwrap() - 0.3).abs() < 1e-3);
+        // 0.15 s of looking 50 degrees aside moves it little; staying there moves it all the way.
+        for _ in 0..14 {
+            f.step(&at(0.0, 0.0, 0.3 + 0.87), t);
+            t += 11.0;
+        }
+        assert!((f.yaw().unwrap() - 0.3).abs() < 0.26, "{}", f.yaw().unwrap());
+        for _ in 0..400 {
+            f.step(&at(0.0, 0.0, 1.17), t);
+            t += 11.0;
+        }
+        assert!((f.yaw().unwrap() - 1.17).abs() < 1e-2);
+        // After a gap it starts again from the head.
+        f.step(&at(0.0, 0.0, -2.0), t + 5000.0);
+        assert!((f.yaw().unwrap() + 2.0).abs() < 1e-3);
+    }
+    #[test]
+    fn a_seat_recenters_the_neck_and_keeps_the_height() {
+        let before = Pose { orientation: yaw_quat(0.5), position: Vec3 { x: 0.1, y: 1.6, z: -0.2 } };
+        // Looking the way the player faces: the eyes themselves.
+        let b = seat_base(&before, &at(0.4, 0.3, 0.9), 0.9);
+        assert!((b.position.x - 0.4).abs() < 1e-5 && (b.position.z - 0.3).abs() < 1e-5, "{:?}", b.position);
+        assert_eq!(b.position.y, 1.6);
+        assert!((b.orientation.y - 0.45f32.sin()).abs() < 1e-6);
+        // Glancing aside about the same neck: the same base.
+        let lever = |yaw: f32| {
+            let q = yaw_quat(yaw);
+            cvr_body::roomscale::eye_from_neck(q.x, q.y, q.z, q.w)
+        };
+        let (a, g) = (lever(0.9), lever(1.6));
+        let glance = at(0.4 - a.x + g.x, 0.3 + a.y - g.y, 1.6);
+        let b2 = seat_base(&before, &glance, 0.9);
+        assert!((b2.position.x - b.position.x).abs() < 1e-5 && (b2.position.z - b.position.z).abs() < 1e-5, "{:?}", b2.position);
+    }
+    #[test]
+    fn a_base_move_reads_in_the_old_axes() {
+        // The old base faces -X (yaw 90 deg): its right is -Z, its ahead -X.
+        let before = at(0.0, 0.0, core::f32::consts::FRAC_PI_2);
+        let (deg, right, ahead) = base_move(&before, &at(-0.2, -0.1, core::f32::consts::FRAC_PI_2 - 0.5));
+        assert!((deg - 0.5f32.to_degrees()).abs() < 1e-3, "{deg}");
+        assert!((right - 10.0).abs() < 1e-3 && (ahead - 20.0).abs() < 1e-3, "{right} {ahead}");
     }
     #[test]
     fn every_recenter_gets_its_own_grace_window() {

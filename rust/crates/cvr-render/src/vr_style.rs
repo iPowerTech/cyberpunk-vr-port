@@ -234,7 +234,7 @@ fn menu_items() -> Vec<std::ffi::CString> {
 static SELECTED: AtomicI32 = AtomicI32::new(6);
 /// FRAMEGEN: the fork hides it, its FSR3 tab is the front end.
 const HIDDEN_TAB: i32 = 1;
-const TABS: [&CStr; 10] = [
+const TABS: [&CStr; 11] = [
     c"GENERAL",
     c"FRAMEGEN",
     c"HUD",
@@ -246,6 +246,7 @@ const TABS: [&CStr; 10] = [
     c"DLSS5-NR",
     c"FSR3",
     c"DFR",
+    c"ULTIMATE",
 ];
 
 /// DrawVrShell: the VR menu's window on the canvas -- the title and CLOSE, the game's actions, the settings tabs and

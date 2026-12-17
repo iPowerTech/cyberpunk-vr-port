@@ -3642,7 +3642,7 @@ OFF: the symmetric frustum sized to the widest half-angle.",
 
 /// DrawLiveControls (Overlay/OverlayInternal.hpp): recenter and save, then the sections -- all of them as tabs
 /// (`section` < 0, the desktop overlay), or the one the VR menu's page asks for (0 GENERAL, 1 FRAMEGEN, 2 HUD,
-/// 3 CONTROLS, 4 STEREO, 5 AVATAR; the fork's 7 DLSS5-NR, 8 FSR3, 9 DFR). True when the snapshot changed.
+/// 3 CONTROLS, 4 STEREO, 5 AVATAR; the fork's 7 DLSS5-NR, 8 FSR3, 9 DFR, 10 ULTIMATE). True when the snapshot changed.
 ///
 /// # Safety
 /// `state` is the panel's LiveControlsUiState; `foveated_editing` is null or writable.
@@ -3732,6 +3732,13 @@ pub unsafe extern "C" fn cvr_draw_live_controls(
             // SAFETY: the caller's snapshot.
             if let Some(st) = unsafe { state.as_mut() } {
                 changed |= draw_live_controls_dfr(st);
+            }
+            close();
+        }
+        if open(10, c"ULTIMATE") {
+            // SAFETY: the caller's snapshot.
+            if let Some(st) = unsafe { state.as_mut() } {
+                changed |= crate::ultimate::draw_controls(&mut st.fork.ultimate);
             }
             close();
         }

@@ -760,6 +760,7 @@ pub fn tick(current: &ID3D12Device, queue: &ID3D12CommandQueue) {
         #[cfg(feature = "rust-build")]
         crate::rate_foveation::tick(g.applied.mode);
         crate::engine_vrs::tick();
+        crate::ultimate_engine::tick();
         if !ENABLED.load(Ordering::Relaxed) {
             return;
         }

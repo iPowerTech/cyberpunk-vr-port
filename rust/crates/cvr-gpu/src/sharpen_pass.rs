@@ -22,7 +22,7 @@ use windows::Win32::Graphics::Dxgi::Common::*;
 
 const D3DCOMPILE_ENABLE_STRICTNESS: u32 = 1 << 11;
 
-const VERTEX_SHADER: &str = r#"
+pub(crate) const VERTEX_SHADER: &str = r#"
 struct VSOut {
     float4 position : SV_Position;
     float2 uv : TEXCOORD0;
@@ -105,7 +105,7 @@ float4 PSMain(VSOut input) : SV_Target {
 "#;
 
 /// The 8-bit (or 10-bit) colour view a texture is filtered through.
-fn color_view_format(f: DXGI_FORMAT) -> DXGI_FORMAT {
+pub(crate) fn color_view_format(f: DXGI_FORMAT) -> DXGI_FORMAT {
     match f {
         DXGI_FORMAT_R8G8B8A8_TYPELESS | DXGI_FORMAT_R8G8B8A8_UNORM | DXGI_FORMAT_R8G8B8A8_UNORM_SRGB => DXGI_FORMAT_R8G8B8A8_UNORM,
         DXGI_FORMAT_B8G8R8A8_TYPELESS | DXGI_FORMAT_B8G8R8A8_UNORM | DXGI_FORMAT_B8G8R8A8_UNORM_SRGB => DXGI_FORMAT_B8G8R8A8_UNORM,
@@ -113,7 +113,7 @@ fn color_view_format(f: DXGI_FORMAT) -> DXGI_FORMAT {
         _ => DXGI_FORMAT_UNKNOWN,
     }
 }
-fn is_srgb(f: DXGI_FORMAT) -> bool {
+pub(crate) fn is_srgb(f: DXGI_FORMAT) -> bool {
     f == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB || f == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB
 }
 fn compatible(d: &D3D12_RESOURCE_DESC, format: DXGI_FORMAT, width: u32, height: u32) -> bool {
@@ -126,14 +126,14 @@ fn compatible(d: &D3D12_RESOURCE_DESC, format: DXGI_FORMAT, width: u32, height: 
         && d.SampleDesc.Count == 1
 }
 
-fn blob_text(b: &Option<ID3DBlob>) -> String {
+pub(crate) fn blob_text(b: &Option<ID3DBlob>) -> String {
     match b {
         // SAFETY: the blob's own buffer.
         Some(b) => unsafe { String::from_utf8_lossy(core::slice::from_raw_parts(b.GetBufferPointer() as *const u8, b.GetBufferSize())).into_owned() },
         None => String::new(),
     }
 }
-fn compile(source: &str, entry: &core::ffi::CStr, target: &core::ffi::CStr) -> Option<ID3DBlob> {
+pub(crate) fn compile(source: &str, entry: &core::ffi::CStr, target: &core::ffi::CStr) -> Option<ID3DBlob> {
     let (mut code, mut errors): (Option<ID3DBlob>, Option<ID3DBlob>) = (None, None);
     // SAFETY: the source's bytes and length, NUL-terminated entry and target, out-blobs.
     let hr = unsafe {
@@ -165,7 +165,7 @@ fn compile(source: &str, entry: &core::ffi::CStr, target: &core::ffi::CStr) -> O
 }
 
 /// A transition of every subresource, borrowing the resource (the barrier holds no reference of its own).
-fn transition(resource: &ID3D12Resource, before: D3D12_RESOURCE_STATES, after: D3D12_RESOURCE_STATES) -> D3D12_RESOURCE_BARRIER {
+pub(crate) fn transition(resource: &ID3D12Resource, before: D3D12_RESOURCE_STATES, after: D3D12_RESOURCE_STATES) -> D3D12_RESOURCE_BARRIER {
     D3D12_RESOURCE_BARRIER {
         Type: D3D12_RESOURCE_BARRIER_TYPE_TRANSITION,
         Flags: D3D12_RESOURCE_BARRIER_FLAG_NONE,

@@ -188,6 +188,10 @@ Each hand is independent: hold the wheel with one and keep a gun in the other.
 - **DFR: foveated Neural Rendering** — DLSS 5 NR only on a region of each eye that follows your gaze (eye tracking;
   without it the region stays on the lens axis), the rest of the eye keeps the game's DLSS picture: less GPU time for
   the neural render. Region size, edge blend and gaze smoothing in the **DFR** page of the F10 overlay and the VR menu.
+- **ULTIMATE: your own look** — color LUTs (`.cube` or `.png`, put them in `cyberpunkvrport\luts`), exposure, contrast,
+  local and adaptive contrast, saturation, bloom and debanding on each eye's picture, without ReShade, and the
+  engine's own look options (flares, rim light, fog, rain, clouds, hair, far shadows) changed while you play. Off by
+  default; in the **ULTIMATE** page of the F10 overlay and the VR menu. No LUT comes with the port.
 - **GPU savers** — shared sun shadows
 - **Everything in stereo** — braindances, surveillance cameras, turrets, the Basilisk, sniper nests, third-person and
   external vehicle cameras.

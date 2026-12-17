@@ -6,9 +6,9 @@ use super::lobby_spawn::{native, native_string, Str};
 use super::menu_locale as loc;
 use crate::script_call::Value;
 
-// DLSS5-NR, FSR3 and DFR: the fork's pages (cvr-render ui_rec's 7, 8 and 9)
-pub(super) const PAGES: [&str; 10] = ["GENERAL", "FRAMEGEN", "HUD", "CONTROLS", "STEREO", "AVATAR", "OVERLAY", "DLSS5-NR", "FSR3", "DFR"];
-const PAGES_RU: [&str; 10] = ["ОБЩИЕ", "ГЕН. КАДРОВ", "HUD", "УПРАВЛЕНИЕ", "СТЕРЕО", "АВАТАР", "ОВЕРЛЕЙ", "DLSS5-NR", "FSR3", "DFR"];
+// DLSS5-NR, FSR3, DFR and ULTIMATE: the fork's pages (cvr-render ui_rec's 7 to 10)
+pub(super) const PAGES: [&str; 11] = ["GENERAL", "FRAMEGEN", "HUD", "CONTROLS", "STEREO", "AVATAR", "OVERLAY", "DLSS5-NR", "FSR3", "DFR", "ULTIMATE"];
+const PAGES_RU: [&str; 11] = ["ОБЩИЕ", "ГЕН. КАДРОВ", "HUD", "УПРАВЛЕНИЕ", "СТЕРЕО", "АВАТАР", "ОВЕРЛЕЙ", "DLSS5-NR", "FSR3", "DFR", "ULTIMATE"];
 
 #[derive(Clone, Debug)]
 pub(super) struct Item {

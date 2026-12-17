@@ -21,8 +21,8 @@ extern "C" {
 }
 
 /// The pages, in the panel's own tab order.
-pub const PAGE_COUNT: i32 = 10;
-const PAGE_NAMES: [&CStr; 10] = [
+pub const PAGE_COUNT: i32 = 11;
+const PAGE_NAMES: [&CStr; 11] = [
     c"GENERAL",
     c"FRAMEGEN",
     c"HUD",
@@ -34,6 +34,7 @@ const PAGE_NAMES: [&CStr; 10] = [
     c"DLSS5-NR",
     c"FSR3",
     c"DFR",
+    c"ULTIMATE",
 ];
 
 #[derive(Clone, Default)]
@@ -225,7 +226,7 @@ fn record(page: i32, edits: Vec<Edit>, state: &mut LiveControlsUiState) -> (bool
         indent: 0,
     });
     RECORDING.store(true, Release);
-    let changed = if (0..=5).contains(&page) || (7..=9).contains(&page) {
+    let changed = if (0..=5).contains(&page) || (7..=10).contains(&page) {
         // SAFETY: the snapshot, for the pass.
         unsafe { crate::overlay_panels::cvr_draw_live_controls(state, page, core::ptr::null_mut()) }
     } else if page == 6 {

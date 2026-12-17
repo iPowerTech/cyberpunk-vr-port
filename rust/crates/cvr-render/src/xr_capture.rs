@@ -754,6 +754,31 @@ unsafe fn copy_sharpened(
         p.record_from(list, src, x, dst, D3D12_RESOURCE_STATE_COPY_DEST, plan.sharpness, plan.amount, 0)
     }
 }
+/// `copy_sharpened` for an eye's half of the backbuffer (`split`, engine stereo), with the fork's ULTIMATE page on its
+/// look and the CAS in one draw (ultimate.rs). `first`: MAIN's eye, copied before the other.
+///
+/// # Safety
+/// As `copy_sharpened`.
+#[allow(clippy::too_many_arguments)]
+unsafe fn copy_with_look(
+    list: &ID3D12GraphicsCommandList,
+    device: *mut c_void,
+    src: &ID3D12Resource,
+    x: u32,
+    dst: &ID3D12Resource,
+    size: (u32, u32),
+    split: bool,
+    first: bool,
+) -> bool {
+    let plan = CAS_FUSE.with(|f| f.get());
+    // SAFETY (whole body): as the caller promises.
+    unsafe {
+        let desc = dst.GetDesc();
+        let whole = desc.Width == u64::from(size.0) && desc.Height == size.1;
+        (split && whole && crate::ultimate::record(list, device, src, x, dst, first, (plan.sharpness, plan.amount)))
+            || copy_sharpened(list, device, src, x, dst, size)
+    }
+}
 /// Notes an image `copy_sharpened` filtered, for the submission to skip.
 fn note_sharpened(snapshot: bool, image: *mut c_void) {
     CAS_FUSE.with(|f| {
@@ -925,7 +950,7 @@ pub unsafe extern "C" fn cvr_xr_capture_pictures(
                 (0, (d.Width as u32, d.Height))
             };
             // SAFETY: a recording list and live resources, the capture's device.
-            if unsafe { copy_sharpened(list, s.device, bb, x, snapshot, size) }
+            if unsafe { copy_with_look(list, s.device, bb, x, snapshot, size, c.split, true) }
             {
                 note_sharpened(true, c.snapshot);
             } else if c.engine_stereo {
@@ -1113,7 +1138,7 @@ pub unsafe extern "C" fn cvr_xr_capture_pictures(
             // The backbuffer is still in COPY_SOURCE from MAIN's copy.
             barrier(list, slot, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COPY_DEST);
             // SAFETY: a recording list and live resources, the capture's device.
-            if unsafe { copy_sharpened(list, s.device, bb, half_x(main ^ 1), slot, (eye_w, eye_h)) } {
+            if unsafe { copy_with_look(list, s.device, bb, half_x(main ^ 1), slot, (eye_w, eye_h), true, false) } {
                 note_sharpened(false, slot_raw);
             } else {
                 copy_eye_half(list, slot, bb, half_x(main ^ 1), eye_w, eye_h);

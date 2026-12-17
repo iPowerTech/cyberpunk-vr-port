@@ -51,6 +51,8 @@ pub struct ForkControls {
     /// point, gliding when it moves on; its strength in percent, 0 follows every small movement of the eye.
     pub dfr_nr_gaze_smooth: i32,
     pub dfr_nr_gaze_smoothing: f32,
+    /// The ULTIMATE page.
+    pub ultimate: crate::ultimate::Ultimate,
 }
 
 pub const BD_HOLD_MAX: f32 = 20.0;
@@ -90,6 +92,7 @@ impl ForkControls {
         dfr_nr_gaze: 1,
         dfr_nr_gaze_smooth: 1,
         dfr_nr_gaze_smoothing: 50.0,
+        ultimate: crate::ultimate::Ultimate::DEFAULT,
     };
     /// One line of vrport.ini: true when it was one of these keys.
     ///
@@ -117,6 +120,8 @@ impl ForkControls {
             || read(c"xr_dfr_nr_gaze = %d", ptr(&mut self.dfr_nr_gaze))
             || read(c"xr_dfr_nr_gaze_smooth = %d", ptr(&mut self.dfr_nr_gaze_smooth))
             || read(c"xr_dfr_nr_gaze_smoothing = %f", ptr(&mut self.dfr_nr_gaze_smoothing))
+            // SAFETY: the caller's line.
+            || unsafe { self.ultimate.parse_line(line) }
     }
     pub fn clamped(self) -> ForkControls {
         let d = Self::DEFAULT;
@@ -144,6 +149,7 @@ impl ForkControls {
             dfr_nr_gaze: i32::from(self.dfr_nr_gaze != 0),
             dfr_nr_gaze_smooth: i32::from(self.dfr_nr_gaze_smooth != 0),
             dfr_nr_gaze_smoothing: within(self.dfr_nr_gaze_smoothing, 0.0, 100.0, d.dfr_nr_gaze_smoothing),
+            ultimate: self.ultimate.clamped(),
         }
     }
     /// Its lines of vrport.ini.
@@ -154,7 +160,7 @@ impl ForkControls {
              xr_bike_twist_throttle={}\nxr_bike_throttle_full_deg={:.1}\nxr_vehicle_engine_haptics={:.3}\n\
              xr_contact_haptic_speed={:.3}\nxr_hand_interact={}\nxr_bd_hold_radius={:.2}\nxr_dialog_wrist={}\n\
              xr_dfr_nr={}\nxr_dfr_nr_width={:.1}\nxr_dfr_nr_height={:.1}\nxr_dfr_nr_feather={:.1}\nxr_dfr_nr_gaze={}\n\
-             xr_dfr_nr_gaze_smooth={}\nxr_dfr_nr_gaze_smoothing={:.1}\n",
+             xr_dfr_nr_gaze_smooth={}\nxr_dfr_nr_gaze_smoothing={:.1}\n{}",
             v.swap_x_a,
             v.scanner_button,
             v.jump_gesture,
@@ -174,6 +180,7 @@ impl ForkControls {
             v.dfr_nr_gaze,
             v.dfr_nr_gaze_smooth,
             v.dfr_nr_gaze_smoothing,
+            v.ultimate.ini_text(),
         );
         CString::new(text).unwrap_or_default()
     }
@@ -223,9 +230,10 @@ mod tests {
             dfr_nr_gaze: 0,
             dfr_nr_gaze_smooth: 0,
             dfr_nr_gaze_smoothing: 72.5,
+            ultimate: crate::ultimate::Ultimate { on: 1, saturation: 120.0, ..crate::ultimate::Ultimate::DEFAULT },
         };
         let mut back = ForkControls::DEFAULT;
-        assert_eq!(parse(&mut back, v.ini_text().to_str().unwrap()), 19);
+        assert_eq!(parse(&mut back, v.ini_text().to_str().unwrap()), 19 + v.ultimate.ini_text().lines().count() as i32);
         assert_eq!(back, v);
         assert_eq!(ForkControls::DEFAULT.clamped(), ForkControls::DEFAULT);
     }

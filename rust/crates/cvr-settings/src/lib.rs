@@ -25,6 +25,7 @@ pub mod live_controls_ui_state;
 pub mod settings_profile;
 pub mod haptic_route;
 pub mod wheel_range;
+pub mod ultimate;
 pub mod updater;
 
 use core::ffi::{c_char, c_void};

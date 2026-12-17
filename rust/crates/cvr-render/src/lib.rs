@@ -218,6 +218,10 @@ pub mod foveated_lighting;
 pub mod foveated;
 // The fork's dynamic foveated rendering (the DFR page): the pure parts.
 pub mod dfr;
+/// The fork's ULTIMATE page: the picture's look and the LUT files, and the engine's own look options.
+#[cfg(feature = "rust-build")]
+pub mod ultimate;
+pub mod ultimate_engine;
 #[cfg(feature = "stereo")]
 pub mod game_thread_queues;
 pub mod hidden_area;

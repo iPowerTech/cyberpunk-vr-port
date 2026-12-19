@@ -184,6 +184,7 @@ extern "C" {
     static mut CyberpunkVR_SubmitChainSetting: i32;
     static mut CyberpunkVR_DeferPresentSetting: i32;
     static mut CyberpunkVR_GtSkipRenderQueueSetting: i32;
+    static mut CyberpunkVR_StreamingPlaced: i32;
     static CyberpunkVR_SubmitChainDeferPresent: AtomicU32;
     static CyberpunkVR_GameThreadSkipRenderQueue: AtomicU32;
     static mut CyberpunkVR_ViewDataFixMask: u32;
@@ -498,6 +499,7 @@ fn seed(v: &mut LiveControlsValues) {
     v.xrSubmitChain = g!(CyberpunkVR_SubmitChainSetting);
     v.xrDeferPresent = g!(CyberpunkVR_DeferPresentSetting);
     v.xrGtSkipRenderQueue = g!(CyberpunkVR_GtSkipRenderQueueSetting);
+    v.xrStreamingPlaced = g!(CyberpunkVR_StreamingPlaced);
     v.xrSubmitChainRev = 0;
     v.xrViewDataFixMask = g!(CyberpunkVR_ViewDataFixMask);
     v.xrEnvMirrorMask = g!(CyberpunkVR_EnvMirrorMask);
@@ -662,6 +664,8 @@ fn seed(v: &mut LiveControlsValues) {
     v.xrContactMargin = lc!(xrContactMargin);
     v.xrWheelAnywhere = lc!(xrWheelAnywhere);
     v.xrWeaponGripHold = lc!(xrWeaponGripHold);
+    v.xrMeleePierce = lc!(xrMeleePierce);
+    v.xrMeleePierceDrop = lc!(xrMeleePierceDrop);
     v.xrBikeBarLockDeg = bike_bar_lock_degrees(lc!(xrBikeBarLockDeg));
     v.xrBikeBodyLean = bike_body_lean_share(lc!(xrBikeBodyLean));
     v.savedPlaneAsScene = -1;
@@ -819,6 +823,7 @@ fn fork_foveation_switch(line: *const c_char) -> bool {
             | b"xr_foveated_rt_filter"
             | b"xr_foveated_rt_trace"
             | b"xr_foveated_rt_tighten"
+            | b"xr_shadow_checker"
     )
 }
 
@@ -947,6 +952,7 @@ pub extern "C" fn cvr_poll_live_controls() {
     // a key of its own module (not in the values the C++ half shares)
     crate::dlss_presets::read_ini(r.live_control_path);
     crate::engine_vrs::read_ini(r.live_control_path);
+    crate::world_ui_atlas::reload();
 }
 
 fn apply(v: &mut LiveControlsValues, sub: &Subsystems) {
@@ -954,8 +960,8 @@ fn apply(v: &mut LiveControlsValues, sub: &Subsystems) {
     if cvr_settings::live_controls::migrate_defaults(v) {
         SUBMIT_CHAIN_REV_WRITE.store(true, Relaxed);
         log(&format!(
-            "Live controls: xr_submit_chain_rev {} -> {SUBMIT_CHAIN_REV}: xr_submit_chain={}, xr_defer_present={}, xr_physical_crouch_depth={:.3}.\n",
-            v.xrSubmitChainRev, v.xrSubmitChain, v.xrDeferPresent, v.xrPhysicalCrouchDepth
+            "Live controls: xr_submit_chain_rev {} -> {SUBMIT_CHAIN_REV}: xr_submit_chain={}, xr_defer_present={}, xr_physical_crouch_depth={:.3}, xr_streaming_placed={}.\n",
+            v.xrSubmitChainRev, v.xrSubmitChain, v.xrDeferPresent, v.xrPhysicalCrouchDepth, v.xrStreamingPlaced
         ));
     }
     // SAFETY: the C++ half's int.
@@ -1369,6 +1375,8 @@ fn apply(v: &mut LiveControlsValues, sub: &Subsystems) {
     lc_set!(xrContactMargin, if v.xrContactMargin < 0.0 { 0.0 } else if v.xrContactMargin > 0.05 { 0.05 } else { v.xrContactMargin });
     lc_set!(xrWheelAnywhere, b(v.xrWheelAnywhere != 0));
     lc_set!(xrWeaponGripHold, b(v.xrWeaponGripHold != 0));
+    lc_set!(xrMeleePierce, b(v.xrMeleePierce != 0));
+    lc_set!(xrMeleePierceDrop, b(v.xrMeleePierceDrop != 0));
     // Clamped, not trusted: below ~5 cm the grab is unreachable; above 60 cm every grip in a car is a grab.
     lc_set!(
         xrWheelRadius,
@@ -1515,6 +1523,13 @@ fn apply(v: &mut LiveControlsValues, sub: &Subsystems) {
     s!(CyberpunkVR_ScopeGraphDag, (v.xrScopeGraphDag != 0) as u32);
     crate::scope_resolution::FULL_RESOLUTION.store(v.xrScopeRrFullResolution != 0, Relaxed);
     s!(CyberpunkVR_DeferPresentSetting, v.xrDeferPresent);
+    static APPLIED_STREAMING_PLACED: AtomicI32 = AtomicI32::new(-1);
+    let sp = v.xrStreamingPlaced.clamp(0, 2);
+    if APPLIED_STREAMING_PLACED.load(Relaxed) != sp {
+        s!(CyberpunkVR_StreamingPlaced, sp);
+        APPLIED_STREAMING_PLACED.store(sp, Relaxed);
+        crate::device_creation::cvr_poll_streaming_placed();
+    }
     if APPLIED_DEFER_PRESENT.load(Relaxed) != g!(CyberpunkVR_DeferPresentSetting) {
         // SAFETY: the C++ half's atomic.
         unsafe {

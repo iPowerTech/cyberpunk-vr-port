@@ -442,6 +442,26 @@ fn scanner_click_owns_its_press_and_release() {
     assert!(!held); // a game-driven exit releases the latch
 }
 
+/// The healing item behind the shoulder is taken only where a squeeze is not the scanner's.
+#[test]
+fn the_ear_owns_the_grip_only_while_the_hand_is_at_it() {
+    use crate::scanner::{ScannerClick, ScannerEarZone};
+    let zone = ScannerEarZone::default();
+    let mut click = ScannerClick::default();
+    let mut tick = |down: bool, behind: f32| {
+        let pressed = click.update(true, down, true, -0.18, -0.08, behind, 20.0, &zone, 80, 250);
+        (click.at_ear(), pressed)
+    };
+    assert_eq!(tick(false, 0.08), (false, false)); // only passing through
+    for _ in 0..5 {
+        tick(false, 0.08);
+    }
+    assert_eq!(tick(false, 0.08), (true, false));
+    // straight on behind the shoulder: at once the grip is nobody's
+    assert_eq!(tick(false, 0.40), (false, false));
+    assert_eq!(tick(true, 0.40), (false, false));
+}
+
 #[test]
 fn scanner_hand_physics_generations() {
     use crate::scanner::ScannerHandPhysics;

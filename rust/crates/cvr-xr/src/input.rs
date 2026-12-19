@@ -704,6 +704,7 @@ pub unsafe extern "C" fn cvr_xr_sample_controllers(
             core::ptr::read_volatile(&raw const CyberpunkVR_ScannerEnterMs),
             core::ptr::read_volatile(&raw const CyberpunkVR_ScannerExitMs),
         );
+        cvr_input::scanner::LEFT_GRIP_AT_EAR.store(scanner_grip && !right_ear && owners.scanner.at_ear(), Ordering::Relaxed);
         // a squeeze takes nothing from the stick's click
         let scanner_claim = scanner_press && !scanner_grip;
         ctrl.scanner_presses = owners.scanner.presses();

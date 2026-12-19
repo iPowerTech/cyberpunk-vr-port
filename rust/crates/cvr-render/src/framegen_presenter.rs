@@ -1705,6 +1705,15 @@ pub fn pending_endpoint(origin: u64) -> Option<Owed> {
             color[eye] = c;
         }
     }
+    if color[0].is_null() || color[1].is_null() {
+        for c in color {
+            if !c.is_null() {
+                // SAFETY: pin + retain just acquired above, no GPU read submitted yet.
+                unsafe { crate::xr_capture_state::cvr_xr_capture_release_read(c, 0, u64::MAX) };
+            }
+        }
+        return None;
+    }
     let inputs = [0, 1].map(|eye| {
         owed.inputs[eye].as_ref().map_or(core::ptr::null(), |r| {
             // SAFETY: a held reference, one more taken for the caller.

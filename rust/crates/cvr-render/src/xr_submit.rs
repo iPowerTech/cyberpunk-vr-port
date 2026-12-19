@@ -112,6 +112,7 @@ impl Submit {
         }
         for e in &self.eyes {
             if e.handle != 0 {
+                cvr_xr::swapchains::clear_pending_wait(e.handle);
                 // SAFETY: the eye's swapchain, destroyed once.
                 unsafe { xrDestroySwapchain(xr::Swapchain::from_raw(e.handle)) };
             }

@@ -87,15 +87,8 @@ fn overlay_settings(st: &mut LiveControlsUiState) -> &mut Settings {
 
 /// DrawOverlayPage: the OVERLAY tab -- the panel's distance, size and text, the pointer hand, free look, centring and
 /// resetting it -- then the FPS overlay's controls.
-///
-/// # Safety
-/// `state` is the panel's LiveControlsUiState.
-#[no_mangle]
-pub unsafe extern "C" fn cvr_draw_overlay_page(state: *mut LiveControlsUiState) -> bool {
-    // SAFETY: the caller's snapshot.
-    let Some(st) = (unsafe { state.as_mut() }) else {
-        return false;
-    };
+/// Draws only the F10 desktop/VR overlay panel geometry controls (placed under ADVANCED -> F10 OVERLAY PANEL).
+pub(crate) unsafe fn draw_f10_overlay_panel_controls(st: &mut LiveControlsUiState) -> bool {
     let button = |label: &CStr, size: Vec2| {
         if crate::ui_rec::recording() {
             crate::ui_rec::button(label)
@@ -103,9 +96,7 @@ pub unsafe extern "C" fn cvr_draw_overlay_page(state: *mut LiveControlsUiState) 
             angular_button(label, size, false, false)
         }
     };
-    let section = crate::vr_widgets::section;
     let mut changed = false;
-    section(c"OVERLAY PANEL");
     {
         let v = overlay_settings(st);
         let (lo, hi) = (v.min_distance, v.max_distance);
@@ -124,6 +115,9 @@ pub unsafe extern "C" fn cvr_draw_overlay_page(state: *mut LiveControlsUiState) 
         changed |= ui::combo_z(c"Pointer hand", &mut v.hand, b"Left\0Right\0Automatic\0\0");
         changed |= ui::checkbox(c"Free look", &mut v.follow);
         changed |= ui::slider_float(c"Free-look cone", &mut v.cone, 5.0, 90.0, c"%.0f deg");
+        ui::tooltip(
+            c"Catch up after 3 seconds at rest when the offset is over 10 degrees inside the cone.",
+        );
         changed |= ui::slider_float(c"Distance speed", &mut v.depth_speed, 0.1, 2.0, c"%.2f m/s");
     }
     if button(c"CENTER PANEL", [260.0, 60.0]) {
@@ -143,10 +137,23 @@ pub unsafe extern "C" fn cvr_draw_overlay_page(state: *mut LiveControlsUiState) 
         vrui::cvr_vrui_recenter();
         changed = true;
     }
-    ui::text_wrapped(
-        c"Catch up after 3 seconds at rest when the offset is over 10 degrees inside the cone.",
-        &[],
-    );
+    changed
+}
+
+///
+/// # Safety
+/// `state` is the panel's LiveControlsUiState.
+#[no_mangle]
+pub unsafe extern "C" fn cvr_draw_overlay_page(state: *mut LiveControlsUiState) -> bool {
+    // SAFETY: the caller's snapshot.
+    let Some(st) = (unsafe { state.as_mut() }) else {
+        return false;
+    };
+    let section = crate::vr_widgets::section;
+    let mut changed = false;
+    section(c"F10 OVERLAY PANEL");
+    // SAFETY: the caller's snapshot.
+    changed |= unsafe { draw_f10_overlay_panel_controls(st) };
     section(c"FPS OVERLAY");
     // SAFETY: the caller's snapshot.
     changed |= unsafe { crate::overlay_panels::cvr_draw_fps_overlay_controls(st) };
@@ -230,18 +237,21 @@ fn menu_items() -> Vec<std::ffi::CString> {
         .collect()
 }
 
-/// The VR shell's selected tab: `static int selected=6;` (OVERLAY).
-static SELECTED: AtomicI32 = AtomicI32::new(6);
-/// FRAMEGEN: the fork hides it, its FSR3 tab is the front end.
-const HIDDEN_TAB: i32 = 1;
-const TABS: [&CStr; 11] = [
-    c"GENERAL",
-    c"FRAMEGEN",
-    c"HUD",
+/// The VR shell's selected tab (0 = CONTROLS).
+static SELECTED: AtomicI32 = AtomicI32::new(0);
+/// FOVEATED and FRAMEGEN: the fork hides them, its DFR and FSR3 tabs are in their place.
+const HIDDEN_TABS: [i32; 2] = [6, 7];
+const TABS: [&CStr; 14] = [
     c"CONTROLS",
-    c"STEREO",
-    c"AVATAR",
-    c"OVERLAY",
+    c"DRIVING",
+    c"BODY",
+    c"HANDS",
+    c"HUD",
+    c"DISPLAY",
+    c"FOVEATED",
+    c"FRAMEGEN",
+    c"BINDINGS",
+    c"ADVANCED",
     // the fork's pages
     c"DLSS5-NR",
     c"FSR3",
@@ -263,7 +273,7 @@ pub unsafe extern "C" fn cvr_draw_vr_shell(
     // SAFETY: an export of the C++ half, written by tools.
     unsafe {
         let tab = core::ptr::read_volatile(&raw const CyberpunkVR_VrShellTab);
-        if (0..TABS.len() as i32).contains(&tab) && tab != HIDDEN_TAB {
+        if (0..TABS.len() as i32).contains(&tab) && !HIDDEN_TABS.contains(&tab) {
             selected = tab;
             core::ptr::write_volatile(&raw mut CyberpunkVR_VrShellTab, -1);
         }
@@ -338,7 +348,7 @@ pub unsafe extern "C" fn cvr_draw_vr_shell(
     let available = imgui::content_region_avail()[0];
     for (i, tab) in TABS.iter().enumerate() {
         let i = i as i32;
-        if i == HIDDEN_TAB {
+        if HIDDEN_TABS.contains(&i) {
             continue;
         }
         let width = imgui::calc_text_size(tab)[0] + 30.0;
@@ -357,12 +367,8 @@ pub unsafe extern "C" fn cvr_draw_vr_shell(
     imgui::separator();
     imgui::begin_child(c"content", [0.0, 0.0], 0, 0);
     imgui::push_item_width(360.0);
-    let changed = if selected == 6 {
-        // SAFETY: the caller's snapshot.
-        unsafe { cvr_draw_overlay_page(state) }
-    } else {
-        // SAFETY: the caller's snapshot and flag.
-        unsafe { crate::overlay_panels::cvr_draw_live_controls(state, selected, foveated_editing) }
+    let changed = unsafe {
+        crate::overlay_panels::cvr_draw_live_controls(state, selected, foveated_editing)
     };
     imgui::pop_item_width();
     imgui::end_child();

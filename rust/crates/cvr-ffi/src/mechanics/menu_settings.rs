@@ -6,9 +6,9 @@ use super::lobby_spawn::{native, native_string, Str};
 use super::menu_locale as loc;
 use crate::script_call::Value;
 
-// DLSS5-NR, FSR3, DFR and ULTIMATE: the fork's pages (cvr-render ui_rec's 7 to 10)
-pub(super) const PAGES: [&str; 11] = ["GENERAL", "FRAMEGEN", "HUD", "CONTROLS", "STEREO", "AVATAR", "OVERLAY", "DLSS5-NR", "FSR3", "DFR", "ULTIMATE"];
-const PAGES_RU: [&str; 11] = ["ОБЩИЕ", "ГЕН. КАДРОВ", "HUD", "УПРАВЛЕНИЕ", "СТЕРЕО", "АВАТАР", "ОВЕРЛЕЙ", "DLSS5-NR", "FSR3", "DFR", "ULTIMATE"];
+// 11 to 14 are the fork's pages (cvr-render ui_rec's 10 to 13)
+pub(super) const PAGES: [&str; 14] = ["CONTROLS", "DRIVING", "BODY", "HANDS", "HUD", "DISPLAY", "FOVEATED", "FRAMEGEN", "BINDINGS", "ADVANCED", "DLSS5-NR", "FSR3", "DFR", "ULTIMATE"];
+const PAGES_RU: [&str; 14] = ["УПРАВЛЕНИЕ", "ВОЖДЕНИЕ", "ТЕЛО", "РУКИ", "HUD", "ЭКРАН", "ФОВЕАЦИЯ", "ГЕН. КАДРОВ", "КНОПКИ", "ОТЛАДКА", "DLSS5-NR", "FSR3", "DFR", "ULTIMATE"];
 
 #[derive(Clone, Debug)]
 pub(super) struct Item {
@@ -31,9 +31,10 @@ pub(super) struct PageRec {
     pub seq: i64,
     pub items: Vec<Item>,
 }
-/// The pages the menus offer (1-based): the fork hides FRAMEGEN (2), its FSR3 page (9) is the front end.
+/// The pages the menus offer (1-based): the fork hides FOVEATED (7), whose switches it ignores (its own page is DFR), and
+/// FRAMEGEN (8), whose front end is its FSR3 page.
 pub(super) fn shown(i: usize) -> bool {
-    i != 2
+    i != 7 && i != 8
 }
 /// D.useGameLanguage.
 pub(super) fn use_game_language() {
@@ -90,9 +91,21 @@ pub(super) fn options(f: &Item) -> Vec<String> {
     f.text.split('\u{1d}').map(str::to_string).collect()
 }
 /// D.visible: the items shown -- those under a folded header skipped.
+/// `E` marks the explicit end of a section (clears fold without rendering); `M` marks a column break (clears fold).
 pub(super) fn visible<'a>(items: &'a [Item], is_open: &dyn Fn(&Item) -> bool) -> Vec<&'a Item> {
     let (mut out, mut fold): (Vec<&Item>, Option<f64>) = (Vec::new(), None);
     for f in items {
+        if f.kind == "E" {
+            if fold.is_some_and(|fo| f.indent <= fo) {
+                fold = None;
+            }
+            continue;
+        }
+        if f.kind == "M" {
+            fold = None;
+            out.push(f);
+            continue;
+        }
         if fold.is_some_and(|fo| f.kind == "H" && f.indent <= fo) {
             fold = None;
         }

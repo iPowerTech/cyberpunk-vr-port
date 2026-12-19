@@ -104,9 +104,9 @@ pub static mut CyberpunkVR_ScannerToggle: i32 = 1;
 #[no_mangle]
 pub static mut CyberpunkVR_ScannerStickNav: i32 = 1;
 #[no_mangle]
-pub static mut CyberpunkVR_ScannerStickNavFire: f32 = 0.90;
+pub static mut CyberpunkVR_ScannerStickNavFire: f32 = 0.70;
 #[no_mangle]
-pub static mut CyberpunkVR_ScannerStickNavRearm: f32 = 0.50;
+pub static mut CyberpunkVR_ScannerStickNavRearm: f32 = 0.40;
 /// SCANNER, WORKED WITH ONE HAND. What each of these has to become is not a preference: the game
 /// binds the hack list to the D-PAD, applying to X, the scanner's tab to RB and the tag to the right
 /// stick click. The block that emits them, down in the merge, names the file every one of those was
@@ -114,7 +114,7 @@ pub static mut CyberpunkVR_ScannerStickNavRearm: f32 = 0.50;
 /// left Y up, left X down / apply
 #[no_mangle]
 pub static mut CyberpunkVR_ScannerFaceNav: i32 = 1;
-/// right trigger tags, and does not fire
+/// right trigger tags, and does not fire (the fork's default); 0 lets RT fire in the scanner and binds R3 = tag, Y = switch tab
 #[no_mangle]
 pub static mut CyberpunkVR_ScannerTriggerTag: i32 = 1;
 /// right stick click changes the tab

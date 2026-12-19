@@ -91,6 +91,19 @@ pub static mut CyberpunkVR_NrAlternateEyes: i32 = 0;
 /// happened) -- so about as much video memory again and twice the NR GPU time. Not saved, like the switch above.
 #[no_mangle]
 pub static mut CyberpunkVR_NrDoublePass: i32 = 0;
+/// THE WORKING SIZE (upstream 0.3.1's, off by default in the fork): the model runs on the eye, or its DFR region, scaled to
+/// 100 / 75 / 50 / 25 % (0..3, WORK_SCALES) a side, so on that much less of it. Below 100 % the decode always puts the
+/// model's change on the game's full-size picture (the ratio resolve below): the small picture itself is never shown.
+#[no_mangle]
+pub static mut CyberpunkVR_NrWorkScale: i32 = 0;
+/// The ratio resolve at 100 % too (upstream's decode: the game's pixel times what the model changed), in place of the
+/// fork's (the model's picture, held to 4 times the game's brightness).
+#[no_mangle]
+pub static mut CyberpunkVR_NrRatioResolve: i32 = 0;
+/// The model's two textures in RGBA8 instead of RGBA16F: half their memory and bandwidth (back to RGBA16F when the
+/// runtime refuses it).
+#[no_mangle]
+pub static mut CyberpunkVR_NrProxy8: i32 = 0;
 /// Status. Fault: 0 none, 1 nvngx_dlssnr.dll missing, 2 an NGX export missing, 3 feature unavailable, 4 reserved,
 /// 5 CreateFeature faulted, 6 the evaluate faulted, 7 an output format the codec does not read, 8 the hooks would not go
 /// in. Disabled: a fault stopped NR (the menu's Retry clears both).
@@ -221,12 +234,18 @@ unsafe fn floats_round_trip(p: Params) -> bool {
 }
 
 // ---- the colour codec -----------------------------------------------------------------------------------------------
-/// Two descriptors a dispatch, an encode, a decode and (DFR, a moving region) a motion shift a pass, four passes a frame
-/// with the x2 pass: reused after 21 frames.
-const CODEC_RING: usize = 512;
-/// The codec's root constants: the area, paper white, colour strength, offset, then the decode's edge blend (its ramp in
-/// pixels, horizontal and vertical, and the edges it fades in from: dfr::EDGE_*).
-const CODEC_CONSTANTS: u32 = 9;
+/// Three descriptors a dispatch (t0, t1, u0), an encode, a decode and (DFR, a moving region) a motion shift a pass, four
+/// passes a frame with the x2 pass: reused after 21 frames.
+const CODEC_SLOTS: usize = 256;
+const CODEC_STRIDE: usize = 3;
+/// The codec's root constants (fsr3_shaders::CODEC's K, CodecParams in its order).
+const CODEC_CONSTANTS: u32 = 16;
+/// The decode's flags: the fork's decode (else the ratio resolve), and the model's size is the area's.
+const CODEC_FORK: u32 = 1;
+const CODEC_SAME_SIZE: u32 = 2;
+/// How far the decode lets the brightness rise: the fork's decode, and the ratio resolve (upstream's value).
+const FORK_MAX_LUMA: f32 = 4.0;
+const RATIO_MAX_LUMA: f32 = 3.0;
 /// Which of the codec's passes a dispatch runs.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CodecKind {
@@ -234,6 +253,22 @@ enum CodecKind {
     Decode,
     /// DFR: a moving region's motion vectors with its move added (fsr3_shaders::NR_MOTION_SHIFT).
     Shift,
+}
+/// What a dispatch of the codec works on: the area in the eye's image and the model's size, the area's corner, paper white
+/// and colour strength, then the decode's edge blend (its ramp in pixels, horizontal and vertical, and the edges it fades
+/// in from: dfr::EDGE_*), its flags (CODEC_*) and the brightness limit. The shift takes the vectors' addition in
+/// `paper_white`, `color_strength`'s places.
+#[derive(Clone, Copy)]
+struct CodecParams {
+    area: [u32; 2],
+    work: [u32; 2],
+    offset: [u32; 2],
+    paper_white: f32,
+    color_strength: f32,
+    feather: [f32; 2],
+    edges: u32,
+    flags: u32,
+    max_luma: f32,
 }
 struct Codec {
     root: ID3D12RootSignature,
@@ -248,11 +283,11 @@ struct Codec {
 impl Codec {
     unsafe fn new(device: &ID3D12Device) -> Option<Self> {
         let ranges = [
-            D3D12_DESCRIPTOR_RANGE { RangeType: D3D12_DESCRIPTOR_RANGE_TYPE_SRV, NumDescriptors: 1, ..Default::default() },
+            D3D12_DESCRIPTOR_RANGE { RangeType: D3D12_DESCRIPTOR_RANGE_TYPE_SRV, NumDescriptors: 2, ..Default::default() },
             D3D12_DESCRIPTOR_RANGE {
                 RangeType: D3D12_DESCRIPTOR_RANGE_TYPE_UAV,
                 NumDescriptors: 1,
-                OffsetInDescriptorsFromTableStart: 1,
+                OffsetInDescriptorsFromTableStart: 2,
                 ..Default::default()
             },
         ];
@@ -272,7 +307,24 @@ impl Codec {
                 ShaderVisibility: D3D12_SHADER_VISIBILITY_ALL,
             },
         ];
-        let desc = D3D12_ROOT_SIGNATURE_DESC { NumParameters: 2, pParameters: params.as_ptr(), ..Default::default() };
+        let linear = D3D12_STATIC_SAMPLER_DESC {
+            Filter: D3D12_FILTER_MIN_MAG_MIP_LINEAR,
+            AddressU: D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
+            AddressV: D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
+            AddressW: D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
+            MaxAnisotropy: 1,
+            ComparisonFunc: D3D12_COMPARISON_FUNC_ALWAYS,
+            MaxLOD: D3D12_FLOAT32_MAX,
+            ShaderVisibility: D3D12_SHADER_VISIBILITY_ALL,
+            ..Default::default()
+        };
+        let desc = D3D12_ROOT_SIGNATURE_DESC {
+            NumParameters: 2,
+            pParameters: params.as_ptr(),
+            NumStaticSamplers: 1,
+            pStaticSamplers: &linear,
+            ..Default::default()
+        };
         let (mut blob, mut error): (Option<ID3DBlob>, Option<ID3DBlob>) = (None, None);
         if D3D12SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1, &mut blob, Some(&mut error)).is_err() {
             log("[nr] codec root signature failed\n");
@@ -286,11 +338,10 @@ impl Codec {
             log("[nr] codec CreateRootSignature failed\n");
             return None;
         };
-        // main's HLSL (src/Render/NeuralRender.cpp), or the codec made from Rust (rust/shaders/passes/src/
-        // neural_render.rs) with CVR_SHADER_RUST=1
-        let make = |dxil: &'static [u8]| -> Option<ID3D12PipelineState> {
-            let entry = if dxil.as_ptr() == cvr_gpu::dxil::NR_ENCODE_CS.as_ptr() { "Encode" } else { "Decode" };
-            let code = cvr_gpu::dxil::pick(dxil, || crate::fsr3_shaders::compile_cs(crate::fsr3_shaders::CODEC, entry, "nr"))?;
+        // the HLSL (fsr3_shaders::CODEC), or the codec made from Rust (rust/shaders/passes/src/neural_render.rs) with
+        // CVR_SHADER_RUST=1
+        let make = |dxil: &'static [u8], source: &str, entry: &str| -> Option<ID3D12PipelineState> {
+            let code = cvr_gpu::dxil::pick(dxil, || crate::fsr3_shaders::compile_cs(source, entry, "nr"))?;
             let p = D3D12_COMPUTE_PIPELINE_STATE_DESC {
                 pRootSignature: core::mem::transmute_copy(&root),
                 CS: code.bytecode(),
@@ -298,24 +349,20 @@ impl Codec {
             };
             device.CreateComputePipelineState::<ID3D12PipelineState>(&p).ok()
         };
-        let (Some(encode), Some(decode)) = (make(cvr_gpu::dxil::NR_ENCODE_CS), make(cvr_gpu::dxil::NR_DECODE_CS)) else {
+        let (Some(encode), Some(decode)) = (
+            make(cvr_gpu::dxil::NR_ENCODE_CS, crate::fsr3_shaders::CODEC, "Encode"),
+            make(cvr_gpu::dxil::NR_DECODE_CS, crate::fsr3_shaders::CODEC, "Decode"),
+        ) else {
             log("[nr] codec PSO failed\n");
             return None;
         };
-        let shift = crate::fsr3_shaders::compile_cs(crate::fsr3_shaders::NR_MOTION_SHIFT, "Shift", "nr").and_then(|code| {
-            let p = D3D12_COMPUTE_PIPELINE_STATE_DESC {
-                pRootSignature: core::mem::transmute_copy(&root),
-                CS: D3D12_SHADER_BYTECODE { pShaderBytecode: code.GetBufferPointer(), BytecodeLength: code.GetBufferSize() },
-                ..Default::default()
-            };
-            device.CreateComputePipelineState::<ID3D12PipelineState>(&p).ok()
-        });
+        let shift = make(cvr_gpu::dxil::NR_MOTION_SHIFT_CS, crate::fsr3_shaders::NR_MOTION_SHIFT, "Shift");
         if shift.is_none() {
             log("[nr] the DFR motion shift did not build: a moving region restarts the history\n");
         }
         let hd = D3D12_DESCRIPTOR_HEAP_DESC {
             Type: D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
-            NumDescriptors: CODEC_RING as u32,
+            NumDescriptors: (CODEC_SLOTS * CODEC_STRIDE) as u32,
             Flags: D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
             NodeMask: 0,
         };
@@ -328,9 +375,8 @@ impl Codec {
         Some(Codec { root, encode, decode, shift, heap, step, ring: 0 })
     }
 
-    /// One pass, `src` (SRV) -> `dst` (UAV), each viewed in its own format; the caller has them in those states. The
-    /// decode fades its result in over `feather` pixels from the `edges` (dfr::EDGE_*) of the area; none: 0. The shift
-    /// takes the vectors' addition in `paper_white`, `color_strength`'s places.
+    /// One pass, `src` (SRV) -> `dst` (UAV), each viewed in its own format; the caller has them in those states. `shown` is
+    /// what the model was given, for the ratio resolve (SRV).
     #[allow(clippy::too_many_arguments)]
     unsafe fn run(
         &mut self,
@@ -339,57 +385,66 @@ impl Codec {
         kind: CodecKind,
         src: &ID3D12Resource,
         src_format: DXGI_FORMAT,
+        shown: Option<(&ID3D12Resource, DXGI_FORMAT)>,
         dst: &ID3D12Resource,
         dst_format: DXGI_FORMAT,
-        size: [u32; 2],
-        offset: [u32; 2],
-        paper_white: f32,
-        color_strength: f32,
-        feather: [f32; 2],
-        edges: u32,
+        p: CodecParams,
     ) {
-        let slot = (self.ring % (CODEC_RING / 2)) * 2;
-        self.ring = self.ring.wrapping_add(1);
-        let mut cpu = self.heap.GetCPUDescriptorHandleForHeapStart();
-        let mut gpu = self.heap.GetGPUDescriptorHandleForHeapStart();
-        cpu.ptr += slot * self.step;
-        gpu.ptr += (slot * self.step) as u64;
-        let sv = D3D12_SHADER_RESOURCE_VIEW_DESC {
-            Format: src_format,
-            ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2D,
-            Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
-            Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 { Texture2D: D3D12_TEX2D_SRV { MipLevels: 1, ..Default::default() } },
-        };
-        device.CreateShaderResourceView(src, Some(&sv), cpu);
-        let uv = D3D12_UNORDERED_ACCESS_VIEW_DESC {
-            Format: dst_format,
-            ViewDimension: D3D12_UAV_DIMENSION_TEXTURE2D,
-            Anonymous: D3D12_UNORDERED_ACCESS_VIEW_DESC_0 { Texture2D: D3D12_TEX2D_UAV::default() },
-        };
-        device.CreateUnorderedAccessView(dst, None::<&ID3D12Resource>, Some(&uv), D3D12_CPU_DESCRIPTOR_HANDLE { ptr: cpu.ptr + self.step });
-        list.SetDescriptorHeaps(&[Some(self.heap.clone())]);
-        list.SetComputeRootSignature(&self.root);
-        list.SetPipelineState(match kind {
+        let pipeline = match kind {
             CodecKind::Encode => &self.encode,
             CodecKind::Decode => &self.decode,
             CodecKind::Shift => match &self.shift {
                 Some(p) => p,
                 None => return,
             },
-        });
-        let k = [
-            size[0],
-            size[1],
-            paper_white.to_bits(),
-            color_strength.to_bits(),
-            offset[0],
-            offset[1],
-            feather[0].to_bits(),
-            feather[1].to_bits(),
-            edges,
+        };
+        let slot = (self.ring % CODEC_SLOTS) * CODEC_STRIDE;
+        self.ring = self.ring.wrapping_add(1);
+        let mut cpu = self.heap.GetCPUDescriptorHandleForHeapStart();
+        let mut gpu = self.heap.GetGPUDescriptorHandleForHeapStart();
+        cpu.ptr += slot * self.step;
+        gpu.ptr += (slot * self.step) as u64;
+        let at = |i: usize| D3D12_CPU_DESCRIPTOR_HANDLE { ptr: cpu.ptr + i * self.step };
+        // t1 is never left empty: the source again when there is nothing to put there
+        for (i, (resource, format)) in [(src, src_format), shown.unwrap_or((src, src_format))].into_iter().enumerate() {
+            let sv = D3D12_SHADER_RESOURCE_VIEW_DESC {
+                Format: format,
+                ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2D,
+                Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
+                Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 { Texture2D: D3D12_TEX2D_SRV { MipLevels: 1, ..Default::default() } },
+            };
+            device.CreateShaderResourceView(resource, Some(&sv), at(i));
+        }
+        let uv = D3D12_UNORDERED_ACCESS_VIEW_DESC {
+            Format: dst_format,
+            ViewDimension: D3D12_UAV_DIMENSION_TEXTURE2D,
+            Anonymous: D3D12_UNORDERED_ACCESS_VIEW_DESC_0 { Texture2D: D3D12_TEX2D_UAV::default() },
+        };
+        device.CreateUnorderedAccessView(dst, None::<&ID3D12Resource>, Some(&uv), at(2));
+        list.SetDescriptorHeaps(&[Some(self.heap.clone())]);
+        list.SetComputeRootSignature(&self.root);
+        list.SetPipelineState(pipeline);
+        let k: [u32; CODEC_CONSTANTS as usize] = [
+            p.area[0],
+            p.area[1],
+            p.work[0],
+            p.work[1],
+            p.offset[0],
+            p.offset[1],
+            p.paper_white.to_bits(),
+            p.color_strength.to_bits(),
+            p.feather[0].to_bits(),
+            p.feather[1].to_bits(),
+            p.edges,
+            p.flags,
+            p.max_luma.to_bits(),
+            0,
+            0,
+            0,
         ];
         list.SetComputeRoot32BitConstants(0, CODEC_CONSTANTS, k.as_ptr().cast(), 0);
         list.SetComputeRootDescriptorTable(1, gpu);
+        let size = if kind == CodecKind::Encode { p.work } else { p.area };
         list.Dispatch(size[0].div_ceil(8), size[1].div_ceil(8), 1);
     }
 }
@@ -437,7 +492,7 @@ const NR_APPLICATION_ID: u64 = 0x2448_0451;
 /// The port's helper, in the port's folder.
 const FORWARDER: &str = "nvngx.dll_dlssnr.dll";
 
-/// One NR feature, its two textures (the SDR proxy in, the NR result out, both the eye's output size) and the one
+/// One NR feature, its two textures (the SDR proxy in, the NR result out, both the model's working size) and the one
 /// parameter block it was created with: the runtime ties the block to its feature, a fresh one at evaluate is
 /// refused (0xBAD00005).
 #[derive(Default)]
@@ -453,14 +508,15 @@ struct Context {
     output: Option<ID3D12Resource>,
     w: u32,
     h: u32,
+    format: DXGI_FORMAT,
     broken: bool,
     /// Its first evaluate resets the history.
     fresh: bool,
     /// The Present count it was created in: its first evaluate waits for the next frame (a feature created and
     /// evaluated in one command list is how the working callers hung the GPU).
     created: u32,
-    /// Another size of its handle and pass is wanted now (the DFR region's, or the game's output resized): released once
-    /// idle, as one no longer wanted.
+    /// Another size or format of its handle and pass is wanted now (the DFR region's, the working size, or the game's output
+    /// resized): released once idle, as one no longer wanted.
     superseded: bool,
     /// DFR: where its region was on the eye at its last pass (output pixels from the eye's corner), and the copy its
     /// motion vectors go through when the region has moved since (made at the first move).
@@ -574,6 +630,8 @@ fn state() -> MutexGuard<'static, State> {
     STATE.lock().unwrap_or_else(|e| e.into_inner())
 }
 static PRESENT_FRAME: AtomicU32 = AtomicU32::new(0);
+/// The runtime refused RGBA8 textures: RGBA16F from then on.
+static PROXY8_REFUSED: AtomicBool = AtomicBool::new(false);
 static PASSES_SINCE_PRESENT: AtomicU32 = AtomicU32::new(0);
 /// The DFR page's status: each eye's NR area and its whole eye (width, height), left then right; 0 before a pass.
 static AREAS_SHOWN: [AtomicU32; 8] = [const { AtomicU32::new(0) }; 8];
@@ -714,15 +772,16 @@ impl State {
         }
     }
 
-    /// The NR feature of `handle` and `pass` at this size: found, or made (its parameter object filled for a native pass -- colour
+    /// The NR feature of `handle` and `pass` at this size and texture format: found, or made (its parameter object filled for a native pass -- colour
     /// and output the same size, Upscaling 0: the upscaling contract was refused, 0xBAD00005).
-    unsafe fn context_for(&mut self, handle: usize, pass: usize, device: &ID3D12Device, list: &ID3D12GraphicsCommandList, w: u32, h: u32) -> Option<usize> {
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn context_for(&mut self, handle: usize, pass: usize, device: &ID3D12Device, list: &ID3D12GraphicsCommandList, w: u32, h: u32, format: DXGI_FORMAT) -> Option<usize> {
         let mut free = None;
         let frame = PRESENT_FRAME.load(Relaxed);
         for (i, c) in self.contexts.iter_mut().enumerate() {
             // The game may still have commands in flight at the old extent: its release retires every context of the
             // handle.
-            if c.handle == handle && c.pass == pass && c.w == w && c.h == h {
+            if c.handle == handle && c.pass == pass && c.w == w && c.h == h && c.format == format {
                 c.superseded = false;
                 // back after a pause (the DFR region switched off and on again): its history is that old
                 if frame.wrapping_sub(c.last) > 2 {
@@ -787,7 +846,7 @@ impl State {
         put!(CyberpunkVR_NrCreateResult, r);
         if r == GUARD_FAULT_CREATE {
             let last = PRESENT_FRAME.load(Relaxed);
-            self.contexts[index] = Context { handle, pass, last, params: params as usize, w, h, broken: true, ..Default::default() };
+            self.contexts[index] = Context { handle, pass, last, params: params as usize, w, h, format, broken: true, ..Default::default() };
             fault(5);
             log(&format!("[nr] CreateFeature(18) FAULTED (handle {handle:#x})\n"));
             return Some(index);
@@ -802,15 +861,15 @@ impl State {
             }
             return None;
         }
-        let color = texture(device, w, h, w!("CVR_NR_Proxy"));
-        let output = texture(device, w, h, w!("CVR_NR_Result"));
+        let color = texture_of(device, w, h, format, w!("CVR_NR_Proxy"));
+        let output = texture_of(device, w, h, format, w!("CVR_NR_Result"));
         if self.codec.is_none() && !self.codec_tried {
             self.codec_tried = true;
             self.codec = Codec::new(device);
         }
         let broken = color.is_none() || output.is_none() || self.codec.is_none();
         let created = PRESENT_FRAME.load(Relaxed);
-        self.contexts[index] = Context { handle, pass, last: created, feature: feature as usize, params: params as usize, color, output, w, h, broken, fresh: true, created, superseded: false, origin: [0, 0], motion: None };
+        self.contexts[index] = Context { handle, pass, last: created, feature: feature as usize, params: params as usize, color, output, w, h, format, broken, fresh: true, created, superseded: false, origin: [0, 0], motion: None };
         put!(CyberpunkVR_NrContexts, self.live());
         let after = self.vram(device.GetAdapterLuid());
         let now = windows::Win32::System::SystemInformation::GetLocalTime();
@@ -879,9 +938,6 @@ unsafe fn set_tuning(p: Params) {
     p.set_uint(c"DLSSNR.Style", get!(CyberpunkVR_NrStyle).max(0) as u32);
 }
 
-unsafe fn texture(device: &ID3D12Device, w: u32, h: u32, name: PCWSTR) -> Option<ID3D12Resource> {
-    texture_of(device, w, h, DXGI_FORMAT_R16G16B16A16_FLOAT, name)
-}
 unsafe fn texture_of(device: &ID3D12Device, w: u32, h: u32, format: DXGI_FORMAT, name: PCWSTR) -> Option<ID3D12Resource> {
     let hp = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() };
     let rd = D3D12_RESOURCE_DESC {
@@ -935,14 +991,23 @@ pub struct EyeAreas {
     pub motion_scale: [f32; 2],
 }
 
+/// The working sizes, a side (CyberpunkVR_NrWorkScale).
+const WORK_SCALES: [f64; 4] = [1.0, 0.75, 0.5, 0.25];
+/// The model's size for an area at a working scale: even, 64 pixels a side at least, never more than the area.
+fn work_size(area: [u32; 2], scale: i32) -> [u32; 2] {
+    let f = WORK_SCALES[scale.clamp(0, WORK_SCALES.len() as i32 - 1) as usize];
+    area.map(|full| if f >= 1.0 || full <= 64 { full } else { (((f64::from(full) * f).round() as u32) & !1).clamp(64, full) })
+}
+
 /// One eye's pass.
 struct Job<'a> {
     list: &'a ID3D12GraphicsCommandList,
     device: &'a ID3D12Device,
-    /// The game's DLSS output; the eye's area at `at`, the context's size.
+    /// The game's DLSS output; the eye's area at `at`, `area` large (the context's size, unless the working size is below).
     output: &'a ID3D12Resource,
     format: DXGI_FORMAT,
     at: [u32; 2],
+    area: [u32; 2],
     motion: &'a ID3D12Resource,
     motion_area: EyeArea,
     depth: &'a ID3D12Resource,
@@ -975,7 +1040,21 @@ impl State {
             return true;
         };
         let c = &self.contexts[index];
-        let (w, h, feature, params) = (c.w, c.h, c.feature, Params(c.params as *mut c_void));
+        let (w, h, proxy, feature, params) = (c.w, c.h, c.format, c.feature, Params(c.params as *mut c_void));
+        // below 100 % the model's picture is only the change put on the game's (the ratio resolve)
+        let same_size = [w, h] == j.area;
+        let ratio = !same_size || get!(CyberpunkVR_NrRatioResolve) != 0;
+        let codec_params = CodecParams {
+            area: j.area,
+            work: [w, h],
+            offset: j.at,
+            paper_white: get!(CyberpunkVR_NrPaperWhite),
+            color_strength: 1.0,
+            feather: [0.0; 2],
+            edges: 0,
+            flags: if ratio { 0 } else { CODEC_FORK } | if same_size { CODEC_SAME_SIZE } else { 0 },
+            max_luma: if ratio { RATIO_MAX_LUMA } else { FORK_MAX_LUMA },
+        };
         let slot = j.eye + 2 * j.pass;
         let stamp = |s: &State, stamp: u32| {
             if let Some(t) = &s.timer {
@@ -983,11 +1062,10 @@ impl State {
             }
         };
         let (uav, read) = (D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-        let paper_white = get!(CyberpunkVR_NrPaperWhite);
         stamp(self, 0);
         transition(j.list, j.output, uav, read);
         let Some(codec) = self.codec.as_mut() else { return true };
-        codec.run(j.device, j.list, CodecKind::Encode, j.output, j.format, &color, DXGI_FORMAT_R16G16B16A16_FLOAT, [w, h], j.at, paper_white, 1.0, [0.0; 2], 0);
+        codec.run(j.device, j.list, CodecKind::Encode, j.output, j.format, None, &color, proxy, codec_params);
         transition(j.list, j.output, read, uav);
         uav_barrier(j.list, &color);
         stamp(self, 1);
@@ -995,10 +1073,12 @@ impl State {
         // A wrong motion scale is moving colour noise: the history reprojects with MVec * scale, in pixels.
         let (render_x, render_y) = (j.motion_scale[0] * j.motion_span[0] as f32, j.motion_scale[1] * j.motion_span[1] as f32);
         let mode = get!(CyberpunkVR_NrMVecScaleMode);
+        // the model's pixels per output pixel: 1 at the full working size
+        let worked = [w as f32 / j.area[0].max(1) as f32, h as f32 / j.area[1].max(1) as f32];
         let (base_x, base_y) = match mode {
             1 => (render_x, render_y),
             2 => (-render_x, -render_y),
-            3 => (j.output_span[0] as f32, j.output_span[1] as f32),
+            3 => (j.output_span[0] as f32 * worked[0], j.output_span[1] as f32 * worked[1]),
             _ => (1.0, 1.0),
         };
         let scale = [base_x * get!(CyberpunkVR_NrMotionScaleX), base_y * get!(CyberpunkVR_NrMotionScaleY)];
@@ -1010,7 +1090,7 @@ impl State {
         let moved = [j.origin[0] as i32 - before[0] as i32, j.origin[1] as i32 - before[1] as i32];
         // the vectors' pixels per output pixel: the motion image's (the render size) unless the scale is the output's
         let per_output = if mode == 3 {
-            [1.0; 2]
+            worked
         } else {
             [j.motion_span[0] as f32 / j.output_span[0].max(1) as f32, j.motion_span[1] as f32 / j.output_span[1].max(1) as f32]
         };
@@ -1099,21 +1179,27 @@ impl State {
         if self.evaluate_logs < 6 {
             self.evaluate_logs += 1;
             log(&format!(
-                "[nr] evaluate handle {:#x} -> 0x{r:08X} ({w}x{h} at {},{}; motion {}x{} at {},{} scale {:.4},{:.4})\n",
-                self.contexts[index].handle, j.at[0], j.at[1], m.width, m.height, m.left, m.top, j.motion_scale[0], j.motion_scale[1]
+                "[nr] evaluate handle {:#x} -> 0x{r:08X} ({w}x{h} for {}x{} at {},{}; motion {}x{} at {},{} scale {:.4},{:.4})\n",
+                self.contexts[index].handle, j.area[0], j.area[1], j.at[0], j.at[1], m.width, m.height, m.left, m.top, j.motion_scale[0], j.motion_scale[1]
             ));
         }
         if ngx_failed(r) {
+            if proxy != DXGI_FORMAT_R16G16B16A16_FLOAT && fresh && !PROXY8_REFUSED.swap(true, Relaxed) {
+                log("[nr] the runtime refused the RGBA8 textures: RGBA16F from now on\n");
+            }
             return true;
         }
         transition(j.list, &result, uav, read);
+        transition(j.list, &color, uav, read);
         // the blend onto the game's picture: the colour strength, times the intensity above 1 (the bridge's push past the
         // model's own strength), nothing at intensity 0
         let intensity = get!(CyberpunkVR_NrIntensity).clamp(0.0, 2.0);
         let blend = get!(CyberpunkVR_NrColorStrength).clamp(0.0, 1.0) * if intensity <= 0.0 { 0.0 } else { intensity.max(1.0) };
         if let Some(codec) = self.codec.as_mut() {
-            codec.run(j.device, j.list, CodecKind::Decode, &result, DXGI_FORMAT_R16G16B16A16_FLOAT, j.output, j.format, [w, h], j.at, paper_white, blend, j.feather, j.edges);
+            let p = CodecParams { color_strength: blend, feather: j.feather, edges: j.edges, ..codec_params };
+            codec.run(j.device, j.list, CodecKind::Decode, &result, proxy, Some((&color, proxy)), j.output, j.format, p);
         }
+        transition(j.list, &color, read, uav);
         transition(j.list, &result, read, uav);
         stamp(self, 3);
         if let Some(t) = &self.timer {
@@ -1157,7 +1243,19 @@ impl State {
             return None;
         }
         let codec = self.codec.as_mut()?;
-        codec.run(j.device, j.list, CodecKind::Shift, j.motion, source, &copy, format, [m.width, m.height], [m.left, m.top], add[0], add[1], [0.0; 2], 0);
+        let size = [m.width, m.height];
+        let p = CodecParams {
+            area: size,
+            work: size,
+            offset: [m.left, m.top],
+            paper_white: add[0],
+            color_strength: add[1],
+            feather: [0.0; 2],
+            edges: 0,
+            flags: 0,
+            max_luma: 1.0,
+        };
+        codec.run(j.device, j.list, CodecKind::Shift, j.motion, source, None, &copy, format, p);
         transition(j.list, &copy, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
         Some(copy)
     }
@@ -1363,12 +1461,13 @@ unsafe fn after_evaluate(list: *mut c_void, handle: *const c_void, params: *cons
     for (k, v) in [out.width, out.height, areas.output.width, areas.output.height].into_iter().enumerate() {
         AREAS_SHOWN[eye * 4 + k].store(v, Relaxed);
     }
-    let (w, h) = (out.width, out.height);
+    let [w, h] = work_size([out.width, out.height], get!(CyberpunkVR_NrWorkScale));
+    let proxy = if get!(CyberpunkVR_NrProxy8) != 0 && !PROXY8_REFUSED.load(Relaxed) { DXGI_FORMAT_R8G8B8A8_UNORM } else { DXGI_FORMAT_R16G16B16A16_FLOAT };
     // One pass, or two with the x2 pass: the second encodes the eye as the first decoded it, in the same command list, so
     // both are done before the eye's capture and frame generation. It runs only after a first pass that worked.
     let passes = if get!(CyberpunkVR_NrDoublePass) != 0 { 2 } else { 1 };
     for pass in 0..passes {
-        let Some(index) = s.context_for(handle as usize, pass, &device, list, w, h) else { return };
+        let Some(index) = s.context_for(handle as usize, pass, &device, list, w, h, proxy) else { return };
         let c = &mut s.contexts[index];
         c.last = frame;
         // made in this frame: its set-up goes through the game's submit first, the first evaluate is the next frame's
@@ -1385,6 +1484,7 @@ unsafe fn after_evaluate(list: *mut c_void, handle: *const c_void, params: *cons
             output: &output,
             format: od.Format,
             at: [out.left, out.top],
+            area: [out.width, out.height],
             motion: &motion,
             motion_area,
             depth: &depth,
@@ -1738,6 +1838,10 @@ pub fn draw_controls() {
     ui::tooltip(c"Half the work: the left eye on even frames, the right on odd, the other eye showing\nthe game's own picture. Each eye's history updates at half rate and may shimmer.");
     checkbox(c"x2 pass (experimental)", &raw mut CyberpunkVR_NrDoublePass);
     ui::tooltip(c"Runs the neural render twice on each eye, the second pass on the first one's picture,\nbefore the frame goes on to frame generation: 4 passes per frame. Twice the GPU time and\nabout twice the video memory (a second neural render per eye). Off at every start.");
+    combo(c"Working size", &raw mut CyberpunkVR_NrWorkScale, &[c"100 % (default)", c"75 %", c"50 %", c"25 %"]);
+    ui::tooltip(c"The size the model works at, a side. Smaller = much less GPU time and video memory: 75 %% is\nabout half the pixels, 50 %% a quarter. Below 100 %% the model's change goes onto the game's\nfull-size picture, so its detail stays.");
+    checkbox(c"8-bit model textures", &raw mut CyberpunkVR_NrProxy8);
+    ui::tooltip(c"Half the memory and bandwidth for the picture the model reads and writes. Off = 16-bit.");
 
     crate::vr_widgets::section(c"MODEL");
     combo(
@@ -1777,6 +1881,10 @@ pub fn draw_controls() {
     crate::vr_widgets::section(c"COLOUR");
     slider(c"Colour strength", &raw mut CyberpunkVR_NrColorStrength, 0.0, 1.0, c"%.2f");
     ui::tooltip(c"How much of the neural render's picture replaces the game's: 0 = none, 1 = all.");
+    ui::begin_disabled(get!(CyberpunkVR_NrWorkScale) != 0);
+    checkbox(c"Keep the game's detail (ratio resolve)", &raw mut CyberpunkVR_NrRatioResolve);
+    ui::end_disabled();
+    ui::tooltip(c"Puts the model's change on the game's picture instead of showing the model's picture.\nAlways on below 100 %% working size.");
     slider(c"Scene paper white", &raw mut CyberpunkVR_NrPaperWhite, 0.1, 4.0, c"%.2f");
     ui::tooltip(c"The scene brightness taken as white when the HDR picture is mapped for the model.");
 }
@@ -1789,6 +1897,15 @@ mod tests {
         assert!(super::ngx_failed(0xBAD0_000C));
         assert!(!super::ngx_failed(1));
         assert!(!super::ngx_failed(0xDEAD_0003));
+    }
+    #[test]
+    fn the_working_size_is_even_and_never_above_the_area() {
+        use super::work_size;
+        assert_eq!(work_size([1701, 999], 0), [1701, 999]);
+        assert_eq!(work_size([2536, 2040], 1), [1902, 1530]);
+        assert_eq!(work_size([2536, 2040], 2), [1268, 1020]);
+        assert_eq!(work_size([100, 60], 3), [64, 60]);
+        assert_eq!(work_size([1000, 1000], 9), [250, 250]);
     }
     #[test]
     fn timer_ring_indices() {

@@ -21,15 +21,18 @@ extern "C" {
 }
 
 /// The pages, in the panel's own tab order.
-pub const PAGE_COUNT: i32 = 11;
-const PAGE_NAMES: [&CStr; 11] = [
-    c"GENERAL",
-    c"FRAMEGEN",
-    c"HUD",
+pub const PAGE_COUNT: i32 = 14;
+const PAGE_NAMES: [&CStr; PAGE_COUNT as usize] = [
     c"CONTROLS",
-    c"STEREO",
-    c"AVATAR",
-    c"OVERLAY",
+    c"DRIVING",
+    c"BODY",
+    c"HANDS",
+    c"HUD",
+    c"DISPLAY",
+    c"FOVEATED",
+    c"FRAMEGEN",
+    c"BINDINGS",
+    c"ADVANCED",
     // the fork's pages
     c"DLSS5-NR",
     c"FSR3",
@@ -226,12 +229,9 @@ fn record(page: i32, edits: Vec<Edit>, state: &mut LiveControlsUiState) -> (bool
         indent: 0,
     });
     RECORDING.store(true, Release);
-    let changed = if (0..=5).contains(&page) || (7..=10).contains(&page) {
+    let changed = if (0..PAGE_COUNT).contains(&page) {
         // SAFETY: the snapshot, for the pass.
         unsafe { crate::overlay_panels::cvr_draw_live_controls(state, page, core::ptr::null_mut()) }
-    } else if page == 6 {
-        // SAFETY: as above.
-        unsafe { crate::vr_style::cvr_draw_overlay_page(state) }
     } else {
         false
     };
@@ -540,6 +540,18 @@ pub fn progress(fraction: f32) {
 pub fn separator() {
     with(|r| {
         r.add(b'X', None);
+    })
+}
+/// Explicit end of a collapsible section so subsequent items are never swallowed when that header is folded.
+pub fn section_end() {
+    with(|r| {
+        r.add(b'E', None);
+    })
+}
+/// Column break marker for wide 2-column VR Settings layouts (no-op in ImGui / VR Lobby).
+pub fn column_break() {
+    with(|r| {
+        r.add(b'M', None);
     })
 }
 pub fn tooltip(text: &[u8]) {

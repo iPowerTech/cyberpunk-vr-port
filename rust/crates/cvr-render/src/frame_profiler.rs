@@ -135,23 +135,41 @@ pub fn present(now: i64) {
     }
 }
 
-/// The records of the last second summed, and how many of their frames the player sat in a vehicle.
 #[cfg(feature = "rust-build")]
 struct Second {
     start: i64,
     frames: u64,
     in_vehicle: u64,
     nodes: u64,
+    max_interval_us: u32,
+    hitches_25ms: u32,
     /// interval, game thread, render CPU, render span, GPU frame (us)
     sums: [u64; 5],
 }
-/// Once a second with the verbose log on, a "[frame-cost]" line: where a frame's time went (the game thread, the render
-/// graph's CPU and its critical path, the GPU frame timer) and whether the player was in a vehicle -- to tell what grows
-/// when the frame slows in a car (2026-12-12, game 2.51).
+
+/// Once a second with verbose log or `CVR_FRAME_COST=1`, emit `[frame-cost]` breakdown.
 #[cfg(feature = "rust-build")]
 fn second(r: &FrameRecord, now: i64) {
-    use std::sync::Mutex;
-    static S: Mutex<Second> = Mutex::new(Second { start: 0, frames: 0, in_vehicle: 0, nodes: 0, sums: [0; 5] });
+    use std::sync::{Mutex, OnceLock};
+    static FORCE: OnceLock<bool> = OnceLock::new();
+    let force = *FORCE.get_or_init(|| std::env::var("CVR_FRAME_COST").is_ok_and(|v| v == "1"));
+    #[allow(non_upper_case_globals)]
+    unsafe extern "C" {
+        #[link_name = "?g_verboseLog@@3HC"]
+        static g_verboseLog: i32;
+    }
+    if !force && unsafe { core::ptr::read_volatile(&raw const g_verboseLog) } == 0 {
+        return;
+    }
+    static S: Mutex<Second> = Mutex::new(Second {
+        start: 0,
+        frames: 0,
+        in_vehicle: 0,
+        nodes: 0,
+        max_interval_us: 0,
+        hitches_25ms: 0,
+        sums: [0; 5],
+    });
     let mut s = S.lock().unwrap_or_else(|e| e.into_inner());
     if s.start == 0 {
         s.start = now;
@@ -159,37 +177,39 @@ fn second(r: &FrameRecord, now: i64) {
     s.frames += 1;
     s.in_vehicle += u64::from(crate::vrcore_exports::g_isInVehicle.load(Relaxed));
     s.nodes += u64::from(r.render_nodes);
+    if r.interval_us > s.max_interval_us {
+        s.max_interval_us = r.interval_us;
+    }
+    if r.interval_us >= 25_000 {
+        s.hitches_25ms += 1;
+    }
     for (sum, v) in s.sums.iter_mut().zip([r.interval_us, r.game_us, r.render_cpu_us, r.render_span_us, r.gpu_us]) {
         *sum += u64::from(v);
     }
     if now - s.start < frequency() {
         return;
     }
-    let done = core::mem::replace(&mut *s, Second { start: now, frames: 0, in_vehicle: 0, nodes: 0, sums: [0; 5] });
+    let done = core::mem::replace(
+        &mut *s,
+        Second { start: now, frames: 0, in_vehicle: 0, nodes: 0, max_interval_us: 0, hitches_25ms: 0, sums: [0; 5] },
+    );
     drop(s);
-    #[allow(non_upper_case_globals)]
-    unsafe extern "C" {
-        /// volatile int g_verboseLog (src/Core/VrCore.cpp): F10's and the launcher's "Verbose log".
-        #[link_name = "?g_verboseLog@@3HC"]
-        static g_verboseLog: i32;
-    }
-    // SAFETY: the C++ half's volatile int.
-    if unsafe { core::ptr::read_volatile(&raw const g_verboseLog) } == 0 {
-        return;
-    }
     let n = done.frames.max(1) as f64;
     let ms = |i: usize| done.sums[i] as f64 / n / 1000.0;
     cvr_host::log::write(&format!(
-        "[frame-cost] {} frames: interval {:.2} ms, game thread {:.2} ms, render CPU {:.2} ms (critical path {:.2} ms, {:.0} nodes), GPU frame {:.2} ms; in a vehicle {} of {}\n",
+        "[frame-cost] {} f ({:.1} fps): int={:.2}ms (max={:.2}ms, >=25ms={}) gt={:.2}ms rcpu={:.2}ms (span={:.2}ms, {:.0}n) gpu={:.2}ms veh={}/{}\n",
         done.frames,
+        1000.0 / ms(0).max(0.001),
         ms(0),
+        done.max_interval_us as f64 / 1000.0,
+        done.hitches_25ms,
         ms(1),
         ms(2),
         ms(3),
         done.nodes as f64 / n,
         ms(4),
         done.in_vehicle,
-        done.frames
+        done.frames,
     ));
 }
 

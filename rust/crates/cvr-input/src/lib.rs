@@ -731,7 +731,14 @@ pub mod scanner {
         pub fn held(&self) -> bool {
             self.held && self.claimed && self.armed
         }
+        /// The hand rests in the ear's zone: a fresh press now is the scanner's.
+        pub fn at_ear(&self) -> bool {
+            self.armed && self.out_ms == 0.0
+        }
     }
+    /// The left grip's next squeeze is the scanner's (xr_scanner_button=0, the left hand at its ear). The zone reaches into
+    /// the one behind the left shoulder where the healing item is taken by the same grip, which begins where this one ends.
+    pub static LEFT_GRIP_AT_EAR: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
     /// The raw click's other owner (main's DeferredLeftStickClick): the left stick's click doubles as the D-pad's
     /// modifier, so its L3 is emitted for one frame on the release -- never for a hold another owner (the scanner, a
@@ -1151,7 +1158,7 @@ pub mod prompts {
     ///   RB          the right stick's click with the right grip (the combat gadget's chord); alone in the scanner (its
     ///               tabs); the D-pad's left in a car (the radio); the right trigger with a gun out at the wheel (the shot);
     ///   LB / RB     in a menu the grips (the icon replaced);
-    ///   R3          in the scanner the right trigger (the tag);
+    ///   R3          in the scanner the right trigger (the tag), on foot; in a vehicle the click, and the tabs are Y;
     ///   B, R3       the dash is the right stick pushed up, the crouch pushed down;
     ///   L3          the sprint is the left stick pushed up (unless it is set to the click, or to the right stick's push);
     ///               in a car the autopilot is the right stick's click.
@@ -1189,14 +1196,14 @@ pub mod prompts {
             "right_shoulder" => match action {
                 "VehicleInsideWheel" => Some((format!("{stick}_axis_left"), CHORD_DPAD)),
                 "ShootPrimary" | "ShootTertiary" | "RangedAttack" | "MeleeAttack" | "UI_FakeRangedAttack" => Some(("right_trigger".into(), 0)),
-                "DescriptionChange" | "OpenQuickHackPanel" => Some(("right_thumb".into(), 0)),
+                "DescriptionChange" | "OpenQuickHackPanel" => Some(((if at.mounted { "y" } else { "right_thumb" }).into(), 0)),
                 "UseCombatGadget" => Some(("right_thumb".into(), CHORD_GADGET)),
                 _ if at.menu => Some((part.to_string(), GRIP_RIGHT)),
                 _ if at.mounted => None,
                 _ => Some(("right_thumb".into(), CHORD_GADGET)),
             },
             "left_shoulder" if at.menu => Some((part.to_string(), GRIP_LEFT)),
-            "right_thumb" if action == "TagButton" => Some(("right_trigger".into(), 0)),
+            "right_thumb" if action == "TagButton" && !at.mounted => Some(("right_trigger".into(), 0)),
             "b" if matches!(action, "Dodge" | "Dodge_Tutorial" | "UI_FakeDodge") && !at.mounted => Some(("right_axis_up".into(), 0)),
             "b" | "right_thumb" if matches!(action, "ToggleCrouch" | "Crouch") && !at.mounted => Some(("right_axis_down".into(), 0)),
             "left_thumb" if matches!(action, "HoldAutodrive" | "ToggleAutodrive" | "VehicleAutodrive") => Some(("right_thumb".into(), 0)),

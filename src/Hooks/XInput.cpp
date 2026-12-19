@@ -216,8 +216,8 @@ extern "C" __declspec(dllexport) int32_t CyberpunkVR_VehicleDialogConfirmOnA = 1
 // Defined in Rust: rust/crates/cvr-render/src/input_exports.rs.
 #else
 extern "C" __declspec(dllexport) int32_t CyberpunkVR_ScannerStickNav      = 1;
-extern "C" __declspec(dllexport) float   CyberpunkVR_ScannerStickNavFire  = 0.90f;
-extern "C" __declspec(dllexport) float   CyberpunkVR_ScannerStickNavRearm = 0.50f;
+extern "C" __declspec(dllexport) float   CyberpunkVR_ScannerStickNavFire  = 0.70f;
+extern "C" __declspec(dllexport) float   CyberpunkVR_ScannerStickNavRearm = 0.40f;
 
 // SCANNER, WORKED WITH ONE HAND. What each of these has to become is not a preference: the game
 // binds the hack list to the D-PAD, applying to X, the scanner's tab to RB and the tag to the right

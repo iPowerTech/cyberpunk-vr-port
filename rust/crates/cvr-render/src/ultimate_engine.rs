@@ -12,6 +12,9 @@ use std::sync::{Mutex, OnceLock};
 use cvr_engine::code;
 use cvr_settings::ultimate::{Ultimate, ENGINE_GAME, ENGINE_ON};
 
+/// The fork hides these options in the page and leaves them as the game has them, whatever vrport.ini says.
+pub const SHOWN: bool = false;
+
 const NAME: usize = 0x08;
 const CATEGORY: usize = 0x10;
 const VALUE: usize = 0x30;

@@ -200,7 +200,7 @@ fn draw_picture(u: &mut Ultimate) -> bool {
         *u = u.neutral_picture();
         changed = true;
     }
-    ui::tooltip(c"Every slider below back to where it changes nothing. The LUT and the engine's options stay.");
+    ui::tooltip(c"Every slider below back to where it changes nothing. The LUT stays.");
     ui::same_line();
     if ui::button(c"Cinematic") {
         *u = u.cinematic_picture();
@@ -294,7 +294,7 @@ pub fn draw_controls(u: &mut Ultimate) -> bool {
     let mut changed = check(
         c"ULTIMATE look",
         &mut u.on,
-        c"The master switch of this page. Off: the game's picture, and the engine's options as the game has them.",
+        c"The master switch of this page. Off: the game's picture.",
     );
     ui::text_wrapped(c"Colors, contrast and bloom worked on each eye's picture as it goes to the headset, without ReShade. The HUD panel and the menus keep the game's colors; the monitor too, unless the launcher has it show one eye.", &[]);
     ui::begin_disabled(u.on == 0);
@@ -302,7 +302,7 @@ pub fn draw_controls(u: &mut Ultimate) -> bool {
     changed |= draw_lut(u);
     crate::vr_widgets::section(c"PICTURE");
     changed |= draw_picture(u);
-    if ui::collapsing_header(c"ENGINE OPTIONS", 0) {
+    if crate::ultimate_engine::SHOWN && ui::collapsing_header(c"ENGINE OPTIONS", 0) {
         changed |= draw_engine(u);
     }
     ui::end_disabled();

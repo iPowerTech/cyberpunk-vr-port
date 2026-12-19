@@ -294,6 +294,30 @@ unsafe fn rt_depot_mount(depot: *mut c_void, load_archives: usize, base: *const 
         result
     }
 }
+/// The archives mounted in the depot's Mod groups (0x50 each, the path at +0x10).
+///
+/// # Safety
+/// The engine's depot, its archives initialized.
+unsafe fn rt_depot_mod_archives(depot: *mut c_void) -> Vec<String> {
+    const GROUP: usize = 0x38;
+    const ARCHIVE: usize = 0x50;
+    const MOD: u32 = 6;
+    let mut paths = Vec::new();
+    // SAFETY: as documented.
+    unsafe {
+        let (groups, count) = array_parts(depot.cast::<u8>().add(0x10).cast());
+        for group in (0..count as usize).map(|i| groups.add(i * GROUP)).filter(|g| *(g.add(0x30) as *const u32) == MOD) {
+            let (archives, count) = array_parts(group.cast());
+            for i in 0..count as usize {
+                let path = (*(archives.add(i * ARCHIVE + 0x10) as *const EngineString)).c_str();
+                if !path.is_null() {
+                    paths.push(CStr::from_ptr(path).to_string_lossy().into_owned());
+                }
+            }
+        }
+    }
+    paths
+}
 /// `ResourceLoader::Get()->LoadAsync<CResource>(path)` into `out`.
 ///
 /// # Safety
@@ -716,6 +740,10 @@ fn mount(depot: *mut c_void) {
 unsafe extern "C" fn detour_initialize_archives(depot: *mut c_void) {
     // SAFETY: the original, attached before this could run.
     unsafe { original::<InitializeArchivesFn>(&INITIALIZE_ARCHIVES)(depot) };
+    // SAFETY: the depot the game has just initialized.
+    for path in unsafe { rt_depot_mod_archives(depot) } {
+        log!("[archive] mod archive mounted by the game: {path}\n");
+    }
     let started = Instant::now();
     mount(depot);
     prepare(depot);

@@ -97,6 +97,8 @@ pub mod framegen_core;
 pub mod framegen_overlay;
 pub mod geometry_checkpoint;
 pub mod geometry_compare;
+pub mod fx_pass;
+pub mod fx_source;
 pub mod gpu_diag;
 pub mod group_resolve;
 pub mod hardware_telemetry;

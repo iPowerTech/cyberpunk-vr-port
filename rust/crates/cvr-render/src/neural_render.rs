@@ -19,6 +19,12 @@
 //! eye's area only, with one NR feature (one history) per DLSS handle and size. An evaluate under engine stereo outside
 //! an eye's is left alone; without engine stereo the whole resources are the one picture.
 //!
+//! ON A RADEON (2026-12-20) there is no DLSS and no NGX: the same pass runs after the game's FSR 3.1 / FSR 4 dispatch
+//! instead (after_fsr, from upscaler_views.rs, the eyes' areas from foveated_fsr::upscaled), through the same helper, with
+//! the AMD runtime cyberpunkvrport\amdnr\amdnr_core.dll in place of nvngx_dlssnr.dll: it exports the same NGX entries and
+//! gives its own parameter blocks. The runtime follows the game's GPU, the attach point the game's upscaler: FSR on an
+//! NVIDIA GPU takes NVIDIA's runtime. The settings page shown is the GPU's (amd_page).
+//!
 //! COLOUR. The model wants a display-encoded [0, 1] input; the game's output is scene-linear HDR (R11G11B10 float on 2.5,
 //! RGBA16F before). The codec (rust/shaders/passes/src/neural_render.rs) tonemaps the eye's output into an SDR proxy
 //! before NR and decodes the result back after, clamped against the original.
@@ -29,7 +35,7 @@
 #![allow(non_upper_case_globals, unsafe_op_in_unsafe_fn)]
 use core::ffi::{c_char, c_void, CStr};
 use core::mem::ManuallyDrop;
-use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering::Relaxed};
+use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU8, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use windows::core::{w, Interface, PCWSTR};
@@ -39,6 +45,7 @@ use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIAdapter3, IDXGIFactory4, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, DXGI_QUERY_VIDEO_MEMORY_INFO};
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+use windows::Win32::System::WindowsProgramming::{GetPrivateProfileStringW, WritePrivateProfileStringW};
 
 // ---- the exports: the switch and the model's knobs, live from the STEREO page; none saved -------------------------
 // (a build that crashes with NR on cannot crash the next start)
@@ -106,7 +113,8 @@ pub static mut CyberpunkVR_NrRatioResolve: i32 = 0;
 pub static mut CyberpunkVR_NrProxy8: i32 = 0;
 /// Status. Fault: 0 none, 1 nvngx_dlssnr.dll missing, 2 an NGX export missing, 3 feature unavailable, 4 reserved,
 /// 5 CreateFeature faulted, 6 the evaluate faulted, 7 an output format the codec does not read, 8 the hooks would not go
-/// in. Disabled: a fault stopped NR (the menu's Retry clears both).
+/// in, 9 the port's helper missing, 10 the runtime would not start, 11 the AMD runtime missing, 12 its model missing.
+/// Disabled: a fault stopped NR (the menu's Retry clears both).
 #[no_mangle]
 pub static mut CyberpunkVR_NrArmed: i32 = 0;
 #[no_mangle]
@@ -170,6 +178,84 @@ fn fault(reason: i32) {
 const NGX_MODULES: [PCWSTR; 2] = [w!("_nvngx.dll"), w!("nvngx.dll")];
 const GUARD_FAULT_CREATE: u32 = 0xDEAD_0003;
 const GUARD_FAULT_RELEASE: u32 = 0xDEAD_0004;
+
+/// The AMD runtime, in the port's folder, and the model it runs: one of the two is enough (made on the player's PC from
+/// their own nvngx_dlssnr.dll; never part of a package).
+const AMD_CORE: &str = "amdnr\\amdnr_core.dll";
+const AMD_MODELS: [&str; 2] = ["amdnr\\dlssnr-amd\\CC_SMALL_FP8.bin", "amdnr\\dlssnr-amd\\CC_SILVER_AARDWOLD.bin"];
+const VENDOR_AMD: u32 = 0x1002;
+/// The game runs on a Radeon: the AMD runtime.
+fn amd_runtime() -> bool {
+    crate::single_pass::game_vendor() == Some(VENDOR_AMD)
+}
+/// The AMD page instead of the DLSS 5 one: on a Radeon, or (TEST ONLY) with cvr_simulate_amd.txt beside the game's exe, where
+/// the GPU's own runtime still does the work.
+pub fn amd_page() -> bool {
+    static SIMULATED: OnceLock<bool> = OnceLock::new();
+    amd_runtime() || *SIMULATED.get_or_init(|| cvr_host::paths::test_marker("cvr_simulate_amd.txt"))
+}
+/// The settings page's number (0-based) and name.
+pub const PAGE: i32 = 10;
+pub fn page_name() -> &'static CStr {
+    if amd_page() {
+        c"AMDNR"
+    } else {
+        c"DLSS5-NR"
+    }
+}
+
+/// The AMD runtime's settings file (it reads it again about once a second) and its networks as the page offers them:
+/// [Network] Model, [CC_SMALL_FP8_OPTIMIZED] Layers.
+const AMD_INI: &str = "amdnr\\dlssnr-amd.ini";
+const AMD_NETWORKS: [(PCWSTR, PCWSTR); 3] =
+    [(w!("CC_SMALL_FP8"), w!("0")), (w!("CC_SMALL_FP8_OPTIMIZED"), w!("0")), (w!("CC_SMALL_FP8_OPTIMIZED"), w!("2"))];
+fn amd_ini() -> Vec<u16> {
+    let path = cvr_host::paths::file(cvr_host::paths::Folder::Root, AMD_INI);
+    path.as_os_str().to_string_lossy().encode_utf16().chain(Some(0)).collect()
+}
+/// The network chosen (an index into AMD_NETWORKS; another the file names counts as the first), read once.
+static AMD_NETWORK: OnceLock<AtomicI32> = OnceLock::new();
+fn amd_network() -> &'static AtomicI32 {
+    AMD_NETWORK.get_or_init(|| {
+        let ini = amd_ini();
+        // SAFETY: NUL-terminated names and a buffer of its own length.
+        let read = |section: PCWSTR, key: PCWSTR| unsafe {
+            let mut text = [0u16; 64];
+            let n = GetPrivateProfileStringW(section, key, w!(""), Some(&mut text), PCWSTR(ini.as_ptr()));
+            String::from_utf16_lossy(&text[..n as usize])
+        };
+        let fast = read(w!("Network"), w!("Model")) == "CC_SMALL_FP8_OPTIMIZED";
+        let light = read(w!("CC_SMALL_FP8_OPTIMIZED"), w!("Layers")) == "2";
+        AtomicI32::new(if fast { 1 + i32::from(light) } else { 0 })
+    })
+}
+fn set_amd_network(index: i32) {
+    let Some((model, layers)) = AMD_NETWORKS.get(index as usize) else { return };
+    let ini = amd_ini();
+    let file = PCWSTR(ini.as_ptr());
+    // SAFETY: NUL-terminated names.
+    let written = unsafe {
+        WritePrivateProfileStringW(w!("CC_SMALL_FP8_OPTIMIZED"), w!("Layers"), *layers, file)
+            .and_then(|()| WritePrivateProfileStringW(w!("Network"), w!("Model"), *model, file))
+    };
+    if let Err(e) = written {
+        log(&format!("[nr] the AMD runtime's {AMD_INI} could not be written: {e}\n"));
+    }
+    amd_network().store(index, Relaxed);
+}
+/// The AMD runtime's cvr_amdnr_status (tools/amdnr/amdnr_start.cpp): 0 the GPU not checked yet, 1 its network being built
+/// (the seconds so far), 2 running, 3 no network for this GPU or driver.
+static AMD_STATUS: AtomicUsize = AtomicUsize::new(0);
+fn amd_status() -> Option<(i32, f32)> {
+    let f = AMD_STATUS.load(Relaxed);
+    if f == 0 {
+        return None;
+    }
+    let mut seconds = 0.0f32;
+    // SAFETY: the export of the runtime, loaded for the process's life.
+    let state = unsafe { core::mem::transmute::<usize, extern "C" fn(*mut f32) -> i32>(f)(&mut seconds) };
+    Some((state, seconds))
+}
 
 fn ngx_failed(r: u32) -> bool {
     r & 0xFFF0_0000 == 0xBAD0_0000
@@ -664,15 +750,18 @@ impl State {
         if self.ngx.is_some() {
             return;
         }
-        let Some((capability, destroy_params)) = NGX_MODULES.iter().find_map(|&name| {
-            let core = GetModuleHandleW(name).ok()?;
+        // the parameter blocks: the driver's core's on an NVIDIA GPU, the AMD runtime's own (once it is loaded, below)
+        let amd = amd_runtime();
+        let blocks = |core| {
             let entries = (export(core, c"NVSDK_NGX_D3D12_GetCapabilityParameters"), export(core, c"NVSDK_NGX_D3D12_DestroyParameters"));
             (entries.0 != 0 && entries.1 != 0).then_some(entries)
-        }) else {
+        };
+        let core_blocks = if amd { None } else { NGX_MODULES.iter().find_map(|&name| blocks(GetModuleHandleW(name).ok()?)) };
+        if !amd && core_blocks.is_none() {
             log("[nr] the NGX core has no GetCapabilityParameters / DestroyParameters\n");
             fault(2);
             return;
-        };
+        }
         let helper = cvr_host::paths::file(cvr_host::paths::Folder::Root, FORWARDER);
         let wide = |p: &std::path::Path| -> Vec<u16> { p.as_os_str().to_string_lossy().encode_utf16().chain(Some(0)).collect() };
         let module = windows::Win32::System::LibraryLoader::LoadLibraryExW(
@@ -686,7 +775,8 @@ impl State {
             return;
         };
         let load = export(module, c"cvr_nr_load");
-        let n = Ngx {
+        let (capability, destroy_params) = core_blocks.unwrap_or_default();
+        let mut n = Ngx {
             capability,
             destroy_params,
             init: export(module, c"cvr_nr_init"),
@@ -700,22 +790,42 @@ impl State {
             fault(9);
             return;
         }
-        let Some(runtime) = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("nvngx_dlssnr.dll"))) else {
+        let runtime = if amd {
+            Some(cvr_host::paths::file(cvr_host::paths::Folder::Root, AMD_CORE))
+        } else {
+            std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("nvngx_dlssnr.dll")))
+        };
+        let Some(runtime) = runtime else {
             fault(1);
             return;
         };
         let path = wide(&runtime);
+        if amd {
+            // its own log (amdnr\dlssnr-amd.log) with the port's verbose one; it reads the switch as it loads
+            let on = if cvr_host::log::verbose() { w!("1") } else { w!("0") };
+            let _ = WritePrivateProfileStringW(w!("Log"), w!("Enabled"), on, PCWSTR(amd_ini().as_ptr()));
+        }
         let loaded = cvr_engine::code::guarded_call4(load, path.as_ptr().cast_mut().cast(), core::ptr::null_mut(), core::ptr::null_mut(), core::ptr::null_mut())
             .map_or(0, |r| r as usize as u32 as i32);
         match loaded {
             1 => {
-                log(&format!("[nr] the DLSS 5 runtime {} loaded through the helper {}\n", runtime.display(), helper.display()));
+                if amd {
+                    let core = GetModuleHandleW(PCWSTR(path.as_ptr())).unwrap_or_default();
+                    AMD_STATUS.store(export(core, c"cvr_amdnr_status"), Relaxed);
+                    let Some(own) = blocks(core) else {
+                        log(&format!("[nr] the AMD runtime {} gives no parameter blocks\n", runtime.display()));
+                        fault(2);
+                        return;
+                    };
+                    (n.capability, n.destroy_params) = own;
+                }
+                log(&format!("[nr] the {} runtime {} loaded through the helper {}\n", if amd { "AMD" } else { "DLSS 5" }, runtime.display(), helper.display()));
                 self.ngx = Some(n);
                 put!(CyberpunkVR_NrInited, 1);
             }
             0 => {
-                log(&format!("[nr] the DLSS 5 runtime {} would not load\n", runtime.display()));
-                fault(1);
+                log(&format!("[nr] the runtime {} would not load\n", runtime.display()));
+                fault(if amd { 11 } else { 1 });
             }
             _ => {
                 log(&format!("[nr] {} has no NGX D3D12 entries: not a DLSS 5 runtime\n", runtime.display()));
@@ -1372,7 +1482,73 @@ impl State {
     }
 }
 
-/// After the game's evaluate: this eye's NR, when the switch is on and the evaluate is a DLSS one this can read.
+/// One picture the game has just upscaled in `list`, still recording: what the neural render works on.
+struct Upscaled<'a> {
+    list: &'a ID3D12GraphicsCommandList,
+    /// The upscaler's context, one per eye (the DLSS handle; FSR's one context plus the eye): whose NR features these are.
+    handle: usize,
+    /// None: the one picture, without engine stereo.
+    eye: Option<usize>,
+    output: ID3D12Resource,
+    motion: ID3D12Resource,
+    depth: ID3D12Resource,
+    areas: EyeAreas,
+}
+
+/// On, not stopped by a fault, and past its start-up checks.
+fn running() -> bool {
+    get!(CyberpunkVR_NrEnable) != 0 && get!(CyberpunkVR_NrDisabled) == 0 && get!(CyberpunkVR_NrArmed) != 0
+}
+
+/// After the game's FSR 3.1 / FSR 4 dispatch on its upscale context `context` (upscaler_views.rs): the NR of each eye it
+/// drew.
+///
+/// # Safety
+/// `description` is the dispatch's, which has returned success; its list is still recording.
+pub unsafe fn after_fsr(description: *const u64, context: usize) {
+    if !running() {
+        return;
+    }
+    let Some(u) = crate::foveated_fsr::upscaled(description) else { return };
+    let _commands = cvr_host::probe::Internal::new();
+    let (pixel, compute) = (D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    let guides = [(&u.depth, u.pixel_only[0]), (&u.motion, u.pixel_only[1])];
+    for (guide, _) in guides.iter().filter(|g| g.1) {
+        transition(&u.list, guide, pixel, compute);
+    }
+    for (eye, areas) in &u.eyes {
+        after_upscale(&Upscaled {
+            list: &u.list,
+            handle: context + eye.unwrap_or(0),
+            eye: *eye,
+            output: u.output.clone(),
+            motion: u.motion.clone(),
+            depth: u.depth.clone(),
+            areas: *areas,
+        });
+    }
+    for (guide, _) in guides.iter().filter(|g| g.1) {
+        transition(&u.list, guide, compute, pixel);
+    }
+}
+/// The game destroys its FSR context: its eyes' NR goes first, as with a DLSS feature.
+pub fn fsr_destroyed(context: usize) {
+    // SAFETY: the contexts' own NGX objects.
+    unsafe {
+        release_handle(context, "the game destroyed its FSR context");
+        release_handle(context + 1, "the game destroyed its FSR context");
+    }
+}
+unsafe fn release_handle(handle: usize, why: &str) {
+    let mut s = state();
+    for i in 0..s.contexts.len() {
+        if s.contexts[i].handle == handle {
+            s.release_context(i, why);
+        }
+    }
+}
+
+/// After the game's DLSS evaluate: this eye's NR, when the evaluate is one this can read.
 unsafe fn after_evaluate(list: *mut c_void, handle: *const c_void, params: *const c_void) {
     let eye = crate::engine_stereo_dlss::cvr_engine_stereo_dlss_evaluating_eye();
     let areas = if eye >= 0 { crate::engine_stereo_dlss::evaluating_areas() } else { None };
@@ -1390,6 +1566,15 @@ unsafe fn after_evaluate(list: *mut c_void, handle: *const c_void, params: *cons
     };
     let whole = |d: &D3D12_RESOURCE_DESC| EyeArea { left: 0, top: 0, width: d.Width as u32, height: d.Height };
     let areas = areas.unwrap_or(EyeAreas { color: EyeArea::default(), output: whole(&od), motion: whole(&md), depth: whole(&dd), motion_scale: [1.0; 2] });
+    let Some(list) = ID3D12GraphicsCommandList::from_raw_borrowed(&list) else { return };
+    after_upscale(&Upscaled { list, handle: handle as usize, eye: per_eye.then_some(usize::from(eye == 1)), output, motion, depth, areas });
+}
+
+/// The NR of one upscaled picture.
+unsafe fn after_upscale(u: &Upscaled) {
+    let Upscaled { list, handle, output, motion, depth, areas, .. } = u;
+    let (handle, per_eye, eye) = (*handle, u.eye.is_some(), u.eye.unwrap_or(0));
+    let (od, md, dd) = (output.GetDesc(), motion.GetDesc(), depth.GetDesc());
     let inside = |a: &EyeArea, d: &D3D12_RESOURCE_DESC| {
         a.width != 0 && a.height != 0 && u64::from(a.left + a.width) <= d.Width && a.top + a.height <= d.Height
     };
@@ -1405,13 +1590,12 @@ unsafe fn after_evaluate(list: *mut c_void, handle: *const c_void, params: *cons
         return;
     }
     let Some(device) = device else { return };
-    let Some(list) = ID3D12GraphicsCommandList::from_raw_borrowed(&list) else { return };
     let mut s = state();
     if s.luid.is_none() {
         s.luid = Some(device.GetAdapterLuid());
     }
     if !codec_reads(&device, od.Format) {
-        log(&format!("[nr] the DLSS output is format {}: the codec cannot read and write it\n", od.Format.0));
+        log(&format!("[nr] the upscaler's output is format {}: the codec cannot read and write it\n", od.Format.0));
         fault(7);
         return;
     }
@@ -1419,7 +1603,6 @@ unsafe fn after_evaluate(list: *mut c_void, handle: *const c_void, params: *cons
     if s.ngx.is_none() {
         return;
     }
-    let eye = usize::from(eye == 1);
     // DFR: the foveated NR region (the DFR page), where the eye looks or on its lens axis; the rest of the eye keeps the
     // game's picture
     let fork = cvr_settings::fork_controls::current();
@@ -1467,7 +1650,7 @@ unsafe fn after_evaluate(list: *mut c_void, handle: *const c_void, params: *cons
     // both are done before the eye's capture and frame generation. It runs only after a first pass that worked.
     let passes = if get!(CyberpunkVR_NrDoublePass) != 0 { 2 } else { 1 };
     for pass in 0..passes {
-        let Some(index) = s.context_for(handle as usize, pass, &device, list, w, h, proxy) else { return };
+        let Some(index) = s.context_for(handle, pass, &device, list, w, h, proxy) else { return };
         let c = &mut s.contexts[index];
         c.last = frame;
         // made in this frame: its set-up goes through the game's submit first, the first evaluate is the next frame's
@@ -1481,13 +1664,13 @@ unsafe fn after_evaluate(list: *mut c_void, handle: *const c_void, params: *cons
         let job = Job {
             list,
             device: &device,
-            output: &output,
+            output,
             format: od.Format,
             at: [out.left, out.top],
             area: [out.width, out.height],
-            motion: &motion,
+            motion,
             motion_area,
-            depth: &depth,
+            depth,
             depth_area,
             motion_scale: areas.motion_scale,
             motion_span: [areas.motion.width, areas.motion.height],
@@ -1533,12 +1716,7 @@ unsafe extern "C" fn hooked_evaluate(list: *mut c_void, handle: *const c_void, p
 /// The game's NGX teardown: NR's goes first.
 unsafe extern "C" fn hooked_release(handle: *mut c_void) -> u32 {
     if !handle.is_null() {
-        let mut s = state();
-        for i in 0..s.contexts.len() {
-            if s.contexts[i].handle == handle as usize {
-                s.release_context(i, "the game released its DLSS feature");
-            }
-        }
+        release_handle(handle as usize, "the game released its DLSS feature");
     }
     let f: unsafe extern "C" fn(*mut c_void) -> u32 = core::mem::transmute(original(&raw const ORIG_RELEASE));
     f(handle)
@@ -1586,6 +1764,26 @@ fn pe_has_signature(path: &std::path::Path) -> Option<bool> {
 /// loaded by the helper itself, not by the driver's signed loader, so a build NVIDIA did not sign loads too; whether it
 /// is signed is only logged.
 fn runtime_check() -> Result<(), i32> {
+    let in_port = |name: &str| cvr_host::paths::file(cvr_host::paths::Folder::Root, name);
+    let helper_there = || {
+        let helper = in_port(FORWARDER);
+        if std::fs::metadata(&helper).is_err() {
+            log(&format!("[neural-render] the port's DLSS 5 helper {} is missing\n", helper.display()));
+            return Err(9);
+        }
+        Ok(())
+    };
+    if amd_runtime() {
+        if std::fs::metadata(in_port(AMD_CORE)).is_err() {
+            log(&format!("[neural-render] the AMD runtime {} is missing\n", in_port(AMD_CORE).display()));
+            return Err(11);
+        }
+        if !AMD_MODELS.iter().any(|m| std::fs::metadata(in_port(m)).is_ok()) {
+            log(&format!("[neural-render] no model for the AMD runtime: {} is missing\n", in_port(AMD_MODELS[0]).display()));
+            return Err(12);
+        }
+        return helper_there();
+    }
     let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf())) else { return Ok(()) };
     let path = dir.join("nvngx_dlssnr.dll");
     let Ok(m) = std::fs::metadata(&path) else {
@@ -1603,16 +1801,17 @@ fn runtime_check() -> Result<(), i32> {
             None => "unreadable headers",
         }
     ));
-    let helper = cvr_host::paths::file(cvr_host::paths::Folder::Root, FORWARDER);
-    if std::fs::metadata(&helper).is_err() {
-        log(&format!("[neural-render] the port's DLSS 5 helper {} is missing\n", helper.display()));
-        return Err(9);
-    }
-    Ok(())
+    helper_there()
 }
 
 /// The NGX hooks, lifecycle first (before any evaluation can make a context), as one chain: all in, or NR faults.
 unsafe fn arm() {
+    // no NGX on a Radeon: the pictures come from the FSR hooks, in since the start
+    if amd_runtime() {
+        log("[neural-render] a Radeon: NR follows the game's FSR 3.1 / FSR 4\n");
+        put!(CyberpunkVR_NrArmed, 1);
+        return;
+    }
     let Some(core) = module() else { return };
     let evaluate = export(core, c"NVSDK_NGX_D3D12_EvaluateFeature");
     let release = export(core, c"NVSDK_NGX_D3D12_ReleaseFeature");
@@ -1764,15 +1963,24 @@ pub fn draw_controls() {
             unsafe { core::ptr::write_volatile(value, v) };
         }
     };
-    crate::vr_widgets::section(c"DLSS 5 NEURAL RENDERING");
+    let amd = amd_page();
+    crate::vr_widgets::section(if amd { c"AMD NEURAL RENDERING" } else { c"DLSS 5 NEURAL RENDERING" });
     ui::text_wrapped(
-        c"Turn DLSS on in the game's graphics settings, then tick DLSS 5 Neural Render here. Needs an RTX GPU, an NVIDIA driver with DLSS 5 (616.64 or newer) and nvngx_dlssnr.dll, NVIDIA's DLSS 5 runtime, in bin\\x64. Starts off at every launch.",
+        if amd {
+            c"Turn FSR 3 or FSR 4 on in the game's graphics settings, then tick AMD Neural Render here. Experimental. Needs a Radeon RX 7000 or RX 9000 and the model made on this PC from your own nvngx_dlssnr.dll. Starts off at every launch."
+        } else {
+            c"Turn DLSS on in the game's graphics settings, then tick DLSS 5 Neural Render here. Needs an RTX GPU, an NVIDIA driver with DLSS 5 (616.64 or newer) and nvngx_dlssnr.dll, NVIDIA's DLSS 5 runtime, in bin\\x64. Starts off at every launch."
+        },
         &[],
     );
     ui::separator();
-    checkbox(c"DLSS 5 Neural Render", &raw mut CyberpunkVR_NrEnable);
-    ui::tooltip(c"Runs the neural render pass on both eyes and puts its picture in the headset.\nOff = the game's own DLSS picture, untouched.");
-    const FAULTS: [&CStr; 11] = [
+    checkbox(if amd { c"AMD Neural Render" } else { c"DLSS 5 Neural Render" }, &raw mut CyberpunkVR_NrEnable);
+    ui::tooltip(if amd {
+        c"Runs the neural render pass on both eyes and puts its picture in the headset.\nOff = the game's own FSR picture, untouched."
+    } else {
+        c"Runs the neural render pass on both eyes and puts its picture in the headset.\nOff = the game's own DLSS picture, untouched."
+    });
+    const FAULTS: [&CStr; 13] = [
         c"",
         c"nvngx_dlssnr.dll (the DLSS 5 runtime) is not in the game's bin\\x64 folder.",
         c"An NGX function is missing.",
@@ -1784,6 +1992,8 @@ pub fn draw_controls() {
         c"The DLSS hook could not be put in.",
         c"The port's DLSS 5 helper (cyberpunkvrport\\nvngx.dll_dlssnr.dll) is missing: install the release again.",
         c"The DLSS 5 runtime would not start on this GPU and driver.",
+        c"The AMD runtime (cyberpunkvrport\\amdnr) is missing: install the port's AMDNR package.",
+        c"The neural model is missing: make it from your own nvngx_dlssnr.dll with make_model.bat in cyberpunkvrport\\amdnr.",
     ];
     let (red, amber, green) = ([1.0, 0.4, 0.4, 1.0], [1.0, 0.8, 0.35, 1.0], [0.45, 0.9, 0.5, 1.0]);
     if get!(CyberpunkVR_NrDisabled) != 0 {
@@ -1801,12 +2011,22 @@ pub fn draw_controls() {
     } else if get!(CyberpunkVR_NrEnable) == 0 {
         ui::text_disabled(c"Off.", &[]);
     } else if get!(CyberpunkVR_NrArmed) == 0 {
-        ui::text_colored(amber, c"Waiting for the game's DLSS.", &[]);
+        ui::text_colored(amber, if amd { c"Waiting for the game's FSR 3 or FSR 4." } else { c"Waiting for the game's DLSS." }, &[]);
     } else if get!(CyberpunkVR_NrInited) == 0 {
-        ui::text_colored(amber, c"Waiting for the first DLSS frame.", &[]);
+        ui::text_colored(amber, if amd { c"Waiting for the game's FSR 3 or FSR 4." } else { c"Waiting for the first DLSS frame." }, &[]);
     } else {
         let n = get!(CyberpunkVR_NrContexts);
         ui::text_colored(green, c"Running: %d eye context%s", &[Arg::I(n), Arg::S(if n == 1 { c"".as_ptr() } else { c"s".as_ptr() })]);
+        match amd_status() {
+            Some((0, _)) => ui::text_colored(amber, c"The AMD runtime is checking the GPU: the game's own picture until then.", &[]),
+            Some((1, seconds)) => ui::text_colored(
+                amber,
+                c"The AMD runtime is building the network (%d s): the game's own picture until then.",
+                &[Arg::I(seconds as i32)],
+            ),
+            Some((3, _)) => ui::text_colored(red, c"The AMD runtime has no network for this GPU or driver: the game's own picture stays.", &[]),
+            _ => {}
+        }
     }
     if get!(CyberpunkVR_NrEnable) == 0 {
         return;
@@ -1844,12 +2064,21 @@ pub fn draw_controls() {
     ui::tooltip(c"Half the memory and bandwidth for the picture the model reads and writes. Off = 16-bit.");
 
     crate::vr_widgets::section(c"MODEL");
-    combo(
-        c"NR preset",
-        &raw mut CyberpunkVR_NrPreset,
-        &[c"Default", c"Preset #1", c"Preset #2", c"Preset #3", c"Preset #4", c"Preset #5", c"Preset #6"],
-    );
-    ui::tooltip(c"Applied when the neural render is created: turn it off and on again.");
+    // the AMD runtime has no presets, but networks of its own
+    if amd {
+        let mut v = amd_network().load(Relaxed);
+        if ui::combo(c"Network", &mut v, &[c"Full", c"Faster", c"Fastest (RX 9000)"]) {
+            set_amd_network(v);
+        }
+        ui::tooltip(c"Full = the DLSS 5 network itself. Faster = a lighter version, its picture very close to it.\nFastest = lighter still, on an RX 9000; an RX 7000 runs Faster. A change builds the network\nagain: a few seconds of the game's own picture.");
+    } else {
+        combo(
+            c"NR preset",
+            &raw mut CyberpunkVR_NrPreset,
+            &[c"Default", c"Preset #1", c"Preset #2", c"Preset #3", c"Preset #4", c"Preset #5", c"Preset #6"],
+        );
+        ui::tooltip(c"Applied when the neural render is created: turn it off and on again.");
+    }
     combo(c"NR style", &raw mut CyberpunkVR_NrStyle, &[c"Natural", c"Cinematic", c"Style 2"]);
     slider(c"NR intensity", &raw mut CyberpunkVR_NrIntensity, 0.0, 2.0, c"%.2f");
     ui::tooltip(c"Up to 1: the model's own strength. Above 1: the change the model makes is pushed further\n(as the DLSS5 Visual Enhancer does). 0 = the game's picture.");

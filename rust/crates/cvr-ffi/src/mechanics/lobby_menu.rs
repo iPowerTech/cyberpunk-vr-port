@@ -785,7 +785,7 @@ fn settings_page() -> PageRef {
         let t = texts();
         let s = s_head.borrow();
         let code = match &s.tab {
-            TabSel::Vr => format!("VR//{}", vrs::PAGES[s.vr_page.saturating_sub(1).min(vrs::PAGES.len() - 1)]),
+            TabSel::Vr => format!("VR//{}", vrs::page_key(s.vr_page.clamp(1, vrs::PAGES.len()))),
             TabSel::Game(path) => format!("SYS//{}", path.trim_start_matches('/').to_uppercase()),
         };
         Heading {

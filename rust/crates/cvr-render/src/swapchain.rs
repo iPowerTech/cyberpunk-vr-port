@@ -419,6 +419,7 @@ unsafe extern "system" fn hooked_present(
             }
         }
     }
+    cvr_gpu::desktop_mirror::publish_eye();
     overlay_render_desktop(swapchain);
     section(3);
     // The OpenXR capture has copied the whole frame on this queue; only now is the desktop's copy replaced by its
@@ -1253,11 +1254,17 @@ mod table {
     extern "C" fn xr_report_frame_rates() {
         crate::xr_manager_loop::report_frame_rates()
     }
+    /// The launcher's monitor crop, handed to the desktop mirror.
+    fn set_monitor_crop() {
+        let eyes = if crate::engine_stereo::enabled() { 2 } else { 1 };
+        cvr_gpu::desktop_mirror::set_crop(cvr_settings::launcher::monitor_crop_ratio(), eyes);
+    }
     /// DesktopMirrorRender: only with a swapchain and a window.
     extern "C" fn desktop_mirror_render(swap_chain: *mut c_void, hwnd: *mut c_void) {
         if !swap_chain.is_null() && !hwnd.is_null() {
             // The launcher's windowed outputs: the window is the player's, set up on its own thread at the first
             // present (cvr_settings::desktop_window).
+            set_monitor_crop();
             let free = cvr_settings::desktop_window::free();
             cvr_gpu::desktop_mirror::PLAYER_WINDOW.store(free, core::sync::atomic::Ordering::Relaxed);
             if free {
@@ -1281,6 +1288,7 @@ mod table {
     }
     /// GetDesktopMonitorWindowRect(hwnd, rect): the window's rectangle on its monitor, no monitor or target rectangle.
     extern "C" fn desktop_monitor_window_rect(hwnd: *mut c_void, rect: *mut RECT) -> bool {
+        set_monitor_crop();
         // SAFETY: the caller's window and rectangle.
         unsafe {
             cvr_gpu::desktop_mirror::cvr_desktop_monitor_window_rect(hwnd, rect.cast(), core::ptr::null_mut(), core::ptr::null_mut())

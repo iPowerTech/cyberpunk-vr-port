@@ -530,6 +530,14 @@ static SETTINGS_WRITE: Mutex<()> = Mutex::new(());
 static ENABLED: AtomicBool = AtomicBool::new(false);
 static METRICS: AtomicBool = AtomicBool::new(false);
 static DEPTH_CAPTURE: AtomicBool = AtomicBool::new(false);
+/// A shader of the fork's ULTIMATE page reads the depth.
+static SHADER_DEPTH: AtomicBool = AtomicBool::new(false);
+pub fn set_shader_depth(value: bool) {
+    SHADER_DEPTH.store(value, Ordering::Relaxed);
+}
+pub fn shader_depth() -> bool {
+    SHADER_DEPTH.load(Ordering::Relaxed)
+}
 static AUTO_PACE: AtomicBool = AtomicBool::new(true);
 static PACING_READY: AtomicBool = AtomicBool::new(false);
 static PACING_READY_LAST_MS: AtomicU64 = AtomicU64::new(0);
@@ -635,7 +643,7 @@ pub extern "C" fn cvr_framegen_depth_capture_enabled() -> bool {
 }
 #[no_mangle]
 pub extern "C" fn cvr_framegen_capture_inputs_enabled() -> bool {
-    cvr_framegen_enabled() || cvr_framegen_depth_capture_enabled() || afw_launch()
+    cvr_framegen_enabled() || cvr_framegen_depth_capture_enabled() || afw_launch() || shader_depth()
 }
 #[no_mangle]
 pub extern "C" fn cvr_framegen_motion_wanted() -> bool {

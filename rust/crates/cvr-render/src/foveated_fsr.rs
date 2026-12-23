@@ -1354,6 +1354,79 @@ pub unsafe fn dispatch(api: &Api, description: *const u64, engine: *mut *mut c_v
     ok
 }
 
+/// What an upscale dispatch that has returned drew, for the neural render (neural_render::after_fsr): its list, the
+/// game's resources and, for each eye in them, where it is. The states are the ones the dispatch was given (FidelityFX
+/// puts them back): the output in UNORDERED_ACCESS, the other two readable.
+pub struct Upscaled {
+    pub list: ID3D12GraphicsCommandList,
+    pub output: ID3D12Resource,
+    pub depth: ID3D12Resource,
+    pub motion: ID3D12Resource,
+    /// The depth, the motion: readable by the pixel stage only.
+    pub pixel_only: [bool; 2],
+    /// Each picture drawn: its eye (None: the one picture, without engine stereo) and its areas.
+    pub eyes: Vec<(Option<usize>, crate::neural_render::EyeAreas)>,
+}
+/// Where a source's eye is in the game's resources, its output starting at `output_x`. FidelityFX's motion scale is in
+/// pixels of the motion image, the neural render's in fractions of the eye's part of it (as DLSS's).
+fn eye_areas(s: &Source, output_x: u32) -> crate::neural_render::EyeAreas {
+    let area = |left, top, width, height| crate::dfr::EyeArea { left, top, width, height };
+    let [mw, mh] = if s.low_motion { [s.render_w, s.render_h] } else { [s.output_w, s.output_h] };
+    crate::neural_render::EyeAreas {
+        color: area(s.color_x, s.color_y, s.render_w, s.render_h),
+        output: area(output_x, 0, s.output_w, s.output_h),
+        depth: area(s.depth_x, s.depth_y, s.render_w, s.render_h),
+        motion: area(s.motion_x, s.motion_y, mw, mh),
+        motion_scale: [s.motion_scale_x / mw.max(1) as f32, s.motion_scale_y / mh.max(1) as f32],
+    }
+}
+/// The finished dispatch's eyes, or None for one the neural render leaves alone: a flat menu, a list that is not a direct
+/// one, under engine stereo a picture that is no eye's, inputs `source_of` does not take.
+pub unsafe fn upscaled(description: *const u64) -> Option<Upscaled> {
+    if GetMenuMode() != 0 && !crate::menu_lobby::cvr_menu_lobby_world_shown() {
+        return None;
+    }
+    let d = &*(description as *const DispatchUpscale);
+    let list = ID3D12GraphicsCommandList::from_raw_borrowed(&d.command_list)?.clone();
+    if list.GetType() != D3D12_COMMAND_LIST_TYPE_DIRECT {
+        return None;
+    }
+    let flags = state().create_flags?;
+    let side = crate::render_tls::view_side();
+    let Some(full) = source_of(d, flags) else {
+        static REFUSED: AtomicBool = AtomicBool::new(false);
+        if !REFUSED.swap(true, Relaxed) {
+            log("[nr] the game's FSR dispatch has pictures the neural render cannot take:\n");
+            probe(d, flags, side);
+        }
+        return None;
+    };
+    let stereo = crate::engine_stereo::enabled();
+    let eyes = if stereo && full.output_w as f32 >= 1.4 * full.output_h as f32 {
+        (0..2usize)
+            .map(|e| {
+                let half = half_source(&full, e, full.low_motion);
+                (Some(e), eye_areas(&half, e as u32 * half.output_w))
+            })
+            .collect()
+    } else if (0..=1).contains(&side) {
+        vec![(Some(physical_eye(side as usize)), eye_areas(&full, 0))]
+    } else if !stereo {
+        vec![(None, eye_areas(&full, 0))]
+    } else {
+        return None;
+    };
+    let resource = |r: &Resource| ID3D12Resource::from_raw_borrowed(&r.resource).cloned();
+    Some(Upscaled {
+        list,
+        output: resource(&d.output)?,
+        depth: resource(&d.depth)?,
+        motion: resource(&d.motion)?,
+        pixel_only: [d.depth.state & STATE_COMPUTE_READ == 0, d.motion.state & STATE_COMPUTE_READ == 0],
+        eyes,
+    })
+}
+
 /// Returns a copy of `description` with `reset = true` when the engine's context needs a history reset, and with the
 /// scope's merged mask as its reactive mask when one was made for it (scope_reactive).
 pub unsafe fn native_prepare(description: *const u64) -> Option<NativeCopy> {

@@ -15,6 +15,8 @@ CyberpunkVRProxy.log
 # tools/ is scratch, with one exception. Note the glob: `tools/` would exclude the directory
 # itself and git never descends into an excluded directory, so the negation below would not fire.
 tools/*
+# The AMD runtime of the neural render (amdnr_core.dll): its start code, patch and build scripts.
+!tools/amdnr/
 !tools/psvr2_input_tests/
 # The Rust migration's in-game acceptance harness (docs/rust-migration/).
 !tools/rust_migration/

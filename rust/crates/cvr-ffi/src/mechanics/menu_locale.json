@@ -1578,7 +1578,22 @@
       "Keep the game's detail (ratio resolve)": "الحفاظ على تفاصيل اللعبة (ratio resolve)",
       "The size the model works at, a side. Smaller = much less GPU time and video memory: 75 %% is\nabout half the pixels, 50 %% a quarter. Below 100 %% the model's change goes onto the game's\nfull-size picture, so its detail stays.": "حجم الضلع الذي يعمل به النموذج. أصغر = وقت أقل بكثير للمعالج الرسومي وذاكرة فيديو أقل: 75 %% يساوي\nنصف وحدات البكسل تقريبًا، و50 %% ربعها. تحت 100 %% يوضع تغيير النموذج على صورة اللعبة\nبحجمها الكامل فتبقى تفاصيلها.",
       "Half the memory and bandwidth for the picture the model reads and writes. Off = 16-bit.": "نصف الذاكرة وعرض النطاق للصورة التي يقرؤها النموذج ويكتبها. إيقاف = 16 بت.",
-      "Puts the model's change on the game's picture instead of showing the model's picture.\nAlways on below 100 %% working size.": "يضع تغيير النموذج على صورة اللعبة بدلًا من عرض صورة النموذج.\nمفعّل دائمًا تحت 100 %% من حجم العمل."
+      "Puts the model's change on the game's picture instead of showing the model's picture.\nAlways on below 100 %% working size.": "يضع تغيير النموذج على صورة اللعبة بدلًا من عرض صورة النموذج.\nمفعّل دائمًا تحت 100 %% من حجم العمل.",
+      "AMD NEURAL RENDERING": "العرض العصبي AMD",
+      "AMD Neural Render": "العرض العصبي AMD",
+      "Runs the neural render pass on both eyes and puts its picture in the headset.\nOff = the game's own FSR picture, untouched.": "ينفّذ تمريرة العرض العصبي على العينين ويرسل صورتها إلى النظارة.\nإيقاف = صورة FSR الخاصة باللعبة دون تغيير.",
+      "Turn FSR 3 or FSR 4 on in the game's graphics settings, then tick AMD Neural Render here. Experimental. Needs a Radeon RX 7000 or RX 9000 and the model made on this PC from your own nvngx_dlssnr.dll. Starts off at every launch.": "فعّل FSR 3 أو FSR 4 في إعدادات رسوميات اللعبة، ثم حدّد هنا العرض العصبي AMD. تجريبي. يتطلب بطاقة Radeon RX 7000 أو RX 9000 والنموذج المُنشأ على هذا الحاسوب من ملف nvngx_dlssnr.dll الخاص بك. يبدأ متوقفًا عند كل تشغيل.",
+      "Waiting for the game's FSR 3 or FSR 4.": "بانتظار FSR 3 أو FSR 4 في اللعبة.",
+      "The neural model is missing: make it from your own nvngx_dlssnr.dll with make_model.bat in cyberpunkvrport\\amdnr.": "النموذج العصبي مفقود: أنشئه من ملف nvngx_dlssnr.dll الخاص بك باستخدام make_model.bat في cyberpunkvrport\\amdnr.",
+      "The AMD runtime (cyberpunkvrport\\amdnr) is missing: install the port's AMDNR package.": "وقت تشغيل AMD (cyberpunkvrport\\amdnr) مفقود: ثبّت حزمة AMDNR الخاصة بالمنفذ.",
+      "The AMD runtime is checking the GPU: the game's own picture until then.": "يفحص وقت تشغيل AMD وحدة GPU: تبقى صورة اللعبة حتى ذلك الحين.",
+      "The AMD runtime is building the network (%d s): the game's own picture until then.": "يبني وقت تشغيل AMD الشبكة (%d ث): تبقى صورة اللعبة حتى ذلك الحين.",
+      "The AMD runtime has no network for this GPU or driver: the game's own picture stays.": "لا توجد لدى وقت تشغيل AMD شبكة لوحدة GPU أو التعريف هذا: تبقى صورة اللعبة.",
+      "Full": "كاملة",
+      "Faster": "أسرع",
+      "Fastest (RX 9000)": "الأسرع (RX 9000)",
+      "Full = the DLSS 5 network itself. Faster = a lighter version, its picture very close to it.\nFastest = lighter still, on an RX 9000; an RX 7000 runs Faster. A change builds the network\nagain: a few seconds of the game's own picture.": "كاملة = شبكة DLSS 5 نفسها. أسرع = نسخة أخف، وصورتها قريبة جدًا منها.\nالأسرع = أخف أيضًا، على RX 9000؛ أما RX 7000 فتستخدم «أسرع». أي تغيير يعيد بناء الشبكة:\nبضع ثوانٍ من صورة اللعبة نفسها.",
+      "Network": "الشبكة"
     }
   },
   "cz-cz": {
@@ -3151,7 +3166,22 @@
       "Keep the game's detail (ratio resolve)": "Zachovat detail hry (ratio resolve)",
       "The size the model works at, a side. Smaller = much less GPU time and video memory: 75 %% is\nabout half the pixels, 50 %% a quarter. Below 100 %% the model's change goes onto the game's\nfull-size picture, so its detail stays.": "Velikost strany, ve které model pracuje. Menší = mnohem méně času GPU a videopaměti: 75 %% je\nasi polovina pixelů, 50 %% čtvrtina. Pod 100 %% jde změna modelu na obraz hry\nv plné velikosti, takže jeho detail zůstane.",
       "Half the memory and bandwidth for the picture the model reads and writes. Off = 16-bit.": "Poloviční paměť a propustnost pro obraz, který model čte a zapisuje. Vypnuto = 16 bitů.",
-      "Puts the model's change on the game's picture instead of showing the model's picture.\nAlways on below 100 %% working size.": "Přenese změnu modelu na obraz hry místo zobrazení obrazu modelu.\nPod 100 %% pracovní velikosti vždy zapnuto."
+      "Puts the model's change on the game's picture instead of showing the model's picture.\nAlways on below 100 %% working size.": "Přenese změnu modelu na obraz hry místo zobrazení obrazu modelu.\nPod 100 %% pracovní velikosti vždy zapnuto.",
+      "AMD NEURAL RENDERING": "NEURONOVÉ VYKRESLOVÁNÍ AMD",
+      "AMD Neural Render": "Neuronové vykreslování AMD",
+      "Runs the neural render pass on both eyes and puts its picture in the headset.\nOff = the game's own FSR picture, untouched.": "Provádí průchod neuronového vykreslování na obou očích a posílá jeho obraz do headsetu.\nVyp. = vlastní obraz FSR hry beze změny.",
+      "Turn FSR 3 or FSR 4 on in the game's graphics settings, then tick AMD Neural Render here. Experimental. Needs a Radeon RX 7000 or RX 9000 and the model made on this PC from your own nvngx_dlssnr.dll. Starts off at every launch.": "Zapněte FSR 3 nebo FSR 4 v grafickém nastavení hry a pak zde zaškrtněte Neuronové vykreslování AMD. Experimentální. Vyžaduje Radeon RX 7000 nebo RX 9000 a model vytvořený na tomto PC z vašeho vlastního nvngx_dlssnr.dll. Při každém spuštění začíná vypnuté.",
+      "Waiting for the game's FSR 3 or FSR 4.": "Čekání na FSR 3 nebo FSR 4 hry.",
+      "The neural model is missing: make it from your own nvngx_dlssnr.dll with make_model.bat in cyberpunkvrport\\amdnr.": "Chybí neuronový model: vytvořte ho z vlastního nvngx_dlssnr.dll pomocí make_model.bat v cyberpunkvrport\\amdnr.",
+      "The AMD runtime (cyberpunkvrport\\amdnr) is missing: install the port's AMDNR package.": "Chybí runtime AMD (cyberpunkvrport\\amdnr): nainstalujte balíček AMDNR portu.",
+      "The AMD runtime is checking the GPU: the game's own picture until then.": "Runtime AMD kontroluje GPU: do té doby obraz samotné hry.",
+      "The AMD runtime is building the network (%d s): the game's own picture until then.": "Runtime AMD sestavuje síť (%d s): do té doby obraz samotné hry.",
+      "The AMD runtime has no network for this GPU or driver: the game's own picture stays.": "Runtime AMD nemá síť pro toto GPU nebo ovladač: zůstává obraz hry.",
+      "Full": "Plná",
+      "Faster": "Rychlejší",
+      "Fastest (RX 9000)": "Nejrychlejší (RX 9000)",
+      "Full = the DLSS 5 network itself. Faster = a lighter version, its picture very close to it.\nFastest = lighter still, on an RX 9000; an RX 7000 runs Faster. A change builds the network\nagain: a few seconds of the game's own picture.": "Plná = samotná síť DLSS 5. Rychlejší = lehčí verze, její obraz je jí velmi blízký.\nNejrychlejší = ještě lehčí, na RX 9000; RX 7000 použije Rychlejší. Změna sestaví síť znovu:\nněkolik sekund obraz samotné hry.",
+      "Network": "Síť"
     }
   },
   "de-de": {
@@ -4721,7 +4751,22 @@
       "Keep the game's detail (ratio resolve)": "Details des Spiels behalten (Ratio Resolve)",
       "The size the model works at, a side. Smaller = much less GPU time and video memory: 75 %% is\nabout half the pixels, 50 %% a quarter. Below 100 %% the model's change goes onto the game's\nfull-size picture, so its detail stays.": "Die Größe je Seite, in der das Modell arbeitet. Kleiner = viel weniger GPU-Zeit und Videospeicher: 75 %% sind\netwa die Hälfte der Pixel, 50 %% ein Viertel. Unter 100 %% kommt die Änderung des Modells auf das Spielbild\nin voller Größe, dessen Details bleiben also.",
       "Half the memory and bandwidth for the picture the model reads and writes. Off = 16-bit.": "Halber Speicher und halbe Bandbreite für das Bild, das das Modell liest und schreibt. Aus = 16 Bit.",
-      "Puts the model's change on the game's picture instead of showing the model's picture.\nAlways on below 100 %% working size.": "Bringt die Änderung des Modells auf das Spielbild, statt das Bild des Modells zu zeigen.\nUnter 100 %% Arbeitsgröße immer an."
+      "Puts the model's change on the game's picture instead of showing the model's picture.\nAlways on below 100 %% working size.": "Bringt die Änderung des Modells auf das Spielbild, statt das Bild des Modells zu zeigen.\nUnter 100 %% Arbeitsgröße immer an.",
+      "AMD NEURAL RENDERING": "AMD NEURAL RENDERING",
+      "AMD Neural Render": "AMD Neural Render",
+      "Runs the neural render pass on both eyes and puts its picture in the headset.\nOff = the game's own FSR picture, untouched.": "Führt den Neural-Render-Durchgang auf beiden Augen aus und bringt sein Bild ins Headset.\nAus = das eigene FSR-Bild des Spiels, unverändert.",
+      "Turn FSR 3 or FSR 4 on in the game's graphics settings, then tick AMD Neural Render here. Experimental. Needs a Radeon RX 7000 or RX 9000 and the model made on this PC from your own nvngx_dlssnr.dll. Starts off at every launch.": "Schalte FSR 3 oder FSR 4 in den Grafikeinstellungen des Spiels ein und hake dann hier AMD Neural Render an. Experimentell. Benötigt eine Radeon RX 7000 oder RX 9000 und das Modell, das auf diesem PC aus deiner eigenen nvngx_dlssnr.dll erstellt wird. Startet bei jedem Start aus.",
+      "Waiting for the game's FSR 3 or FSR 4.": "Warte auf FSR 3 oder FSR 4 des Spiels.",
+      "The neural model is missing: make it from your own nvngx_dlssnr.dll with make_model.bat in cyberpunkvrport\\amdnr.": "Das neuronale Modell fehlt: Erstelle es aus deiner eigenen nvngx_dlssnr.dll mit make_model.bat in cyberpunkvrport\\amdnr.",
+      "The AMD runtime (cyberpunkvrport\\amdnr) is missing: install the port's AMDNR package.": "Die AMD-Runtime (cyberpunkvrport\\amdnr) fehlt: Installiere das AMDNR-Paket des Ports.",
+      "The AMD runtime is checking the GPU: the game's own picture until then.": "Die AMD-Runtime prüft die GPU: bis dahin das Bild des Spiels.",
+      "The AMD runtime is building the network (%d s): the game's own picture until then.": "Die AMD-Runtime baut das Netzwerk auf (%d s): bis dahin das Bild des Spiels.",
+      "The AMD runtime has no network for this GPU or driver: the game's own picture stays.": "Die AMD-Runtime hat kein Netzwerk für diese GPU oder diesen Treiber: Das Bild des Spiels bleibt.",
+      "Full": "Voll",
+      "Faster": "Schneller",
+      "Fastest (RX 9000)": "Am schnellsten (RX 9000)",
+      "Full = the DLSS 5 network itself. Faster = a lighter version, its picture very close to it.\nFastest = lighter still, on an RX 9000; an RX 7000 runs Faster. A change builds the network\nagain: a few seconds of the game's own picture.": "Voll = das DLSS-5-Netzwerk selbst. Schneller = eine leichtere Version, deren Bild ihm sehr nahekommt.\nAm schnellsten = noch leichter, auf einer RX 9000; eine RX 7000 nutzt Schneller. Eine Änderung baut das\nNetzwerk neu auf: einige Sekunden das Bild des Spiels.",
+      "Network": "Netzwerk"
     }
   },
   "es-es": {
@@ -6291,7 +6336,22 @@
       "Keep the game's detail (ratio resolve)": "Conservar el detalle del juego (ratio resolve)",
       "The size the model works at, a side. Smaller = much less GPU time and video memory: 75 %% is\nabout half the pixels, 50 %% a quarter. Below 100 %% the model's change goes onto the game's\nfull-size picture, so its detail stays.": "El tamaño por lado con el que trabaja el modelo. Más pequeño = mucho menos tiempo de GPU y memoria de vídeo: 75 %% es\ncerca de la mitad de los píxeles, 50 %% un cuarto. Por debajo del 100 %% el cambio del modelo se aplica a la imagen del juego\na tamaño completo, así que su detalle se conserva.",
       "Half the memory and bandwidth for the picture the model reads and writes. Off = 16-bit.": "La mitad de memoria y ancho de banda para la imagen que el modelo lee y escribe. Desactivado = 16 bits.",
-      "Puts the model's change on the game's picture instead of showing the model's picture.\nAlways on below 100 %% working size.": "Aplica el cambio del modelo a la imagen del juego en vez de mostrar la del modelo.\nSiempre activo por debajo del 100 %% de tamaño de trabajo."
+      "Puts the model's change on the game's picture instead of showing the model's picture.\nAlways on below 100 %% working size.": "Aplica el cambio del modelo a la imagen del juego en vez de mostrar la del modelo.\nSiempre activo por debajo del 100 %% de tamaño de trabajo.",
+      "AMD NEURAL RENDERING": "RENDERIZADO NEURONAL AMD",
+      "AMD Neural Render": "Renderizado neuronal AMD",
+      "Runs the neural render pass on both eyes and puts its picture in the headset.\nOff = the game's own FSR picture, untouched.": "Ejecuta la pasada de renderizado neuronal en ambos ojos y lleva su imagen al visor.\nDesactivado = la imagen FSR del propio juego, sin cambios.",
+      "Turn FSR 3 or FSR 4 on in the game's graphics settings, then tick AMD Neural Render here. Experimental. Needs a Radeon RX 7000 or RX 9000 and the model made on this PC from your own nvngx_dlssnr.dll. Starts off at every launch.": "Activa FSR 3 o FSR 4 en los ajustes gráficos del juego y luego marca aquí Renderizado neuronal AMD. Experimental. Requiere una Radeon RX 7000 o RX 9000 y el modelo creado en este PC a partir de tu propio nvngx_dlssnr.dll. Empieza desactivado en cada inicio.",
+      "Waiting for the game's FSR 3 or FSR 4.": "Esperando al FSR 3 o FSR 4 del juego.",
+      "The neural model is missing: make it from your own nvngx_dlssnr.dll with make_model.bat in cyberpunkvrport\\amdnr.": "Falta el modelo neuronal: créalo a partir de tu propio nvngx_dlssnr.dll con make_model.bat en cyberpunkvrport\\amdnr.",
+      "The AMD runtime (cyberpunkvrport\\amdnr) is missing: install the port's AMDNR package.": "Falta el runtime de AMD (cyberpunkvrport\\amdnr): instala el paquete AMDNR del port.",
+      "The AMD runtime is checking the GPU: the game's own picture until then.": "El runtime de AMD está comprobando la GPU: hasta entonces, la imagen del propio juego.",
+      "The AMD runtime is building the network (%d s): the game's own picture until then.": "El runtime de AMD está creando la red (%d s): hasta entonces, la imagen del propio juego.",
+      "The AMD runtime has no network for this GPU or driver: the game's own picture stays.": "El runtime de AMD no tiene red para esta GPU o este controlador: se mantiene la imagen del juego.",
+      "Full": "Completa",
+      "Faster": "Más rápida",
+      "Fastest (RX 9000)": "La más rápida (RX 9000)",
+      "Full = the DLSS 5 network itself. Faster = a lighter version, its picture very close to it.\nFastest = lighter still, on an RX 9000; an RX 7000 runs Faster. A change builds the network\nagain: a few seconds of the game's own picture.": "Completa = la propia red de DLSS 5. Más rápida = una versión más ligera, con una imagen muy parecida.\nLa más rápida = aún más ligera, en una RX 9000; una RX 7000 usa Más rápida. Un cambio vuelve a crear\nla red: unos segundos con la imagen del propio juego.",
+      "Network": "Red"
     }
   },
   "es-mx": {
@@ -7861,7 +7921,22 @@
       "Keep the game's detail (ratio resolve)": "Conservar el detalle del juego (ratio resolve)",
       "The size the model works at, a side. Smaller = much less GPU time and video memory: 75 %% is\nabout half the pixels, 50 %% a quarter. Below 100 %% the model's change goes onto the game's\nfull-size picture, so its detail stays.": "El tamaño por lado con el que trabaja el modelo. Más pequeño = mucho menos tiempo de GPU y memoria de video: 75 %% es\ncerca de la mitad de los píxeles, 50 %% un cuarto. Por debajo del 100 %% el cambio del modelo se aplica a la imagen del juego\na tamaño completo, así que su detalle se conserva.",
       "Half the memory and bandwidth for the picture the model reads and writes. Off = 16-bit.": "La mitad de memoria y ancho de banda para la imagen que el modelo lee y escribe. Desactivado = 16 bits.",
-      "Puts the model's change on the game's picture instead of showing the model's picture.\nAlways on below 100 %% working size.": "Aplica el cambio del modelo a la imagen del juego en vez de mostrar la del modelo.\nSiempre activo por debajo del 100 %% de tamaño de trabajo."
+      "Puts the model's change on the game's picture instead of showing the model's picture.\nAlways on below 100 %% working size.": "Aplica el cambio del modelo a la imagen del juego en vez de mostrar la del modelo.\nSiempre activo por debajo del 100 %% de tamaño de trabajo.",
+      "AMD NEURAL RENDERING": "RENDERIZADO NEURONAL AMD",
+      "AMD Neural Render": "Renderizado neuronal AMD",
+      "Runs the neural render pass on both eyes and puts its picture in the headset.\nOff = the game's own FSR picture, untouched.": "Ejecuta la pasada de renderizado neuronal en ambos ojos y lleva su imagen al visor.\nDesactivado = la imagen FSR del propio juego, sin cambios.",
+      "Turn FSR 3 or FSR 4 on in the game's graphics settings, then tick AMD Neural Render here. Experimental. Needs a Radeon RX 7000 or RX 9000 and the model made on this PC from your own nvngx_dlssnr.dll. Starts off at every launch.": "Activa FSR 3 o FSR 4 en los ajustes gráficos del juego y luego marca aquí Renderizado neuronal AMD. Experimental. Requiere una Radeon RX 7000 o RX 9000 y el modelo creado en este PC a partir de tu propio nvngx_dlssnr.dll. Empieza desactivado en cada inicio.",
+      "Waiting for the game's FSR 3 or FSR 4.": "Esperando al FSR 3 o FSR 4 del juego.",
+      "The neural model is missing: make it from your own nvngx_dlssnr.dll with make_model.bat in cyberpunkvrport\\amdnr.": "Falta el modelo neuronal: créalo a partir de tu propio nvngx_dlssnr.dll con make_model.bat en cyberpunkvrport\\amdnr.",
+      "The AMD runtime (cyberpunkvrport\\amdnr) is missing: install the port's AMDNR package.": "Falta el runtime de AMD (cyberpunkvrport\\amdnr): instala el paquete AMDNR del port.",
+      "The AMD runtime is checking the GPU: the game's own picture until then.": "El runtime de AMD está comprobando la GPU: hasta entonces, la imagen del propio juego.",
+      "The AMD runtime is building the network (%d s): the game's own picture until then.": "El runtime de AMD está creando la red (%d s): hasta entonces, la imagen del propio juego.",
+      "The AMD runtime has no network for this GPU or driver: the game's own picture stays.": "El runtime de AMD no tiene red para esta GPU o este controlador: se mantiene la imagen del juego.",
+      "Full": "Completa",
+      "Faster": "Más rápida",
+      "Fastest (RX 9000)": "La más rápida (RX 9000)",
+      "Full = the DLSS 5 network itself. Faster = a lighter version, its picture very close to it.\nFastest = lighter still, on an RX 9000; an RX 7000 runs Faster. A change builds the network\nagain: a few seconds of the game's own picture.": "Completa = la propia red de DLSS 5. Más rápida = una versión más ligera, con una imagen muy parecida.\nLa más rápida = aún más ligera, en una RX 9000; una RX 7000 usa Más rápida. Un cambio vuelve a crear\nla red: unos segundos con la imagen del propio juego.",
+      "Network": "Red"
     }
   },
   "fr-fr": {
@@ -9431,7 +9506,22 @@
       "Keep the game's detail (ratio resolve)": "Garder le détail du jeu (ratio resolve)",
       "The size the model works at, a side. Smaller = much less GPU time and video memory: 75 %% is\nabout half the pixels, 50 %% a quarter. Below 100 %% the model's change goes onto the game's\nfull-size picture, so its detail stays.": "La taille par côté à laquelle le modèle travaille. Plus petite = bien moins de temps GPU et de mémoire vidéo : 75 %% fait\nenviron la moitié des pixels, 50 %% un quart. Sous 100 %%, la modification du modèle est appliquée à l'image du jeu\nen pleine taille, qui garde donc son détail.",
       "Half the memory and bandwidth for the picture the model reads and writes. Off = 16-bit.": "Deux fois moins de mémoire et de bande passante pour l'image que le modèle lit et écrit. Désactivé = 16 bits.",
-      "Puts the model's change on the game's picture instead of showing the model's picture.\nAlways on below 100 %% working size.": "Applique la modification du modèle à l'image du jeu au lieu d'afficher celle du modèle.\nToujours actif sous 100 %% de taille de travail."
+      "Puts the model's change on the game's picture instead of showing the model's picture.\nAlways on below 100 %% working size.": "Applique la modification du modèle à l'image du jeu au lieu d'afficher celle du modèle.\nToujours actif sous 100 %% de taille de travail.",
+      "AMD NEURAL RENDERING": "RENDU NEURONAL AMD",
+      "AMD Neural Render": "Rendu neuronal AMD",
+      "Runs the neural render pass on both eyes and puts its picture in the headset.\nOff = the game's own FSR picture, untouched.": "Exécute la passe de rendu neuronal sur les deux yeux et envoie son image au casque.\nDésactivé = l'image FSR du jeu, intacte.",
+      "Turn FSR 3 or FSR 4 on in the game's graphics settings, then tick AMD Neural Render here. Experimental. Needs a Radeon RX 7000 or RX 9000 and the model made on this PC from your own nvngx_dlssnr.dll. Starts off at every launch.": "Activez FSR 3 ou FSR 4 dans les paramètres graphiques du jeu, puis cochez ici Rendu neuronal AMD. Expérimental. Nécessite une Radeon RX 7000 ou RX 9000 et le modèle créé sur ce PC à partir de votre propre nvngx_dlssnr.dll. Désactivé à chaque lancement.",
+      "Waiting for the game's FSR 3 or FSR 4.": "En attente du FSR 3 ou FSR 4 du jeu.",
+      "The neural model is missing: make it from your own nvngx_dlssnr.dll with make_model.bat in cyberpunkvrport\\amdnr.": "Le modèle neuronal est absent : créez-le à partir de votre propre nvngx_dlssnr.dll avec make_model.bat dans cyberpunkvrport\\amdnr.",
+      "The AMD runtime (cyberpunkvrport\\amdnr) is missing: install the port's AMDNR package.": "Le runtime AMD (cyberpunkvrport\\amdnr) est absent : installez le paquet AMDNR du port.",
+      "The AMD runtime is checking the GPU: the game's own picture until then.": "Le runtime AMD vérifie le GPU : l'image du jeu d'ici là.",
+      "The AMD runtime is building the network (%d s): the game's own picture until then.": "Le runtime AMD construit le réseau (%d s) : l'image du jeu d'ici là.",
+      "The AMD runtime has no network for this GPU or driver: the game's own picture stays.": "Le runtime AMD n'a pas de réseau pour ce GPU ou ce pilote : l'image du jeu reste.",
+      "Full": "Complet",
+      "Faster": "Plus rapide",
+      "Fastest (RX 9000)": "Le plus rapide (RX 9000)",
+      "Full = the DLSS 5 network itself. Faster = a lighter version, its picture very close to it.\nFastest = lighter still, on an RX 9000; an RX 7000 runs Faster. A change builds the network\nagain: a few seconds of the game's own picture.": "Complet = le réseau DLSS 5 lui-même. Plus rapide = une version allégée, à l'image très proche.\nLe plus rapide = encore plus léger, sur une RX 9000 ; une RX 7000 utilise Plus rapide. Un changement\nreconstruit le réseau : quelques secondes de l'image du jeu.",
+      "Network": "Réseau"
     }
   },
   "hu-hu": {
@@ -10998,7 +11088,22 @@
       "Keep the game's detail (ratio resolve)": "A játék részleteinek megtartása (ratio resolve)",
       "The size the model works at, a side. Smaller = much less GPU time and video memory: 75 %% is\nabout half the pixels, 50 %% a quarter. Below 100 %% the model's change goes onto the game's\nfull-size picture, so its detail stays.": "Az oldalméret, amelyben a modell dolgozik. Kisebb = sokkal kevesebb GPU-idő és videomemória: 75 %% a\npixelek kb. fele, 50 %% a negyede. 100 %% alatt a modell változtatása a játék teljes méretű\nképére kerül, így annak részletei megmaradnak.",
       "Half the memory and bandwidth for the picture the model reads and writes. Off = 16-bit.": "Feleannyi memória és sávszélesség a képhez, amelyet a modell olvas és ír. Ki = 16 bit.",
-      "Puts the model's change on the game's picture instead of showing the model's picture.\nAlways on below 100 %% working size.": "A modell változtatását a játék képére teszi, ahelyett hogy a modell képét mutatná.\n100 %% munkaméret alatt mindig be van kapcsolva."
+      "Puts the model's change on the game's picture instead of showing the model's picture.\nAlways on below 100 %% working size.": "A modell változtatását a játék képére teszi, ahelyett hogy a modell képét mutatná.\n100 %% munkaméret alatt mindig be van kapcsolva.",
+      "AMD NEURAL RENDERING": "AMD NEURÁLIS RENDERELÉS",
+      "AMD Neural Render": "AMD neurális renderelés",
+      "Runs the neural render pass on both eyes and puts its picture in the headset.\nOff = the game's own FSR picture, untouched.": "Lefuttatja a neurális renderelési menetet mindkét szemen, és a képét a headsetbe küldi.\nKi = a játék saját FSR-képe, érintetlenül.",
+      "Turn FSR 3 or FSR 4 on in the game's graphics settings, then tick AMD Neural Render here. Experimental. Needs a Radeon RX 7000 or RX 9000 and the model made on this PC from your own nvngx_dlssnr.dll. Starts off at every launch.": "Kapcsold be az FSR 3-at vagy az FSR 4-et a játék grafikai beállításaiban, majd pipáld be itt az AMD neurális renderelést. Kísérleti. Radeon RX 7000 vagy RX 9000 szükséges, valamint a modell, amely ezen a PC-n készül a saját nvngx_dlssnr.dll fájlodból. Minden indításkor kikapcsolva indul.",
+      "Waiting for the game's FSR 3 or FSR 4.": "Várakozás a játék FSR 3 vagy FSR 4 felskálázására.",
+      "The neural model is missing: make it from your own nvngx_dlssnr.dll with make_model.bat in cyberpunkvrport\\amdnr.": "Hiányzik a neurális modell: készítsd el a saját nvngx_dlssnr.dll fájlodból a cyberpunkvrport\\amdnr mappában lévő make_model.bat segítségével.",
+      "The AMD runtime (cyberpunkvrport\\amdnr) is missing: install the port's AMDNR package.": "Hiányzik az AMD futtatókörnyezet (cyberpunkvrport\\amdnr): telepítsd a port AMDNR csomagját.",
+      "The AMD runtime is checking the GPU: the game's own picture until then.": "Az AMD futtatókörnyezet ellenőrzi a GPU-t: addig a játék saját képe látszik.",
+      "The AMD runtime is building the network (%d s): the game's own picture until then.": "Az AMD futtatókörnyezet építi a hálózatot (%d mp): addig a játék saját képe látszik.",
+      "The AMD runtime has no network for this GPU or driver: the game's own picture stays.": "Az AMD futtatókörnyezetnek nincs hálózata ehhez a GPU-hoz vagy illesztőprogramhoz: marad a játék képe.",
+      "Full": "Teljes",
+      "Faster": "Gyorsabb",
+      "Fastest (RX 9000)": "Leggyorsabb (RX 9000)",
+      "Full = the DLSS 5 network itself. Faster = a lighter version, its picture very close to it.\nFastest = lighter still, on an RX 9000; an RX 7000 runs Faster. A change builds the network\nagain: a few seconds of the game's own picture.": "Teljes = maga a DLSS 5 hálózat. Gyorsabb = könnyebb változat, a képe nagyon közel áll hozzá.\nLeggyorsabb = még könnyebb, RX 9000-en; az RX 7000 a Gyorsabbat futtatja. Váltáskor a hálózat\nújraépül: néhány másodpercig a játék saját képe.",
+      "Network": "Hálózat"
     }
   },
   "it-it": {
@@ -12603,6 +12708,15 @@
       "The master switch of this page. Off: the game's picture.": "L'interruttore generale della pagina. Disattivato: l'immagine del gioco.",
       "Colors, contrast and bloom worked on each eye's picture as it goes to the headset, without ReShade. The HUD panel and the menus keep the game's colors; the monitor too, unless the launcher has it show one eye.": "Colori, contrasto e bloom lavorati sull'immagine di ciascun occhio mentre va al visore, senza ReShade. Il pannello HUD e i menu mantengono i colori del gioco; anche il monitor, a meno che il launcher non gli faccia mostrare un occhio.",
       "COLOR LUT": "LUT COLORE",
+      "SHADERS": "SHADER",
+      "Reading the shaders...": "Lettura degli shader...",
+      "No shaders: put ReShade's .fx files in the game's cyberpunkvrport\\reshade-shaders\\Shaders folder.": "Nessuno shader: metti i file .fx di ReShade nella cartella cyberpunkvrport\\reshade-shaders\\Shaders del gioco.",
+      "ReShade effects on each eye's picture, after the settings above. Each costs GPU time: try them one at a time.": "Effetti ReShade sull'immagine di ciascun occhio, dopo le impostazioni qui sopra. Ognuno costa tempo GPU: provali uno alla volta.",
+      "All shaders off": "Spegni tutti gli shader",
+      "Back to the preset": "Torna al preset",
+      "%s: a marker for ReShade, it draws nothing.": "%s: un segnaposto per ReShade, non disegna nulla.",
+      "Being prepared...": "In preparazione...",
+      "Waiting for the game's depth.": "In attesa della profondità del gioco.",
       "PICTURE": "IMMAGINE",
       "ENGINE OPTIONS": "OPZIONI DEL MOTORE",
       "Color LUT": "LUT colore",
@@ -12709,7 +12823,24 @@
       "Keep the game's detail (ratio resolve)": "Mantieni il dettaglio del gioco (ratio resolve)",
       "The size the model works at, a side. Smaller = much less GPU time and video memory: 75 %% is\nabout half the pixels, 50 %% a quarter. Below 100 %% the model's change goes onto the game's\nfull-size picture, so its detail stays.": "La dimensione per lato a cui lavora il modello. Più piccola = molto meno tempo GPU e memoria video: 75 %% è\ncirca metà dei pixel, 50 %% un quarto. Sotto il 100 %% la modifica del modello va sull'immagine del gioco\na piena risoluzione, quindi il suo dettaglio resta.",
       "Half the memory and bandwidth for the picture the model reads and writes. Off = 16-bit.": "Metà della memoria e della banda per l'immagine che il modello legge e scrive. Disattivato = 16 bit.",
-      "Puts the model's change on the game's picture instead of showing the model's picture.\nAlways on below 100 %% working size.": "Applica la modifica del modello all'immagine del gioco invece di mostrare l'immagine del modello.\nSempre attivo sotto il 100 %% di dimensione di lavoro."
+      "Puts the model's change on the game's picture instead of showing the model's picture.\nAlways on below 100 %% working size.": "Applica la modifica del modello all'immagine del gioco invece di mostrare l'immagine del modello.\nSempre attivo sotto il 100 %% di dimensione di lavoro.",
+      "AMD NEURAL RENDERING": "RENDERING NEURALE AMD",
+      "AMD Neural Render": "Rendering neurale AMD",
+      "Runs the neural render pass on both eyes and puts its picture in the headset.\nOff = the game's own FSR picture, untouched.": "Esegue il passaggio di rendering neurale su entrambi gli occhi e porta la sua immagine nel visore.\nDisattivato = l'immagine FSR del gioco, intatta.",
+      "Turn FSR 3 or FSR 4 on in the game's graphics settings, then tick AMD Neural Render here. Experimental. Needs a Radeon RX 7000 or RX 9000 and the model made on this PC from your own nvngx_dlssnr.dll. Starts off at every launch.": "Attiva FSR 3 o FSR 4 nelle impostazioni grafiche del gioco, poi spunta qui Rendering neurale AMD. Sperimentale. Servono una Radeon RX 7000 o RX 9000 e il modello creato su questo PC dal tuo nvngx_dlssnr.dll. Parte disattivato a ogni avvio.",
+      "Waiting for the game's FSR 3 or FSR 4.": "In attesa dell'FSR 3 o FSR 4 del gioco.",
+      "The neural model is missing: make it from your own nvngx_dlssnr.dll with make_model.bat in cyberpunkvrport\\amdnr.": "Manca il modello neurale: crealo dal tuo nvngx_dlssnr.dll con make_model.bat in cyberpunkvrport\\amdnr.",
+      "The neural render only on a region of each eye, where the eye looks (or on the lens axis); the rest of the eye keeps the game's FSR picture. Less GPU time and video memory for the neural render. It is switched on in the AMDNR page.": "Il neural render solo su una regione di ciascun occhio, dove guarda l'occhio (o sull'asse della lente); il resto dell'occhio mantiene l'immagine FSR del gioco. Meno tempo GPU e memoria video per il neural render. Si attiva nella pagina AMDNR.",
+      "The neural render is off: switch it on in the AMDNR page.": "Il neural render è spento: attivalo nella pagina AMDNR.",
+      "The AMD runtime (cyberpunkvrport\\amdnr) is missing: install the port's AMDNR package.": "Manca il runtime AMD (cyberpunkvrport\\amdnr): installa il pacchetto AMDNR del port.",
+      "The AMD runtime is checking the GPU: the game's own picture until then.": "Il runtime AMD sta controllando la GPU: fino ad allora l'immagine del gioco.",
+      "The AMD runtime is building the network (%d s): the game's own picture until then.": "Il runtime AMD sta costruendo la rete (%d s): fino ad allora l'immagine del gioco.",
+      "The AMD runtime has no network for this GPU or driver: the game's own picture stays.": "Il runtime AMD non ha una rete per questa GPU o questo driver: resta l'immagine del gioco.",
+      "Full": "Completa",
+      "Faster": "Più veloce",
+      "Fastest (RX 9000)": "La più veloce (RX 9000)",
+      "Full = the DLSS 5 network itself. Faster = a lighter version, its picture very close to it.\nFastest = lighter still, on an RX 9000; an RX 7000 runs Faster. A change builds the network\nagain: a few seconds of the game's own picture.": "Completa = la rete DLSS 5 vera e propria. Più veloce = una versione più leggera, con un'immagine molto vicina.\nLa più veloce = ancora più leggera, su una RX 9000; una RX 7000 usa Più veloce. Un cambio ricostruisce\nla rete: qualche secondo con l'immagine del gioco.",
+      "Network": "Rete"
     }
   },
   "jp-jp": {
@@ -14276,7 +14407,22 @@
       "Keep the game's detail (ratio resolve)": "ゲームのディテールを保つ（ratio resolve）",
       "The size the model works at, a side. Smaller = much less GPU time and video memory: 75 %% is\nabout half the pixels, 50 %% a quarter. Below 100 %% the model's change goes onto the game's\nfull-size picture, so its detail stays.": "モデルが処理する一辺のサイズ。小さいほどGPU時間とビデオメモリが大幅に減ります：75 %%は\nピクセル数の約半分、50 %%は4分の1。100 %%未満ではモデルの変化をフルサイズのゲーム映像に\n適用するため、ディテールは保たれます。",
       "Half the memory and bandwidth for the picture the model reads and writes. Off = 16-bit.": "モデルが読み書きする映像のメモリと帯域が半分になります。オフ = 16ビット。",
-      "Puts the model's change on the game's picture instead of showing the model's picture.\nAlways on below 100 %% working size.": "モデルの映像を表示する代わりに、モデルの変化をゲームの映像に適用します。\n作業サイズが100 %%未満では常にオンです。"
+      "Puts the model's change on the game's picture instead of showing the model's picture.\nAlways on below 100 %% working size.": "モデルの映像を表示する代わりに、モデルの変化をゲームの映像に適用します。\n作業サイズが100 %%未満では常にオンです。",
+      "AMD NEURAL RENDERING": "AMD ニューラルレンダリング",
+      "AMD Neural Render": "AMD ニューラルレンダー",
+      "Runs the neural render pass on both eyes and puts its picture in the headset.\nOff = the game's own FSR picture, untouched.": "両目でニューラルレンダーパスを実行し、その映像をヘッドセットに送ります。\nオフ = ゲーム本来のFSR映像のまま。",
+      "Turn FSR 3 or FSR 4 on in the game's graphics settings, then tick AMD Neural Render here. Experimental. Needs a Radeon RX 7000 or RX 9000 and the model made on this PC from your own nvngx_dlssnr.dll. Starts off at every launch.": "ゲームのグラフィック設定でFSR 3またはFSR 4をオンにし、ここでAMD ニューラルレンダーにチェックを入れてください。実験的機能です。Radeon RX 7000またはRX 9000と、お手持ちのnvngx_dlssnr.dllからこのPCで作成したモデルが必要です。起動のたびにオフから始まります。",
+      "Waiting for the game's FSR 3 or FSR 4.": "ゲームのFSR 3またはFSR 4を待っています。",
+      "The neural model is missing: make it from your own nvngx_dlssnr.dll with make_model.bat in cyberpunkvrport\\amdnr.": "ニューラルモデルがありません。cyberpunkvrport\\amdnrのmake_model.batで、お手持ちのnvngx_dlssnr.dllから作成してください。",
+      "The AMD runtime (cyberpunkvrport\\amdnr) is missing: install the port's AMDNR package.": "AMDランタイム（cyberpunkvrport\\amdnr）がありません。ポートのAMDNRパッケージをインストールしてください。",
+      "The AMD runtime is checking the GPU: the game's own picture until then.": "AMDランタイムがGPUを確認中です。それまではゲーム本来の映像です。",
+      "The AMD runtime is building the network (%d s): the game's own picture until then.": "AMDランタイムがネットワークを構築中です（%d 秒）。それまではゲーム本来の映像です。",
+      "The AMD runtime has no network for this GPU or driver: the game's own picture stays.": "AMDランタイムにはこのGPUまたはドライバー用のネットワークがありません。ゲーム本来の映像のままです。",
+      "Full": "フル",
+      "Faster": "高速",
+      "Fastest (RX 9000)": "最速（RX 9000）",
+      "Full = the DLSS 5 network itself. Faster = a lighter version, its picture very close to it.\nFastest = lighter still, on an RX 9000; an RX 7000 runs Faster. A change builds the network\nagain: a few seconds of the game's own picture.": "フル = DLSS 5のネットワークそのもの。高速 = 軽量版で、映像は非常に近いです。\n最速 = さらに軽量（RX 9000）。RX 7000では「高速」で動作します。変更するとネットワークを\n再構築し、数秒間はゲーム本来の映像になります。",
+      "Network": "ネットワーク"
     }
   },
   "kr-kr": {
@@ -15843,7 +15989,22 @@
       "Keep the game's detail (ratio resolve)": "게임의 디테일 유지 (ratio resolve)",
       "The size the model works at, a side. Smaller = much less GPU time and video memory: 75 %% is\nabout half the pixels, 50 %% a quarter. Below 100 %% the model's change goes onto the game's\nfull-size picture, so its detail stays.": "모델이 작업하는 한 변의 크기. 작을수록 GPU 시간과 비디오 메모리가 크게 줄어듭니다: 75 %%는\n픽셀의 약 절반, 50 %%는 4분의 1. 100 %% 미만에서는 모델의 변화가 게임의 원래 크기 화면에\n적용되어 디테일이 유지됩니다.",
       "Half the memory and bandwidth for the picture the model reads and writes. Off = 16-bit.": "모델이 읽고 쓰는 화면의 메모리와 대역폭이 절반이 됩니다. 끄면 16비트.",
-      "Puts the model's change on the game's picture instead of showing the model's picture.\nAlways on below 100 %% working size.": "모델의 화면을 보여 주는 대신 모델의 변화를 게임 화면에 적용합니다.\n작업 크기가 100 %% 미만이면 항상 켜집니다."
+      "Puts the model's change on the game's picture instead of showing the model's picture.\nAlways on below 100 %% working size.": "모델의 화면을 보여 주는 대신 모델의 변화를 게임 화면에 적용합니다.\n작업 크기가 100 %% 미만이면 항상 켜집니다.",
+      "AMD NEURAL RENDERING": "AMD 뉴럴 렌더링",
+      "AMD Neural Render": "AMD 뉴럴 렌더",
+      "Runs the neural render pass on both eyes and puts its picture in the headset.\nOff = the game's own FSR picture, untouched.": "양쪽 눈에서 뉴럴 렌더 패스를 실행하고 그 화면을 헤드셋에 보냅니다.\n끔 = 게임 자체의 FSR 화면 그대로.",
+      "Turn FSR 3 or FSR 4 on in the game's graphics settings, then tick AMD Neural Render here. Experimental. Needs a Radeon RX 7000 or RX 9000 and the model made on this PC from your own nvngx_dlssnr.dll. Starts off at every launch.": "게임 그래픽 설정에서 FSR 3 또는 FSR 4를 켠 다음 여기서 AMD 뉴럴 렌더를 체크하세요. 실험적 기능입니다. Radeon RX 7000 또는 RX 9000과, 보유한 nvngx_dlssnr.dll로 이 PC에서 만든 모델이 필요합니다. 실행할 때마다 꺼진 상태로 시작합니다.",
+      "Waiting for the game's FSR 3 or FSR 4.": "게임의 FSR 3 또는 FSR 4를 기다리는 중.",
+      "The neural model is missing: make it from your own nvngx_dlssnr.dll with make_model.bat in cyberpunkvrport\\amdnr.": "뉴럴 모델이 없습니다. cyberpunkvrport\\amdnr의 make_model.bat으로 보유한 nvngx_dlssnr.dll에서 만드세요.",
+      "The AMD runtime (cyberpunkvrport\\amdnr) is missing: install the port's AMDNR package.": "AMD 런타임(cyberpunkvrport\\amdnr)이 없습니다. 포트의 AMDNR 패키지를 설치하세요.",
+      "The AMD runtime is checking the GPU: the game's own picture until then.": "AMD 런타임이 GPU를 확인하는 중: 그동안 게임 자체 화면입니다.",
+      "The AMD runtime is building the network (%d s): the game's own picture until then.": "AMD 런타임이 네트워크를 만드는 중(%d초): 그동안 게임 자체 화면입니다.",
+      "The AMD runtime has no network for this GPU or driver: the game's own picture stays.": "AMD 런타임에 이 GPU나 드라이버용 네트워크가 없습니다. 게임 자체 화면이 유지됩니다.",
+      "Full": "전체",
+      "Faster": "빠름",
+      "Fastest (RX 9000)": "가장 빠름 (RX 9000)",
+      "Full = the DLSS 5 network itself. Faster = a lighter version, its picture very close to it.\nFastest = lighter still, on an RX 9000; an RX 7000 runs Faster. A change builds the network\nagain: a few seconds of the game's own picture.": "전체 = DLSS 5 네트워크 그대로. 빠름 = 더 가벼운 버전으로, 화면이 매우 비슷합니다.\n가장 빠름 = RX 9000에서 더 가볍게 실행. RX 7000은 빠름으로 실행됩니다. 바꾸면 네트워크를\n다시 만들며 몇 초 동안 게임 자체 화면이 나옵니다.",
+      "Network": "네트워크"
     }
   },
   "pl-pl": {
@@ -17416,7 +17577,22 @@
       "Keep the game's detail (ratio resolve)": "Zachowaj szczegóły gry (ratio resolve)",
       "The size the model works at, a side. Smaller = much less GPU time and video memory: 75 %% is\nabout half the pixels, 50 %% a quarter. Below 100 %% the model's change goes onto the game's\nfull-size picture, so its detail stays.": "Rozmiar boku, w którym pracuje model. Mniejszy = dużo mniej czasu GPU i pamięci wideo: 75 %% to\nokoło połowy pikseli, 50 %% jedna czwarta. Poniżej 100 %% zmiana modelu trafia na obraz gry\nw pełnym rozmiarze, więc jego szczegóły zostają.",
       "Half the memory and bandwidth for the picture the model reads and writes. Off = 16-bit.": "Połowa pamięci i przepustowości dla obrazu, który model czyta i zapisuje. Wyłączone = 16 bitów.",
-      "Puts the model's change on the game's picture instead of showing the model's picture.\nAlways on below 100 %% working size.": "Nakłada zmianę modelu na obraz gry zamiast pokazywać obraz modelu.\nPoniżej 100 %% rozmiaru roboczego zawsze włączone."
+      "Puts the model's change on the game's picture instead of showing the model's picture.\nAlways on below 100 %% working size.": "Nakłada zmianę modelu na obraz gry zamiast pokazywać obraz modelu.\nPoniżej 100 %% rozmiaru roboczego zawsze włączone.",
+      "AMD NEURAL RENDERING": "RENDEROWANIE NEURONOWE AMD",
+      "AMD Neural Render": "Renderowanie neuronowe AMD",
+      "Runs the neural render pass on both eyes and puts its picture in the headset.\nOff = the game's own FSR picture, untouched.": "Wykonuje przebieg renderowania neuronowego na obu oczach i przesyła jego obraz do gogli.\nWył. = własny obraz FSR gry, bez zmian.",
+      "Turn FSR 3 or FSR 4 on in the game's graphics settings, then tick AMD Neural Render here. Experimental. Needs a Radeon RX 7000 or RX 9000 and the model made on this PC from your own nvngx_dlssnr.dll. Starts off at every launch.": "Włącz FSR 3 lub FSR 4 w ustawieniach grafiki gry, a potem zaznacz tutaj Renderowanie neuronowe AMD. Eksperymentalne. Wymaga karty Radeon RX 7000 lub RX 9000 i modelu utworzonego na tym PC z własnego pliku nvngx_dlssnr.dll. Przy każdym uruchomieniu startuje wyłączone.",
+      "Waiting for the game's FSR 3 or FSR 4.": "Czekanie na FSR 3 lub FSR 4 gry.",
+      "The neural model is missing: make it from your own nvngx_dlssnr.dll with make_model.bat in cyberpunkvrport\\amdnr.": "Brak modelu neuronowego: utwórz go z własnego pliku nvngx_dlssnr.dll za pomocą make_model.bat w cyberpunkvrport\\amdnr.",
+      "The AMD runtime (cyberpunkvrport\\amdnr) is missing: install the port's AMDNR package.": "Brak środowiska AMD (cyberpunkvrport\\amdnr): zainstaluj pakiet AMDNR portu.",
+      "The AMD runtime is checking the GPU: the game's own picture until then.": "Środowisko AMD sprawdza GPU: do tego czasu obraz samej gry.",
+      "The AMD runtime is building the network (%d s): the game's own picture until then.": "Środowisko AMD buduje sieć (%d s): do tego czasu obraz samej gry.",
+      "The AMD runtime has no network for this GPU or driver: the game's own picture stays.": "Środowisko AMD nie ma sieci dla tego GPU lub sterownika: zostaje obraz gry.",
+      "Full": "Pełna",
+      "Faster": "Szybsza",
+      "Fastest (RX 9000)": "Najszybsza (RX 9000)",
+      "Full = the DLSS 5 network itself. Faster = a lighter version, its picture very close to it.\nFastest = lighter still, on an RX 9000; an RX 7000 runs Faster. A change builds the network\nagain: a few seconds of the game's own picture.": "Pełna = sama sieć DLSS 5. Szybsza = lżejsza wersja, jej obraz jest bardzo zbliżony.\nNajszybsza = jeszcze lżejsza, na RX 9000; RX 7000 używa Szybszej. Zmiana buduje sieć od nowa:\nkilka sekund obrazu samej gry.",
+      "Network": "Sieć"
     }
   },
   "pt-br": {
@@ -18986,7 +19162,22 @@
       "Keep the game's detail (ratio resolve)": "Manter o detalhe do jogo (ratio resolve)",
       "The size the model works at, a side. Smaller = much less GPU time and video memory: 75 %% is\nabout half the pixels, 50 %% a quarter. Below 100 %% the model's change goes onto the game's\nfull-size picture, so its detail stays.": "O tamanho por lado em que o modelo trabalha. Menor = muito menos tempo de GPU e memória de vídeo: 75 %% é\ncerca de metade dos pixels, 50 %% um quarto. Abaixo de 100 %% a mudança do modelo vai sobre a imagem do jogo\nem tamanho completo, então o detalhe dela fica.",
       "Half the memory and bandwidth for the picture the model reads and writes. Off = 16-bit.": "Metade da memória e da banda para a imagem que o modelo lê e escreve. Desligado = 16 bits.",
-      "Puts the model's change on the game's picture instead of showing the model's picture.\nAlways on below 100 %% working size.": "Aplica a mudança do modelo à imagem do jogo em vez de mostrar a do modelo.\nSempre ligado abaixo de 100 %% de tamanho de trabalho."
+      "Puts the model's change on the game's picture instead of showing the model's picture.\nAlways on below 100 %% working size.": "Aplica a mudança do modelo à imagem do jogo em vez de mostrar a do modelo.\nSempre ligado abaixo de 100 %% de tamanho de trabalho.",
+      "AMD NEURAL RENDERING": "RENDERIZAÇÃO NEURAL AMD",
+      "AMD Neural Render": "Renderização neural AMD",
+      "Runs the neural render pass on both eyes and puts its picture in the headset.\nOff = the game's own FSR picture, untouched.": "Executa a passada de renderização neural nos dois olhos e leva a imagem dela ao headset.\nDesligado = a imagem FSR do próprio jogo, intacta.",
+      "Turn FSR 3 or FSR 4 on in the game's graphics settings, then tick AMD Neural Render here. Experimental. Needs a Radeon RX 7000 or RX 9000 and the model made on this PC from your own nvngx_dlssnr.dll. Starts off at every launch.": "Ative o FSR 3 ou o FSR 4 nas configurações gráficas do jogo e depois marque aqui Renderização neural AMD. Experimental. Requer uma Radeon RX 7000 ou RX 9000 e o modelo criado neste PC a partir do seu próprio nvngx_dlssnr.dll. Começa desligado a cada inicialização.",
+      "Waiting for the game's FSR 3 or FSR 4.": "Aguardando o FSR 3 ou FSR 4 do jogo.",
+      "The neural model is missing: make it from your own nvngx_dlssnr.dll with make_model.bat in cyberpunkvrport\\amdnr.": "O modelo neural está faltando: crie-o a partir do seu próprio nvngx_dlssnr.dll com o make_model.bat em cyberpunkvrport\\amdnr.",
+      "The AMD runtime (cyberpunkvrport\\amdnr) is missing: install the port's AMDNR package.": "O runtime da AMD (cyberpunkvrport\\amdnr) está faltando: instale o pacote AMDNR do port.",
+      "The AMD runtime is checking the GPU: the game's own picture until then.": "O runtime da AMD está verificando a GPU: até lá, a imagem do próprio jogo.",
+      "The AMD runtime is building the network (%d s): the game's own picture until then.": "O runtime da AMD está montando a rede (%d s): até lá, a imagem do próprio jogo.",
+      "The AMD runtime has no network for this GPU or driver: the game's own picture stays.": "O runtime da AMD não tem rede para esta GPU ou este driver: fica a imagem do jogo.",
+      "Full": "Completa",
+      "Faster": "Mais rápida",
+      "Fastest (RX 9000)": "A mais rápida (RX 9000)",
+      "Full = the DLSS 5 network itself. Faster = a lighter version, its picture very close to it.\nFastest = lighter still, on an RX 9000; an RX 7000 runs Faster. A change builds the network\nagain: a few seconds of the game's own picture.": "Completa = a própria rede do DLSS 5. Mais rápida = uma versão mais leve, com imagem muito próxima.\nA mais rápida = ainda mais leve, em uma RX 9000; uma RX 7000 usa Mais rápida. Uma mudança monta a\nrede de novo: alguns segundos da imagem do próprio jogo.",
+      "Network": "Rede"
     }
   },
   "ru-ru": {
@@ -20113,7 +20304,22 @@
       "Keep the game's detail (ratio resolve)": "Сохранять детали игры (ratio resolve)",
       "The size the model works at, a side. Smaller = much less GPU time and video memory: 75 %% is\nabout half the pixels, 50 %% a quarter. Below 100 %% the model's change goes onto the game's\nfull-size picture, so its detail stays.": "Размер стороны, в котором работает модель. Меньше = намного меньше времени GPU и видеопамяти: 75 %% это\nпримерно половина пикселей, 50 %% четверть. Ниже 100 %% изменение модели ложится на картинку игры\nв полном размере, поэтому её детали остаются.",
       "Half the memory and bandwidth for the picture the model reads and writes. Off = 16-bit.": "Вдвое меньше памяти и пропускной способности для картинки, которую модель читает и пишет. Выкл. = 16 бит.",
-      "Puts the model's change on the game's picture instead of showing the model's picture.\nAlways on below 100 %% working size.": "Накладывает изменение модели на картинку игры вместо показа картинки модели.\nПри рабочем размере ниже 100 %% всегда включено."
+      "Puts the model's change on the game's picture instead of showing the model's picture.\nAlways on below 100 %% working size.": "Накладывает изменение модели на картинку игры вместо показа картинки модели.\nПри рабочем размере ниже 100 %% всегда включено.",
+      "AMD NEURAL RENDERING": "НЕЙРОРЕНДЕРИНГ AMD",
+      "AMD Neural Render": "Нейрорендер AMD",
+      "Runs the neural render pass on both eyes and puts its picture in the headset.\nOff = the game's own FSR picture, untouched.": "Выполняет проход нейрорендера на обоих глазах и выводит его картинку в шлем.\nВыкл. = собственная картинка FSR игры без изменений.",
+      "Turn FSR 3 or FSR 4 on in the game's graphics settings, then tick AMD Neural Render here. Experimental. Needs a Radeon RX 7000 or RX 9000 and the model made on this PC from your own nvngx_dlssnr.dll. Starts off at every launch.": "Включите FSR 3 или FSR 4 в графических настройках игры, затем отметьте здесь «Нейрорендер AMD». Экспериментально. Нужны Radeon RX 7000 или RX 9000 и модель, созданная на этом ПК из вашего собственного nvngx_dlssnr.dll. При каждом запуске выключен.",
+      "Waiting for the game's FSR 3 or FSR 4.": "Ожидание FSR 3 или FSR 4 игры.",
+      "The neural model is missing: make it from your own nvngx_dlssnr.dll with make_model.bat in cyberpunkvrport\\amdnr.": "Нет нейромодели: создайте её из своего nvngx_dlssnr.dll с помощью make_model.bat в cyberpunkvrport\\amdnr.",
+      "The AMD runtime (cyberpunkvrport\\amdnr) is missing: install the port's AMDNR package.": "Нет рантайма AMD (cyberpunkvrport\\amdnr): установите пакет AMDNR порта.",
+      "The AMD runtime is checking the GPU: the game's own picture until then.": "Рантайм AMD проверяет GPU: до этого картинка самой игры.",
+      "The AMD runtime is building the network (%d s): the game's own picture until then.": "Рантайм AMD собирает сеть (%d с): до этого картинка самой игры.",
+      "The AMD runtime has no network for this GPU or driver: the game's own picture stays.": "У рантайма AMD нет сети для этого GPU или драйвера: остаётся картинка игры.",
+      "Full": "Полная",
+      "Faster": "Быстрее",
+      "Fastest (RX 9000)": "Самая быстрая (RX 9000)",
+      "Full = the DLSS 5 network itself. Faster = a lighter version, its picture very close to it.\nFastest = lighter still, on an RX 9000; an RX 7000 runs Faster. A change builds the network\nagain: a few seconds of the game's own picture.": "Полная = сама сеть DLSS 5. Быстрее = облегчённая версия, её картинка очень близка.\nСамая быстрая = ещё легче, на RX 9000; на RX 7000 работает «Быстрее». При смене сеть собирается\nзаново: несколько секунд картинка самой игры.",
+      "Network": "Сеть"
     }
   },
   "th-th": {
@@ -21680,7 +21886,22 @@
       "Keep the game's detail (ratio resolve)": "คงรายละเอียดของเกม (ratio resolve)",
       "The size the model works at, a side. Smaller = much less GPU time and video memory: 75 %% is\nabout half the pixels, 50 %% a quarter. Below 100 %% the model's change goes onto the game's\nfull-size picture, so its detail stays.": "ขนาดต่อด้านที่โมเดลทำงาน ยิ่งเล็ก = ใช้เวลา GPU และหน่วยความจำวิดีโอน้อยลงมาก: 75 %% คือ\nราวครึ่งหนึ่งของพิกเซล, 50 %% คือหนึ่งในสี่ ต่ำกว่า 100 %% การเปลี่ยนแปลงของโมเดลจะใส่ลงบนภาพเกม\nขนาดเต็ม รายละเอียดจึงยังอยู่",
       "Half the memory and bandwidth for the picture the model reads and writes. Off = 16-bit.": "ใช้หน่วยความจำและแบนด์วิดท์ครึ่งเดียวสำหรับภาพที่โมเดลอ่านและเขียน ปิด = 16 บิต",
-      "Puts the model's change on the game's picture instead of showing the model's picture.\nAlways on below 100 %% working size.": "ใส่การเปลี่ยนแปลงของโมเดลลงบนภาพเกมแทนการแสดงภาพของโมเดล\nเปิดเสมอเมื่อขนาดการทำงานต่ำกว่า 100 %%"
+      "Puts the model's change on the game's picture instead of showing the model's picture.\nAlways on below 100 %% working size.": "ใส่การเปลี่ยนแปลงของโมเดลลงบนภาพเกมแทนการแสดงภาพของโมเดล\nเปิดเสมอเมื่อขนาดการทำงานต่ำกว่า 100 %%",
+      "AMD NEURAL RENDERING": "การเรนเดอร์แบบนิวรอล AMD",
+      "AMD Neural Render": "AMD นิวรอลเรนเดอร์",
+      "Runs the neural render pass on both eyes and puts its picture in the headset.\nOff = the game's own FSR picture, untouched.": "รันพาสนิวรอลเรนเดอร์บนทั้งสองตาและส่งภาพไปยังแว่น\nปิด = ภาพ FSR ของเกมเองโดยไม่เปลี่ยนแปลง",
+      "Turn FSR 3 or FSR 4 on in the game's graphics settings, then tick AMD Neural Render here. Experimental. Needs a Radeon RX 7000 or RX 9000 and the model made on this PC from your own nvngx_dlssnr.dll. Starts off at every launch.": "เปิด FSR 3 หรือ FSR 4 ในการตั้งค่ากราฟิกของเกม แล้วติ๊ก AMD นิวรอลเรนเดอร์ที่นี่ เป็นฟีเจอร์ทดลอง ต้องใช้ Radeon RX 7000 หรือ RX 9000 และโมเดลที่สร้างบนพีซีนี้จาก nvngx_dlssnr.dll ของคุณเอง เริ่มเป็นปิดทุกครั้งที่เปิดเกม",
+      "Waiting for the game's FSR 3 or FSR 4.": "กำลังรอ FSR 3 หรือ FSR 4 ของเกม",
+      "The neural model is missing: make it from your own nvngx_dlssnr.dll with make_model.bat in cyberpunkvrport\\amdnr.": "ไม่พบโมเดลนิวรอล: สร้างจาก nvngx_dlssnr.dll ของคุณเองด้วย make_model.bat ใน cyberpunkvrport\\amdnr",
+      "The AMD runtime (cyberpunkvrport\\amdnr) is missing: install the port's AMDNR package.": "ไม่พบรันไทม์ AMD (cyberpunkvrport\\amdnr): ติดตั้งแพ็กเกจ AMDNR ของพอร์ต",
+      "The AMD runtime is checking the GPU: the game's own picture until then.": "รันไทม์ AMD กำลังตรวจสอบ GPU: ระหว่างนี้เป็นภาพของเกมเอง",
+      "The AMD runtime is building the network (%d s): the game's own picture until then.": "รันไทม์ AMD กำลังสร้างเครือข่าย (%d วิ): ระหว่างนี้เป็นภาพของเกมเอง",
+      "The AMD runtime has no network for this GPU or driver: the game's own picture stays.": "รันไทม์ AMD ไม่มีเครือข่ายสำหรับ GPU หรือไดรเวอร์นี้: ยังคงเป็นภาพของเกมเอง",
+      "Full": "เต็ม",
+      "Faster": "เร็วขึ้น",
+      "Fastest (RX 9000)": "เร็วที่สุด (RX 9000)",
+      "Full = the DLSS 5 network itself. Faster = a lighter version, its picture very close to it.\nFastest = lighter still, on an RX 9000; an RX 7000 runs Faster. A change builds the network\nagain: a few seconds of the game's own picture.": "เต็ม = เครือข่าย DLSS 5 ตัวจริง เร็วขึ้น = รุ่นที่เบากว่า ภาพใกล้เคียงกันมาก\nเร็วที่สุด = เบายิ่งขึ้นบน RX 9000 ส่วน RX 7000 จะใช้แบบเร็วขึ้น เมื่อเปลี่ยนจะสร้างเครือข่ายใหม่:\nเห็นภาพของเกมเองไม่กี่วินาที",
+      "Network": "เครือข่าย"
     }
   },
   "tr-tr": {
@@ -23247,7 +23468,22 @@
       "Keep the game's detail (ratio resolve)": "Oyunun ayrıntısını koru (ratio resolve)",
       "The size the model works at, a side. Smaller = much less GPU time and video memory: 75 %% is\nabout half the pixels, 50 %% a quarter. Below 100 %% the model's change goes onto the game's\nfull-size picture, so its detail stays.": "Modelin çalıştığı kenar boyutu. Daha küçük = çok daha az GPU süresi ve video belleği: 75 %%\npiksellerin yaklaşık yarısı, 50 %% dörtte biridir. 100 %% altında modelin değişikliği oyunun\ntam boyutlu görüntüsüne uygulanır, böylece ayrıntısı kalır.",
       "Half the memory and bandwidth for the picture the model reads and writes. Off = 16-bit.": "Modelin okuyup yazdığı görüntü için yarı bellek ve bant genişliği. Kapalı = 16 bit.",
-      "Puts the model's change on the game's picture instead of showing the model's picture.\nAlways on below 100 %% working size.": "Modelin görüntüsünü göstermek yerine değişikliğini oyunun görüntüsüne uygular.\n100 %% çalışma boyutunun altında her zaman açıktır."
+      "Puts the model's change on the game's picture instead of showing the model's picture.\nAlways on below 100 %% working size.": "Modelin görüntüsünü göstermek yerine değişikliğini oyunun görüntüsüne uygular.\n100 %% çalışma boyutunun altında her zaman açıktır.",
+      "AMD NEURAL RENDERING": "AMD SİNİRSEL İŞLEME",
+      "AMD Neural Render": "AMD Sinirsel İşleme",
+      "Runs the neural render pass on both eyes and puts its picture in the headset.\nOff = the game's own FSR picture, untouched.": "Sinirsel işleme geçişini iki gözde çalıştırır ve görüntüsünü başlığa aktarır.\nKapalı = oyunun kendi FSR görüntüsü, değiştirilmeden.",
+      "Turn FSR 3 or FSR 4 on in the game's graphics settings, then tick AMD Neural Render here. Experimental. Needs a Radeon RX 7000 or RX 9000 and the model made on this PC from your own nvngx_dlssnr.dll. Starts off at every launch.": "Oyunun grafik ayarlarında FSR 3 veya FSR 4'ü açın, sonra burada AMD Sinirsel İşleme'yi işaretleyin. Deneysel. Radeon RX 7000 veya RX 9000 ve bu PC'de kendi nvngx_dlssnr.dll dosyanızdan oluşturulan model gerekir. Her açılışta kapalı başlar.",
+      "Waiting for the game's FSR 3 or FSR 4.": "Oyunun FSR 3 veya FSR 4'ü bekleniyor.",
+      "The neural model is missing: make it from your own nvngx_dlssnr.dll with make_model.bat in cyberpunkvrport\\amdnr.": "Sinirsel model eksik: cyberpunkvrport\\amdnr içindeki make_model.bat ile kendi nvngx_dlssnr.dll dosyanızdan oluşturun.",
+      "The AMD runtime (cyberpunkvrport\\amdnr) is missing: install the port's AMDNR package.": "AMD çalışma zamanı (cyberpunkvrport\\amdnr) eksik: portun AMDNR paketini kurun.",
+      "The AMD runtime is checking the GPU: the game's own picture until then.": "AMD çalışma zamanı GPU'yu denetliyor: o zamana kadar oyunun kendi görüntüsü.",
+      "The AMD runtime is building the network (%d s): the game's own picture until then.": "AMD çalışma zamanı ağı kuruyor (%d sn): o zamana kadar oyunun kendi görüntüsü.",
+      "The AMD runtime has no network for this GPU or driver: the game's own picture stays.": "AMD çalışma zamanında bu GPU veya sürücü için ağ yok: oyunun kendi görüntüsü kalır.",
+      "Full": "Tam",
+      "Faster": "Daha hızlı",
+      "Fastest (RX 9000)": "En hızlı (RX 9000)",
+      "Full = the DLSS 5 network itself. Faster = a lighter version, its picture very close to it.\nFastest = lighter still, on an RX 9000; an RX 7000 runs Faster. A change builds the network\nagain: a few seconds of the game's own picture.": "Tam = DLSS 5 ağının kendisi. Daha hızlı = daha hafif bir sürüm, görüntüsü ona çok yakın.\nEn hızlı = RX 9000'de daha da hafif; RX 7000 Daha hızlı'yı çalıştırır. Değişiklik ağı yeniden kurar:\nbirkaç saniye oyunun kendi görüntüsü.",
+      "Network": "Ağ"
     }
   },
   "ua-ua": {
@@ -24820,7 +25056,22 @@
       "Keep the game's detail (ratio resolve)": "Зберігати деталі гри (ratio resolve)",
       "The size the model works at, a side. Smaller = much less GPU time and video memory: 75 %% is\nabout half the pixels, 50 %% a quarter. Below 100 %% the model's change goes onto the game's\nfull-size picture, so its detail stays.": "Розмір сторони, в якому працює модель. Менше = набагато менше часу GPU і відеопам'яті: 75 %% це\nприблизно половина пікселів, 50 %% чверть. Нижче 100 %% зміна моделі лягає на картинку гри\nв повному розмірі, тож її деталі залишаються.",
       "Half the memory and bandwidth for the picture the model reads and writes. Off = 16-bit.": "Удвічі менше пам'яті та пропускної здатності для картинки, яку модель читає й пише. Вимк. = 16 біт.",
-      "Puts the model's change on the game's picture instead of showing the model's picture.\nAlways on below 100 %% working size.": "Накладає зміну моделі на картинку гри замість показу картинки моделі.\nПри робочому розмірі нижче 100 %% завжди ввімкнено."
+      "Puts the model's change on the game's picture instead of showing the model's picture.\nAlways on below 100 %% working size.": "Накладає зміну моделі на картинку гри замість показу картинки моделі.\nПри робочому розмірі нижче 100 %% завжди ввімкнено.",
+      "AMD NEURAL RENDERING": "НЕЙРОРЕНДЕРИНГ AMD",
+      "AMD Neural Render": "Нейрорендер AMD",
+      "Runs the neural render pass on both eyes and puts its picture in the headset.\nOff = the game's own FSR picture, untouched.": "Виконує прохід нейрорендера на обох очах і виводить його картинку в шолом.\nВимк. = власна картинка FSR гри без змін.",
+      "Turn FSR 3 or FSR 4 on in the game's graphics settings, then tick AMD Neural Render here. Experimental. Needs a Radeon RX 7000 or RX 9000 and the model made on this PC from your own nvngx_dlssnr.dll. Starts off at every launch.": "Увімкніть FSR 3 або FSR 4 у графічних налаштуваннях гри, потім позначте тут «Нейрорендер AMD». Експериментально. Потрібні Radeon RX 7000 або RX 9000 і модель, створена на цьому ПК з вашого власного nvngx_dlssnr.dll. Під час кожного запуску вимкнений.",
+      "Waiting for the game's FSR 3 or FSR 4.": "Очікування FSR 3 або FSR 4 гри.",
+      "The neural model is missing: make it from your own nvngx_dlssnr.dll with make_model.bat in cyberpunkvrport\\amdnr.": "Немає нейромоделі: створіть її зі свого nvngx_dlssnr.dll за допомогою make_model.bat у cyberpunkvrport\\amdnr.",
+      "The AMD runtime (cyberpunkvrport\\amdnr) is missing: install the port's AMDNR package.": "Немає рантайму AMD (cyberpunkvrport\\amdnr): встановіть пакет AMDNR порту.",
+      "The AMD runtime is checking the GPU: the game's own picture until then.": "Рантайм AMD перевіряє GPU: доти картинка самої гри.",
+      "The AMD runtime is building the network (%d s): the game's own picture until then.": "Рантайм AMD збирає мережу (%d с): доти картинка самої гри.",
+      "The AMD runtime has no network for this GPU or driver: the game's own picture stays.": "Рантайм AMD не має мережі для цього GPU або драйвера: залишається картинка гри.",
+      "Full": "Повна",
+      "Faster": "Швидша",
+      "Fastest (RX 9000)": "Найшвидша (RX 9000)",
+      "Full = the DLSS 5 network itself. Faster = a lighter version, its picture very close to it.\nFastest = lighter still, on an RX 9000; an RX 7000 runs Faster. A change builds the network\nagain: a few seconds of the game's own picture.": "Повна = сама мережа DLSS 5. Швидша = полегшена версія, її картинка дуже близька.\nНайшвидша = ще легша, на RX 9000; на RX 7000 працює «Швидша». Після зміни мережа збирається\nзнову: кілька секунд картинка самої гри.",
+      "Network": "Мережа"
     }
   },
   "zh-cn": {
@@ -26387,7 +26638,22 @@
       "Keep the game's detail (ratio resolve)": "保留游戏细节（ratio resolve）",
       "The size the model works at, a side. Smaller = much less GPU time and video memory: 75 %% is\nabout half the pixels, 50 %% a quarter. Below 100 %% the model's change goes onto the game's\nfull-size picture, so its detail stays.": "模型处理画面的边长。越小，GPU 时间和显存占用越少：75 %% 约为\n一半像素，50 %% 为四分之一。低于 100 %% 时，模型的改变会应用到全尺寸的游戏画面上，\n因此细节得以保留。",
       "Half the memory and bandwidth for the picture the model reads and writes. Off = 16-bit.": "模型读写的画面所需显存和带宽减半。关闭 = 16 位。",
-      "Puts the model's change on the game's picture instead of showing the model's picture.\nAlways on below 100 %% working size.": "将模型的改变应用到游戏画面，而不是直接显示模型的画面。\n工作尺寸低于 100 %% 时始终开启。"
+      "Puts the model's change on the game's picture instead of showing the model's picture.\nAlways on below 100 %% working size.": "将模型的改变应用到游戏画面，而不是直接显示模型的画面。\n工作尺寸低于 100 %% 时始终开启。",
+      "AMD NEURAL RENDERING": "AMD 神经渲染",
+      "AMD Neural Render": "AMD 神经渲染",
+      "Runs the neural render pass on both eyes and puts its picture in the headset.\nOff = the game's own FSR picture, untouched.": "在双眼上运行神经渲染通道，并将其画面送入头显。\n关闭 = 游戏自身的 FSR 画面，保持不变。",
+      "Turn FSR 3 or FSR 4 on in the game's graphics settings, then tick AMD Neural Render here. Experimental. Needs a Radeon RX 7000 or RX 9000 and the model made on this PC from your own nvngx_dlssnr.dll. Starts off at every launch.": "先在游戏图形设置中开启 FSR 3 或 FSR 4，然后在此勾选 AMD 神经渲染。实验性功能。需要 Radeon RX 7000 或 RX 9000，以及在本机用您自己的 nvngx_dlssnr.dll 生成的模型。每次启动时默认关闭。",
+      "Waiting for the game's FSR 3 or FSR 4.": "正在等待游戏的 FSR 3 或 FSR 4。",
+      "The neural model is missing: make it from your own nvngx_dlssnr.dll with make_model.bat in cyberpunkvrport\\amdnr.": "缺少神经模型：请用 cyberpunkvrport\\amdnr 中的 make_model.bat 从您自己的 nvngx_dlssnr.dll 生成。",
+      "The AMD runtime (cyberpunkvrport\\amdnr) is missing: install the port's AMDNR package.": "缺少 AMD 运行时（cyberpunkvrport\\amdnr）：请安装移植版的 AMDNR 包。",
+      "The AMD runtime is checking the GPU: the game's own picture until then.": "AMD 运行时正在检查 GPU：在此之前显示游戏自身画面。",
+      "The AMD runtime is building the network (%d s): the game's own picture until then.": "AMD 运行时正在构建网络（%d 秒）：在此之前显示游戏自身画面。",
+      "The AMD runtime has no network for this GPU or driver: the game's own picture stays.": "AMD 运行时没有适用于此 GPU 或驱动的网络：保持游戏自身画面。",
+      "Full": "完整",
+      "Faster": "更快",
+      "Fastest (RX 9000)": "最快（RX 9000）",
+      "Full = the DLSS 5 network itself. Faster = a lighter version, its picture very close to it.\nFastest = lighter still, on an RX 9000; an RX 7000 runs Faster. A change builds the network\nagain: a few seconds of the game's own picture.": "完整 = DLSS 5 网络本身。更快 = 更轻的版本，画面非常接近。\n最快 = 在 RX 9000 上更轻；RX 7000 使用“更快”。更改后会重新构建网络：\n几秒钟内显示游戏自身画面。",
+      "Network": "网络"
     }
   },
   "zh-tw": {
@@ -27954,7 +28220,22 @@
       "Keep the game's detail (ratio resolve)": "保留遊戲細節（ratio resolve）",
       "The size the model works at, a side. Smaller = much less GPU time and video memory: 75 %% is\nabout half the pixels, 50 %% a quarter. Below 100 %% the model's change goes onto the game's\nfull-size picture, so its detail stays.": "模型處理畫面的邊長。越小，GPU 時間和顯示記憶體用量越少：75 %% 約為\n一半像素，50 %% 為四分之一。低於 100 %% 時，模型的改變會套用到全尺寸的遊戲畫面上，\n因此細節得以保留。",
       "Half the memory and bandwidth for the picture the model reads and writes. Off = 16-bit.": "模型讀寫的畫面所需記憶體和頻寬減半。關閉 = 16 位元。",
-      "Puts the model's change on the game's picture instead of showing the model's picture.\nAlways on below 100 %% working size.": "將模型的改變套用到遊戲畫面，而不是直接顯示模型的畫面。\n工作尺寸低於 100 %% 時一律開啟。"
+      "Puts the model's change on the game's picture instead of showing the model's picture.\nAlways on below 100 %% working size.": "將模型的改變套用到遊戲畫面，而不是直接顯示模型的畫面。\n工作尺寸低於 100 %% 時一律開啟。",
+      "AMD NEURAL RENDERING": "AMD 神經算繪",
+      "AMD Neural Render": "AMD 神經算繪",
+      "Runs the neural render pass on both eyes and puts its picture in the headset.\nOff = the game's own FSR picture, untouched.": "在雙眼上執行神經算繪通道，並將其畫面送入頭戴裝置。\n關 = 遊戲本身的 FSR 畫面，保持不變。",
+      "Turn FSR 3 or FSR 4 on in the game's graphics settings, then tick AMD Neural Render here. Experimental. Needs a Radeon RX 7000 or RX 9000 and the model made on this PC from your own nvngx_dlssnr.dll. Starts off at every launch.": "先在遊戲圖形設定中開啟 FSR 3 或 FSR 4，然後在此勾選 AMD 神經算繪。實驗性功能。需要 Radeon RX 7000 或 RX 9000，以及在本機用您自己的 nvngx_dlssnr.dll 產生的模型。每次啟動時預設關閉。",
+      "Waiting for the game's FSR 3 or FSR 4.": "正在等待遊戲的 FSR 3 或 FSR 4。",
+      "The neural model is missing: make it from your own nvngx_dlssnr.dll with make_model.bat in cyberpunkvrport\\amdnr.": "缺少神經模型：請用 cyberpunkvrport\\amdnr 中的 make_model.bat 從您自己的 nvngx_dlssnr.dll 產生。",
+      "The AMD runtime (cyberpunkvrport\\amdnr) is missing: install the port's AMDNR package.": "缺少 AMD 執行階段（cyberpunkvrport\\amdnr）：請安裝移植版的 AMDNR 套件。",
+      "The AMD runtime is checking the GPU: the game's own picture until then.": "AMD 執行階段正在檢查 GPU：在此之前顯示遊戲本身的畫面。",
+      "The AMD runtime is building the network (%d s): the game's own picture until then.": "AMD 執行階段正在建立網路（%d 秒）：在此之前顯示遊戲本身的畫面。",
+      "The AMD runtime has no network for this GPU or driver: the game's own picture stays.": "AMD 執行階段沒有適用於此 GPU 或驅動程式的網路：維持遊戲本身的畫面。",
+      "Full": "完整",
+      "Faster": "更快",
+      "Fastest (RX 9000)": "最快（RX 9000）",
+      "Full = the DLSS 5 network itself. Faster = a lighter version, its picture very close to it.\nFastest = lighter still, on an RX 9000; an RX 7000 runs Faster. A change builds the network\nagain: a few seconds of the game's own picture.": "完整 = DLSS 5 網路本身。更快 = 更輕的版本，畫面非常接近。\n最快 = 在 RX 9000 上更輕；RX 7000 使用「更快」。變更後會重新建立網路：\n數秒內顯示遊戲本身的畫面。",
+      "Network": "網路"
     }
   }
 }

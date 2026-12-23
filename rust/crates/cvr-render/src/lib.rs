@@ -221,6 +221,9 @@ pub mod dfr;
 /// The fork's ULTIMATE page: the picture's look and the LUT files, and the engine's own look options.
 #[cfg(feature = "rust-build")]
 pub mod ultimate;
+pub mod shader_list;
+#[cfg(feature = "rust-build")]
+pub mod ultimate_shaders;
 pub mod ultimate_engine;
 #[cfg(feature = "stereo")]
 pub mod game_thread_queues;

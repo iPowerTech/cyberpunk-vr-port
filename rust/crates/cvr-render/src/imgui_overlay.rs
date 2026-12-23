@@ -1438,10 +1438,10 @@ pub unsafe extern "C" fn cvr_overlay_render_desktop(_swap_chain: *mut c_void) {
         if let Some(client) = physical_client(HWND_.load(Relaxed)) {
             let cw = (client.right - client.left).max(0) as u32;
             let ch = (client.bottom - client.top).max(0) as u32;
-            if let Some(c) = cover(w as u32, h as u32, cw, ch) {
-                placement = desktop_placement(c.source_width as f32, c.source_height as f32);
-                placement.x += c.source_x as f32;
-                placement.y += c.source_y as f32;
+            if let Some([left, top, width, height]) = cvr_gpu::desktop_mirror::visible_area(w as u32, h as u32, cw, ch) {
+                placement = desktop_placement(width as f32, height as f32);
+                placement.x += left as f32;
+                placement.y += top as f32;
             }
         }
         with_desktop_draw(draw, w, h, placement, || {
@@ -1843,9 +1843,16 @@ unsafe extern "system" fn overlay_wnd_proc(
                 client_w as u32,
                 client_h as u32,
             );
-            let placement = match cropped {
-                Some(c) => desktop_placement(c.source_width as f32, c.source_height as f32),
-                None => rect,
+            let shown = cvr_gpu::desktop_mirror::visible_area(width as u32, height as u32, client_w as u32, client_h as u32);
+            let placement = match (cropped, shown) {
+                (Some(c), Some([left, top, width, height])) => {
+                    // from the window's corner, which is outside the picture when there are bars around it
+                    let mut p = desktop_placement(width as f32, height as f32);
+                    p.x += (left - c.source_x) as f32;
+                    p.y += (top - c.source_y) as f32;
+                    p
+                }
+                _ => rect,
             };
             let span_w = match cropped {
                 Some(c) => c.source_width as f32,

@@ -1062,6 +1062,10 @@ impl Blit {
 
     /// RecordBlit: `src` (its own format, mip 0) with the sub-rectangle `uv` stretched over `dst`.
     pub fn record_blit(&self, list: &ID3D12GraphicsCommandList, src: &ID3D12Resource, dst: &ID3D12Resource, uv: [f32; 4]) -> bool {
+        self.record_blit_at(list, src, dst, uv, None)
+    }
+    /// The same into `at` (x, y, width, height in pixels) of a target cleared black; None fills it.
+    pub fn record_blit_at(&self, list: &ID3D12GraphicsCommandList, src: &ID3D12Resource, dst: &ID3D12Resource, uv: [f32; 4], at: Option<[f32; 4]>) -> bool {
         let mut s = self.lock();
         let Some(st) = s.as_mut() else { return false };
         let slot = st.take_slot();
@@ -1071,6 +1075,10 @@ impl Blit {
             st.device.CreateShaderResourceView(src, Some(&texture_srv(hud_view(src.GetDesc().Format), 0, 1)), srv_cpu);
             st.device.CreateRenderTargetView(dst, Some(&rtv(st.color_format, 0)), rtv_cpu);
             st.target_full(list, rtv_cpu);
+            if let Some([x, y, width, height]) = at {
+                list.ClearRenderTargetView(rtv_cpu, &[0.0, 0.0, 0.0, 1.0], None);
+                list.RSSetViewports(&[D3D12_VIEWPORT { TopLeftX: x, TopLeftY: y, Width: width, Height: height, MinDepth: 0.0, MaxDepth: 1.0 }]);
+            }
             list.SetGraphicsRootSignature(&st.root);
             list.SetPipelineState(&st.pso);
             list.SetDescriptorHeaps(&[Some(st.srv_heap.clone())]);
@@ -1446,5 +1454,36 @@ pub unsafe extern "C" fn cvr_gpu_color_blit_shutdown(blit: *const Blit) {
     // SAFETY: the caller's blitter.
     if let Some(b) = unsafe { blit.as_ref() } {
         b.shutdown();
+    }
+}
+
+#[cfg(all(test, feature = "bench"))]
+mod placed_tests {
+    use super::*;
+    /// The desktop mirror's picture between bars: inside its rectangle, black around it.
+    #[test]
+    fn a_placed_blit_has_black_bars_around_it() {
+        let mut b = crate::bench::Bench::warp();
+        let format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        let (src, mut dst) = (b.target(format, 8, 8), b.target(format, 32, 16));
+        // made for its clear: the debug layer's remark would land in the tests that read it on the same device
+        let desc = crate::ultimate_pass::texture_desc(format, 32, 16, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
+        dst.resource = crate::ultimate_pass::resource_cleared_to(&b.device, D3D12_HEAP_TYPE_DEFAULT, &desc, D3D12_RESOURCE_STATE_RENDER_TARGET, Some((format, [0.0, 0.0, 0.0, 1.0]))).unwrap();
+        b.upload(&src, &[200u8; 8 * 8 * 4]);
+        b.upload(&dst, &[90u8; 32 * 16 * 4]);
+        let blit = Blit::default();
+        assert!(blit.ensure(&b.device.clone(), format, 32, 16));
+        b.run(|list| {
+            let to = |before, after| [crate::sharpen_pass::transition(&src.resource, before, after)];
+            // SAFETY: the bench's list and textures.
+            unsafe { list.ResourceBarrier(&to(D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE)) };
+            assert!(blit.record_blit_at(list, &src.resource, &dst.resource, [0.0, 0.0, 1.0, 1.0], Some([8.0, 0.0, 16.0, 16.0])));
+            // SAFETY: as above.
+            unsafe { list.ResourceBarrier(&to(D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET)) };
+        });
+        for (n, p) in b.read(&dst).chunks_exact(4).enumerate() {
+            let wanted = if (8..24).contains(&(n % 32)) { 200 } else { 0 };
+            assert_eq!(p[..3], [wanted; 3], "pixel {n}");
+        }
     }
 }

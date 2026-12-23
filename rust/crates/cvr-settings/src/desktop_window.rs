@@ -18,7 +18,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_RETURN;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AdjustWindowRectEx, GetWindowLongPtrW, GetWindowPlacement, KillTimer, PostMessageW, RegisterWindowMessageW, SetTimer,
     SetWindowLongPtrW, SetWindowPlacement, SetWindowPos, GWL_EXSTYLE, GWL_STYLE, HWND_TOP, SIZE_MINIMIZED, SWP_FRAMECHANGED,
-    SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SW_SHOWMAXIMIZED, SW_SHOWNORMAL, WINDOWPLACEMENT, WM_MOVE,
+    SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SW_SHOWMAXIMIZED, SW_SHOWNORMAL, WINDOWPLACEMENT, WMSZ_BOTTOM, WMSZ_RIGHT, WMSZ_TOP, WMSZ_TOPLEFT, WMSZ_TOPRIGHT, WM_MOVE, WM_SIZING,
     WM_SIZE, WM_SYSCHAR, WM_SYSKEYDOWN, WM_TIMER, WS_MAXIMIZE, WS_OVERLAPPEDWINDOW, WS_POPUP,
 };
 
@@ -110,7 +110,8 @@ fn monitor_info(monitor: windows_sys::Win32::Graphics::Gdi::HMONITOR) -> Option<
 unsafe fn default_rect(hwnd: HWND) -> Option<RECT> {
     // SAFETY: the caller's window.
     let mi = monitor_info(unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) })?;
-    let (rw, rh) = (RENDER_SIZE[0].load(Ordering::Relaxed), RENDER_SIZE[1].load(Ordering::Relaxed));
+    // the monitor crop's shape instead, when there is one
+    let (rw, rh) = launcher::monitor_crop_ratio().unwrap_or((RENDER_SIZE[0].load(Ordering::Relaxed), RENDER_SIZE[1].load(Ordering::Relaxed)));
     if rw == 0 || rh == 0 {
         return None;
     }
@@ -135,6 +136,48 @@ fn saved_rect() -> Option<RECT> {
     let rect = RECT { left: r[0], top: r[1], right: r[0] + r[2], bottom: r[1] + r[3] };
     // SAFETY: a local rectangle.
     (r[2] >= 200 && r[3] >= 150 && !unsafe { MonitorFromRect(&rect, MONITOR_DEFAULTTONULL) }.is_null()).then_some(rect)
+}
+
+/// What the window's frame adds to its client's width and height.
+unsafe fn frame_size(hwnd: HWND) -> (i32, i32) {
+    let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+    // SAFETY: the caller's window and a local rectangle.
+    unsafe {
+        AdjustWindowRectEx(&mut r, GetWindowLongPtrW(hwnd, GWL_STYLE) as u32, 0, GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32);
+    }
+    (r.right - r.left, r.bottom - r.top)
+}
+/// The window's rectangle with its client at the crop's shape while an edge (WM_SIZING's) is dragged: the top and
+/// bottom edges set the height, the others the width; the side opposite the dragged one stays.
+fn shaped(mut r: RECT, frame: (i32, i32), ratio: (u32, u32), edge: u32) -> RECT {
+    let (rw, rh) = (ratio.0 as f64, ratio.1 as f64);
+    if edge == WMSZ_TOP || edge == WMSZ_BOTTOM {
+        r.right = r.left + frame.0 + ((r.bottom - r.top - frame.1).max(1) as f64 * rw / rh).round() as i32;
+    } else {
+        let height = frame.1 + ((r.right - r.left - frame.0).max(1) as f64 * rh / rw).round() as i32;
+        if edge == WMSZ_TOPLEFT || edge == WMSZ_TOPRIGHT {
+            r.top = r.bottom - height;
+        } else {
+            r.bottom = r.top + height;
+        }
+    }
+    r
+}
+/// The remembered rectangle at the crop's shape: its height kept, unless the monitor is not wide enough for it.
+unsafe fn shaped_saved(hwnd: HWND, r: RECT, ratio: (u32, u32)) -> RECT {
+    // SAFETY: the caller's window and local rectangles.
+    unsafe {
+        let frame = frame_size(hwnd);
+        let mut out = shaped(r, frame, ratio, WMSZ_BOTTOM);
+        let Some(mi) = monitor_info(MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST)) else { return out };
+        let width = mi.rcWork.right - mi.rcWork.left;
+        if out.right - out.left > width {
+            out.right = out.left + width;
+            out = shaped(out, frame, ratio, WMSZ_RIGHT);
+        }
+        let over = (out.right - (mi.rcMonitor.left + width)).max(0);
+        RECT { left: out.left - over, right: out.right - over, ..out }
+    }
 }
 
 fn placement(hwnd: HWND) -> Option<WINDOWPLACEMENT> {
@@ -206,6 +249,7 @@ unsafe fn setup(hwnd: HWND) {
         SetWindowLongPtrW(hwnd, GWL_STYLE, (style & !(WS_POPUP as isize)) | WS_OVERLAPPEDWINDOW as isize);
         let maximized = MAXIMIZED.load(Ordering::Relaxed) != 0;
         if let (Some(rect), Some(mut wp)) = (saved_rect(), placement(hwnd)) {
+            let rect = launcher::monitor_crop_ratio().map_or(rect, |ratio| shaped_saved(hwnd, rect, ratio));
             wp.flags = 0;
             wp.rcNormalPosition = rect;
             wp.showCmd = if maximized { SW_SHOWMAXIMIZED } else { SW_SHOWNORMAL } as u32;
@@ -274,6 +318,13 @@ pub unsafe fn on_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -
                 }
                 None
             }
+            // Resized by hand with a monitor crop: the window keeps the crop's shape.
+            WM_SIZING => {
+                let ratio = launcher::monitor_crop_ratio()?;
+                let r = lparam as *mut RECT;
+                *r = shaped(*r, frame_size(hwnd), ratio, wparam as u32);
+                Some(1)
+            }
             WM_TIMER if wparam == SAVE_TIMER => {
                 KillTimer(hwnd, SAVE_TIMER);
                 save(hwnd);
@@ -281,5 +332,25 @@ pub unsafe fn on_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -
             }
             _ => None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_dragged_window_keeps_the_crops_shape() {
+        let r = RECT { left: 100, top: 100, right: 100 + 16 + 900, bottom: 100 + 39 + 500 };
+        let size = |edge, ratio| {
+            let s = shaped(r, (16, 39), ratio, edge);
+            ((s.right - s.left - 16, s.bottom - s.top - 39), (s.left, s.top, s.right, s.bottom))
+        };
+        assert_eq!(size(WMSZ_RIGHT, (1, 1)), ((900, 900), (100, 100, 1016, 1039)));
+        assert_eq!(size(WMSZ_BOTTOM, (1, 1)), ((500, 500), (100, 100, 616, 639)));
+        // from the top left corner the bottom right one stays
+        let (client, edges) = size(WMSZ_TOPLEFT, (9, 16));
+        assert_eq!((client, edges.2, edges.3), ((900, 1600), 1016, 639));
+        assert_eq!(size(WMSZ_BOTTOM, (16, 9)).0, (889, 500));
     }
 }

@@ -12,8 +12,13 @@
 //! alone -- recorded by the XR capture from its composed and sharpened eye textures (record_captured_eye), or, when the
 //! capture skipped the frame, cut from the engine's side-by-side backbuffer (packed_eye); an eye narrower than the
 //! window is centred at its native aspect between black margins.
+//!
+//! THE MONITOR'S CROP (fork): with one eye on the monitor the launcher can ask for a 1:1, 16:9 or 9:16 picture. The
+//! window takes that shape (a recorder that captures the window gets the crop as it is) and shows the centre of the eye;
+//! a window held at another shape (borderless fullscreen) has black bars around it. A flat menu or loading screen, which
+//! is drawn once over the whole backbuffer, is shown whole between bars, so nothing of it is lost.
 use core::ffi::c_void;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use cvr_host::log;
@@ -97,6 +102,65 @@ pub fn cover_transform(source_width: u32, source_height: u32, destination_width:
     Some(out)
 }
 
+/// The launcher's monitor crop as width << 16 | height of its ratio, 0 for none; and how many eyes the backbuffer holds
+/// side by side. Set by the present and at the swapchain's creation.
+static CROP: AtomicU32 = AtomicU32::new(0);
+static EYES_ACROSS: AtomicU32 = AtomicU32::new(1);
+/// The width of the eye drawn into this frame's backbuffer, and the same once the frame is complete (publish_eye), for
+/// the cursor's and the panel's mapping: 0 for a flat picture over all of it.
+static EYE_DRAWN: AtomicU32 = AtomicU32::new(0);
+static EYE_SHOWN: AtomicU32 = AtomicU32::new(0);
+pub fn set_crop(ratio: Option<(u32, u32)>, eyes_across: u32) {
+    CROP.store(ratio.map_or(0, |(w, h)| w << 16 | h), Ordering::Relaxed);
+    EYES_ACROSS.store(eyes_across.max(1), Ordering::Relaxed);
+}
+fn crop_ratio() -> Option<(u32, u32)> {
+    match CROP.load(Ordering::Relaxed) {
+        0 => None,
+        c => Some((c >> 16, c & 0xffff)),
+    }
+}
+/// Once a frame, when its eye has been drawn or not.
+pub fn publish_eye() {
+    EYE_SHOWN.store(EYE_DRAWN.swap(0, Ordering::Relaxed), Ordering::Relaxed);
+}
+/// The part of the source the window shows (x, y, width, height), and what the whole window spans in source pixels:
+/// the same without a crop; with one, larger where there are bars.
+fn view(source_width: u32, source_height: u32, destination_width: u32, destination_height: u32) -> Option<([f64; 4], CoverTransform)> {
+    match crop_ratio() {
+        Some(ratio) => cropped_view((source_width, source_height), (destination_width, destination_height), ratio, EYE_SHOWN.load(Ordering::Relaxed)),
+        None => {
+            let t = cover_transform(source_width, source_height, destination_width, destination_height)?;
+            Some(([t.source_x, t.source_y, t.source_width, t.source_height], t))
+        }
+    }
+}
+fn cropped_view(source: (u32, u32), destination: (u32, u32), ratio: (u32, u32), eye_width: u32) -> Option<([f64; 4], CoverTransform)> {
+    let mut t = cover_transform(source.0, source.1, destination.0, destination.1)?;
+    let area = if eye_width == 0 {
+        [0.0, 0.0, source.0 as f64, source.1 as f64]
+    } else {
+        // The eye stands in the middle of the backbuffer (record_eye).
+        let eye_width = eye_width.min(source.0);
+        let c = cover_transform(eye_width, source.1, ratio.0, ratio.1)?;
+        [c.source_x + ((source.0 - eye_width) / 2) as f64, c.source_y, c.source_width, c.source_height]
+    };
+    let [x, y, width, height] = area;
+    let (dw, dh) = (destination.0 as f64, destination.1 as f64);
+    let (mut w, mut h) = (width.max(height * dw / dh), height.max(width * dh / dw));
+    // A window rounded to whole pixels is of the picture's shape.
+    if (w - width) * dw / w < 1.5 && (h - height) * dh / h < 1.5 {
+        (w, h) = (width, height);
+    }
+    (t.source_x, t.source_y) = (x - (w - width) * 0.5, y - (h - height) * 0.5);
+    (t.source_width, t.source_height) = (w, h);
+    Some((area, t))
+}
+/// The part of the backbuffer a window of this size shows (x, y, width, height).
+pub fn visible_area(source_width: u32, source_height: u32, destination_width: u32, destination_height: u32) -> Option<[f64; 4]> {
+    view(source_width, source_height, destination_width, destination_height).map(|(area, _)| area)
+}
+
 type GetClientRectFn = unsafe extern "system" fn(HWND, *mut RECT) -> BOOL;
 type SetWindowPosFn = unsafe extern "system" fn(HWND, HWND, i32, i32, i32, i32, u32) -> BOOL;
 /// The user32 originals, not the port's IAT hooks (Hooks/OsInput.cpp): GetClientRect is hooked to report the virtual
@@ -159,11 +223,16 @@ pub fn monitor_window_rect(hwnd: HWND) -> Option<(RECT, RECT, RECT)> {
         if monitor_width == 0 || monitor_height == 0 || source_width == 0 || source_height == 0 {
             return None;
         }
+        let (mut shown_width, mut shown_height) = (source_width as f64, source_height as f64);
+        if let Some((w, h)) = crop_ratio() {
+            let eye = cover_transform((source_width / EYES_ACROSS.load(Ordering::Relaxed)).max(1), source_height, w, h)?;
+            (shown_width, shown_height) = (eye.source_width, eye.source_height);
+        }
         let scale = 1.0f64
-            .min(monitor_width as f64 / source_width as f64)
-            .min(monitor_height as f64 / source_height as f64);
-        let client_width = ((source_width as f64 * scale).round() as i64 as u32).max(1);
-        let client_height = ((source_height as f64 * scale).round() as i64 as u32).max(1);
+            .min(monitor_width as f64 / shown_width)
+            .min(monitor_height as f64 / shown_height);
+        let client_width = ((shown_width * scale).round() as i64 as u32).max(1);
+        let client_height = ((shown_height * scale).round() as i64 as u32).max(1);
         let client_left = mi.rcMonitor.left + (monitor_width as i32 - client_width as i32) / 2;
         let client_top = mi.rcMonitor.top + (monitor_height as i32 - client_height as i32) / 2;
         let desired = RECT {
@@ -559,18 +628,18 @@ pub fn render(swap_chain: &IDXGISwapChain, hwnd: HWND) {
         };
         let back = back_buffer.GetDesc();
         let back_width = back.Width as u32;
-        let Some(t) = cover_transform(back_width, back.Height, destination_width, destination_height) else {
+        let Some(([x, y, width, height], t)) = view(back_width, back.Height, destination_width, destination_height) else {
             return;
         };
         // Same aspect: the stretch alone is already right (a window rounded to whole pixels is off by up to half a
         // window pixel, not worth a crop).
-        if t.source_width > back_width as f64 - 1.5 && t.source_height > back.Height as f64 - 1.5 {
+        if (t.source_width - back_width as f64).abs() < 1.5 && (t.source_height - back.Height as f64).abs() < 1.5 {
             return;
         }
-        let x0 = t.source_x.floor() as u32;
-        let y0 = t.source_y.floor() as u32;
-        let x1 = back_width.min((t.source_x + t.source_width).ceil() as u32);
-        let y1 = back.Height.min((t.source_y + t.source_height).ceil() as u32);
+        let x0 = x.floor() as u32;
+        let y0 = y.floor() as u32;
+        let x1 = back_width.min((x + width).ceil() as u32);
+        let y1 = back.Height.min((y + height).ceil() as u32);
         if x1 <= x0 || y1 <= y0 {
             return;
         }
@@ -614,12 +683,16 @@ pub fn render(swap_chain: &IDXGISwapChain, hwnd: HWND) {
         ]);
         // The crop's exact (sub-pixel) rectangle inside the whole-pixel copy.
         let uv = [
-            ((t.source_x - x0 as f64) / crop_width as f64) as f32,
-            ((t.source_y - y0 as f64) / crop_height as f64) as f32,
-            ((t.source_x + t.source_width - x0 as f64) / crop_width as f64) as f32,
-            ((t.source_y + t.source_height - y0 as f64) / crop_height as f64) as f32,
+            ((x - x0 as f64) / crop_width as f64) as f32,
+            ((y - y0 as f64) / crop_height as f64) as f32,
+            ((x + width - x0 as f64) / crop_width as f64) as f32,
+            ((y + height - y0 as f64) / crop_height as f64) as f32,
         ];
-        let blitted = s.blit.record_blit(&list, &crop, &back_buffer, uv);
+        // Where the picture lands when the window has bars around it.
+        let (across, down) = (back_width as f64 / t.source_width, back.Height as f64 / t.source_height);
+        let at = (width < t.source_width || height < t.source_height)
+            .then(|| [(x - t.source_x) * across, (y - t.source_y) * down, width * across, height * down].map(|v| v as f32));
+        let blitted = s.blit.record_blit_at(&list, &crop, &back_buffer, uv, at);
         list.ResourceBarrier(&[transition(&back_buffer, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PRESENT)]);
         // Submitted even when the blit failed: the barriers must still reach the queue, or the backbuffer is left in
         // COPY_SOURCE for Present.
@@ -685,6 +758,7 @@ unsafe fn record_eye(device: &ID3D12Device, clear_heap: &mut Option<ID3D12Descri
         };
         list.CopyTextureRegion(&location(back), x, 0, 0, &location(eye), None);
         list.ResourceBarrier(&[transition(back, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PRESENT)]);
+        EYE_DRAWN.store(src.Width as u32, Ordering::Relaxed);
         true
     }
 }
@@ -770,7 +844,7 @@ pub fn packed_eye(swap_chain: &IDXGISwapChain, eye_index: u32) {
 /// `out` is writable.
 #[no_mangle]
 pub unsafe extern "C" fn cvr_desktop_cover_transform(sw: u32, sh: u32, dw: u32, dh: u32, out: *mut CoverTransform) -> bool {
-    let t = cover_transform(sw, sh, dw, dh);
+    let t = view(sw, sh, dw, dh).map(|(_, t)| t);
     // SAFETY: the caller's out-structure.
     if let Some(o) = unsafe { out.as_mut() } {
         *o = t.unwrap_or_default();
@@ -836,7 +910,26 @@ pub extern "C" fn cvr_desktop_mirror_invalidate() {
 
 #[cfg(test)]
 mod tests {
-    use super::cover_transform;
+    use super::{cover_transform, cropped_view};
+    #[test]
+    fn a_crop_is_the_middle_of_the_eye_and_a_menu_stays_whole() {
+        let source = (5072, 2040);
+        let area = |ratio: (u32, u32), eye| cropped_view(source, (ratio.0 * 100, ratio.1 * 100), ratio, eye).unwrap();
+        // A window of the crop's shape is filled by it: the eye (2536 wide, in the middle) cut to the ratio.
+        for (ratio, wanted) in [((1, 1), [1516.0, 0.0, 2040.0, 2040.0]), ((16, 9), [1268.0, 306.75, 2536.0, 1426.5]), ((9, 16), [1962.25, 0.0, 1147.5, 2040.0])] {
+            let (a, t) = area(ratio, 2536);
+            assert_eq!((a, [t.source_x, t.source_y, t.source_width, t.source_height]), (wanted, wanted));
+        }
+        // The same window rounded to whole pixels has no bars; a wide one has them left and right.
+        let (a, t) = cropped_view(source, (810, 1441), (9, 16), 2536).unwrap();
+        assert_eq!([t.source_x, t.source_y, t.source_width, t.source_height], a);
+        let (a, t) = cropped_view(source, (2560, 1440), (1, 1), 2536).unwrap();
+        assert_eq!((a[2], t.source_height), (2040.0, 2040.0));
+        assert!((t.source_width - 2040.0 * 16.0 / 9.0).abs() < 1e-9 && (t.source_x + t.source_width * 0.5 - 2536.0).abs() < 1e-9);
+        // A flat menu: all of it, bars above and below.
+        let (a, t) = area((1, 1), 0);
+        assert_eq!((a, t.source_width, t.source_height, t.source_y), ([0.0, 0.0, 5072.0, 2040.0], 5072.0, 5072.0, -1516.0));
+    }
     #[test]
     fn cover_crops_to_the_destination_aspect() {
         let t = cover_transform(2648, 2864, 2560, 1440).unwrap_or_default();

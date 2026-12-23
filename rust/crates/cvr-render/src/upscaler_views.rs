@@ -402,6 +402,10 @@ mod ffx_api {
         context: *mut *mut c_void,
         allocation: *const c_void,
     ) -> u32 {
+        #[cfg(feature = "rust-build")]
+        if !context.is_null() && !(*context).is_null() && *context as usize == ENGINE.load(SeqCst) {
+            crate::neural_render::fsr_destroyed(*context as usize);
+        }
         {
             let _held = LOCK.lock().unwrap_or_else(|p| p.into_inner());
             if !context.is_null()
@@ -439,6 +443,21 @@ mod ffx_api {
         context: *mut *mut c_void,
         description: *const u64,
     ) -> u32 {
+        let result = dispatch_eye(context, description);
+        // The neural render on the picture just upscaled, in the same list (a Radeon has no DLSS to follow).
+        #[cfg(feature = "rust-build")]
+        if result == 0
+            && !description.is_null()
+            && *description == DISPATCH_UPSCALE
+            && !context.is_null()
+            && !(*context).is_null()
+            && *context as usize == ENGINE.load(SeqCst)
+        {
+            crate::neural_render::after_fsr(description, *context as usize);
+        }
+        result
+    }
+    unsafe fn dispatch_eye(context: *mut *mut c_void, description: *const u64) -> u32 {
         let kind = if description.is_null() {
             0
         } else {

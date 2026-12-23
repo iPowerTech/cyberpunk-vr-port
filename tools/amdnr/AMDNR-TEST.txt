@@ -1,0 +1,24 @@
+AMD NEURAL RENDER - TEST BUILD (RX 9000, RX 7000 experimental)
+==============================================================
+Never run on a Radeon before this test. Read INSTALL.txt first; the game must be version 2.51.
+
+INSTALL
+Close the game, start cp2077_vrmod_v2.51.2-test_oneclick.exe and choose the game's folder. It finds
+the Radeon, installs the AMD runtime, makes the neural render's model and turns the detailed log on.
+Nothing else is needed. If it says the model could not be made, start
+cyberpunkvrport\amdnr\make_model.bat in the game's folder and send what it writes.
+
+IN THE GAME
+1. In the game's graphics settings turn on FSR 3 or FSR 4. Keep ray tracing off.
+2. F10, page AMDNR, tick "AMD Neural Render". The network is built first: the page says when it is
+   running. Until then the picture is the game's own.
+
+PLEASE REPORT
+  - card, driver version, Windows version, headset
+  - what the AMDNR page says, and the GPU time it shows
+  - is the effect there, in BOTH eyes, and is it the same in both
+  - flicker, black picture, crash, and with which Network choice (Full, Faster, Fastest)
+  - fps with it on and off, by the headset's own tool or fpsVR
+  - the files in cyberpunkvrport\log, and cyberpunkvrport\amdnr\dlssnr-amd.log
+
+If the game does not start any more: rename the folder cyberpunkvrport\amdnr and try again.

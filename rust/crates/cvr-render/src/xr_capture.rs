@@ -2463,6 +2463,22 @@ unsafe fn frame_body(
         };
         // The CAS this capture applies, for the pictures to fuse with their copies (cleared when the capture ends).
         let _cas = CasFuseScope::begin(c.cas_amount, c.sharpness);
+        // The frame the eyes are of, for the ULTIMATE page's shaders that read its depth.
+        #[cfg(feature = "rust-build")]
+        crate::ultimate_shaders::shown(if split && cvr_gpu::framegen_core::shader_depth() {
+            let image = {
+                let _lock = cvr_host::submission::lock();
+                read_image(c.back_buffer)
+            };
+            (image.valid() && image.pose.has_render_frame_id).then(|| crate::ultimate_shaders::Shown {
+                frame: image.pose.render_frame_id,
+                pose: image.pose.pose_id,
+                origin: image.pose.head.origin_serial,
+                queue: c.queue,
+            })
+        } else {
+            None
+        });
         cvr_xr_capture_pictures(&pictures, &mut out);
         if out.status < 0 {
             let _ = list.Close();

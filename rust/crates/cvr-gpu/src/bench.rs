@@ -72,7 +72,8 @@ impl Bench {
         // SAFETY (whole function): plain object creation on a WARP adapter; every description lives across its call.
         unsafe {
             let factory: IDXGIFactory4 = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0)).unwrap();
-            let adapter: IDXGIAdapter = factory.EnumWarpAdapter().unwrap();
+            // CVR_BENCH_GPU: the machine's own GPU, to time a pass.
+            let adapter: IDXGIAdapter = if std::env::var_os("CVR_BENCH_GPU").is_some() { factory.EnumAdapters(0) } else { factory.EnumWarpAdapter() }.unwrap();
             let mut device: Option<ID3D12Device> = None;
             D3D12CreateDevice(&adapter, D3D_FEATURE_LEVEL_11_0, &mut device).unwrap();
             let device = device.unwrap();

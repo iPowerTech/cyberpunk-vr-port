@@ -184,11 +184,12 @@ fn clean(s: &mut [u8]) {
     }
 }
 fn serialize(page: i32, sequence: u32, items: &mut [Item]) -> Vec<u8> {
+    let name = if page == crate::neural_render::PAGE { crate::neural_render::page_name() } else { PAGE_NAMES[page as usize] };
     let mut out = snprintf(
         64,
         c"#\x1f\x1f%s\x1f%d\x1f%u\x1f\x1f\x1f\x1f\x1f",
         &[
-            Arg::S(PAGE_NAMES[page as usize].as_ptr()),
+            Arg::S(name.as_ptr()),
             Arg::I(page),
             Arg::U(sequence as u64),
         ],

@@ -7,8 +7,8 @@ use std::path::Path;
 use windows::core::{Interface, HSTRING};
 use windows::Win32::Foundation::GENERIC_READ;
 use windows::Win32::Graphics::Imaging::{
-    CLSID_WICImagingFactory, GUID_WICPixelFormat64bppRGBA, IWICBitmapSource, IWICImagingFactory, WICConvertBitmapSource,
-    WICDecodeMetadataCacheOnDemand,
+    CLSID_WICImagingFactory, GUID_WICPixelFormat32bppRGBA, GUID_WICPixelFormat64bppRGBA, IWICBitmapSource, IWICImagingFactory, WICBitmapInterpolationModeLinear,
+    WICConvertBitmapSource, WICDecodeMetadataCacheOnDemand,
 };
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED};
 
@@ -93,17 +93,51 @@ pub fn from_picture(width: usize, height: usize, pixels: &[[u16; 4]]) -> Result<
     Ok(Lut { size, texels })
 }
 
-/// The picture's size and its pixels at 16 bits a channel, as stored (no colour management).
-fn decode(path: &Path) -> Result<(usize, usize, Vec<[u16; 4]>), String> {
-    struct Com(bool);
-    impl Drop for Com {
-        fn drop(&mut self) {
-            if self.0 {
-                // SAFETY: balances this thread's CoInitializeEx.
-                unsafe { CoUninitialize() };
-            }
+/// COM on this thread while it lives.
+struct Com(bool);
+impl Com {
+    fn begin() -> Com {
+        // SAFETY: balanced by the drop when it took.
+        Com(unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok())
+    }
+}
+impl Drop for Com {
+    fn drop(&mut self) {
+        if self.0 {
+            // SAFETY: balances this thread's CoInitializeEx.
+            unsafe { CoUninitialize() };
         }
     }
+}
+
+/// A picture file at `width` x `height`, scaled when it is of another size, 8 bits a channel (fx_pass.rs's textures).
+pub fn picture(path: &Path, width: u32, height: u32) -> Result<Vec<[u8; 4]>, String> {
+    let read = || -> windows::core::Result<Vec<[u8; 4]>> {
+        // SAFETY (whole closure): WIC's objects on this thread, COM initialised on it; the pixel buffer owned here.
+        unsafe {
+            let factory: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
+            let decoder = factory.CreateDecoderFromFilename(&HSTRING::from(path), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand)?;
+            let frame: IWICBitmapSource = decoder.GetFrame(0)?.cast()?;
+            let (mut w, mut h) = (0u32, 0u32);
+            frame.GetSize(&mut w, &mut h)?;
+            let mut pixels = WICConvertBitmapSource(&GUID_WICPixelFormat32bppRGBA, &frame)?;
+            if (w, h) != (width, height) {
+                let scaler = factory.CreateBitmapScaler()?;
+                scaler.Initialize(&pixels, width, height, WICBitmapInterpolationModeLinear)?;
+                pixels = scaler.cast()?;
+            }
+            let mut texels = vec![[0u8; 4]; width as usize * height as usize];
+            let bytes = core::slice::from_raw_parts_mut(texels.as_mut_ptr().cast::<u8>(), texels.len() * 4);
+            pixels.CopyPixels(core::ptr::null(), width * 4, bytes)?;
+            Ok(texels)
+        }
+    };
+    let _com = Com::begin();
+    read().map_err(|e| e.message())
+}
+
+/// The picture's size and its pixels at 16 bits a channel, as stored (no colour management).
+fn decode(path: &Path) -> Result<(usize, usize, Vec<[u16; 4]>), String> {
     let read = || -> windows::core::Result<(usize, usize, Vec<[u16; 4]>)> {
         // SAFETY (whole closure): WIC's objects on this thread, COM initialised on it; the pixel buffer owned here.
         unsafe {
@@ -124,8 +158,7 @@ fn decode(path: &Path) -> Result<(usize, usize, Vec<[u16; 4]>), String> {
             Ok((width, height, texels))
         }
     };
-    // SAFETY: COM on this thread for the decoding.
-    let _com = Com(unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok());
+    let _com = Com::begin();
     read().map_err(|e| e.message())
 }
 

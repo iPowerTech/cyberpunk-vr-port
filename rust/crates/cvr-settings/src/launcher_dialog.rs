@@ -210,6 +210,9 @@ static RC_LABEL_RES: Ui<RECT> = Ui::new(NO_RECT);
 static RC_NOTE: Ui<RECT> = Ui::new(NO_RECT);
 static H_MONITOR: Ui<HWND> = Ui::new(null_mut());
 static RC_LABEL_MONITOR: Ui<RECT> = Ui::new(NO_RECT);
+/// The monitor's crop (crate::launcher::MONITOR_CROPS), shown while the output is one eye.
+static H_CROP: Ui<HWND> = Ui::new(null_mut());
+static RC_LABEL_CROP: Ui<RECT> = Ui::new(NO_RECT);
 /// How the VR menu is called (crate::launcher::MENU_CALL).
 static H_MENU_CALL: Ui<HWND> = Ui::new(null_mut());
 /// The update (crate::updater): the switch, the offer's two buttons and the corner it all shows in.
@@ -238,7 +241,7 @@ static LOBBY_ON: Ui<bool> = Ui::new(true);
 static INTERFACE_ON: Ui<bool> = Ui::new(true);
 static PHYSICS_ON: Ui<bool> = Ui::new(true);
 static PLANE_ON: Ui<bool> = Ui::new(false);
-/// The "Verbose log" switch (crate::launcher::VERBOSE_LOG): not saved, off at every launch.
+/// The "Verbose log" switch (crate::launcher::VERBOSE_LOG): not saved, each launch starts from the file's default.
 static H_VERBOSE: Ui<HWND> = Ui::new(null_mut());
 static VERBOSE_ON: Ui<bool> = Ui::new(false);
 /// THE OPTIONS: a header under the slider that opens and closes the section with the switches and the two combo boxes;
@@ -292,6 +295,7 @@ const ID_BUTTON_LATER: i32 = 121;
 const ID_BUTTON_START_DESKTOP: i32 = 122;
 const ID_BUTTON_OPTIONS: i32 = 123;
 const ID_CHECK_VERBOSE: i32 = 124;
+const ID_COMBO_CROP: i32 = 125;
 
 /// The on / off switches' own check state (an owner-drawn button keeps none).
 fn switch_state(id: i32) -> Option<&'static Ui<bool>> {
@@ -1367,6 +1371,7 @@ unsafe fn paint_window(dc: HDC, rc: &RECT) {
         let label = DT_LEFT | DT_BOTTOM | DT_SINGLELINE;
         if OPTIONS_OPEN.get() {
             text(dc, &wide("MONITOR OUTPUT"), RC_LABEL_MONITOR.get(), FONT_LABEL.get(), COL_MUTED, label, px(1));
+            text(dc, &wide("MONITOR CROP"), RC_LABEL_CROP.get(), FONT_LABEL.get(), COL_MUTED, label, px(1));
             text(dc, &wide("VR MENU CALL"), RC_LABEL_MENU_CALL.get(), FONT_LABEL.get(), COL_MUTED, label, px(1));
         }
         text(
@@ -1785,7 +1790,12 @@ unsafe fn layout(hwnd: HWND, resize: bool) {
         for h in [H_LOBBY.get(), H_INTERFACE.get(), H_PHYSICS.get(), H_PLANE.get()] {
             switch(h, &mut y);
         }
-        for (label, combo) in [(&RC_LABEL_MONITOR, H_MONITOR.get()), (&RC_LABEL_MENU_CALL, H_MENU_CALL.get())] {
+        let one_eye = crate::launcher::monitor_output_eye(send(H_MONITOR.get(), CB_GETCURSEL, 0, 0) as i32) != 0;
+        for (label, combo, open) in [
+            (&RC_LABEL_MONITOR, H_MONITOR.get(), open),
+            (&RC_LABEL_CROP, H_CROP.get(), open && one_eye),
+            (&RC_LABEL_MENU_CALL, H_MENU_CALL.get(), open),
+        ] {
             if open {
                 y += px(6);
                 label.set(RECT { left: margin, top: y, right, bottom: y + px(18) });
@@ -1797,7 +1807,7 @@ unsafe fn layout(hwnd: HWND, resize: bool) {
             } else {
                 label.set(NO_RECT);
             }
-            ShowWindow(combo, show);
+            ShowWindow(combo, if open { SW_SHOWNA } else { SW_HIDE });
         }
         for h in [H_UPDATES.get(), H_VERBOSE.get(), H_DEBUG.get()] {
             switch(h, &mut y);
@@ -1845,6 +1855,10 @@ unsafe fn start_vr(hwnd: HWND) {
         let selection = send(H_MONITOR.get(), CB_GETCURSEL, 0, 0) as i32;
         if selection != CB_ERR {
             crate::launcher::MONITOR_OUTPUT.store(crate::launcher::parse_monitor_output(selection), Ordering::Relaxed);
+        }
+        let crop = send(H_CROP.get(), CB_GETCURSEL, 0, 0) as i32;
+        if crop != CB_ERR {
+            crate::launcher::MONITOR_CROP.store(crate::launcher::parse_monitor_crop(crop), Ordering::Relaxed);
         }
         let call = send(H_MENU_CALL.get(), CB_GETCURSEL, 0, 0) as i32;
         if call != CB_ERR {
@@ -2038,6 +2052,13 @@ unsafe fn create(hwnd: HWND) {
         }
         send(H_MONITOR.get(), CB_SETCURSEL, crate::launcher::MONITOR_OUTPUT.load(Ordering::Relaxed) as WPARAM, 0);
         size_list(H_MONITOR.get());
+        H_CROP.set(make_combo(hwnd, ID_COMBO_CROP, margin, 0, field_w));
+        for (label, _) in crate::launcher::MONITOR_CROPS {
+            let label = wide(label);
+            send(H_CROP.get(), CB_ADDSTRING, 0, label.as_ptr() as LPARAM);
+        }
+        send(H_CROP.get(), CB_SETCURSEL, crate::launcher::MONITOR_CROP.load(Ordering::Relaxed) as WPARAM, 0);
+        size_list(H_CROP.get());
         // the VR menu's call, under the monitor's output
         H_MENU_CALL.set(make_combo(hwnd, ID_COMBO_MENU_CALL, margin, 0, field_w));
         for label in MENU_CALL_OPTIONS {
@@ -2048,8 +2069,8 @@ unsafe fn create(hwnd: HWND) {
         size_list(H_MENU_CALL.get());
         UPDATES_ON.set(crate::launcher::CHECK_UPDATES.load(Ordering::Relaxed) != 0);
         H_UPDATES.set(option(ID_CHECK_UPDATES, "Check for updates"));
-        // not saved: off at every launch
-        VERBOSE_ON.set(false);
+        // not saved: the file's default at every launch
+        VERBOSE_ON.set(crate::launcher::VERBOSE_DEFAULT.load(Ordering::Relaxed) != 0);
         H_VERBOSE.set(option(ID_CHECK_VERBOSE, "Verbose log"));
         // Master switch for every probe, census and dump in the mod (cvr_host::debug_gate). Off is the normal way to
         // play: on, the log grows by tens of MB and the frame time with it, because probes like SightAxisProbe take a
@@ -2112,7 +2133,11 @@ unsafe extern "system" fn launcher_wnd_proc(
                         ID_CHECK_INTERFACE => draw_switch(d, on(&INTERFACE_ON), "VR Interface", "SAO menu, shops and storage in VR."),
                         ID_CHECK_PHYSICS => draw_switch(d, on(&PHYSICS_ON), "Hand physics", "Collisions, object/NPC grabs and climbing."),
                         ID_CHECK_UPDATES => draw_switch(d, on(&UPDATES_ON), "Check for updates", "Look for a new release when the launcher opens."),
-                        ID_CHECK_VERBOSE => draw_switch(d, on(&VERBOSE_ON), "Verbose log", "A detailed log, no probes. Off at every launch."),
+                        ID_CHECK_VERBOSE => {
+                            let starts_on = crate::launcher::VERBOSE_DEFAULT.load(Ordering::Relaxed) != 0;
+                            let note = if starts_on { "A detailed log, no probes. On at every launch." } else { "A detailed log, no probes. Off at every launch." };
+                            draw_switch(d, on(&VERBOSE_ON), "Verbose log", note)
+                        }
                         ID_BUTTON_OPTIONS => draw_options(d),
                         ID_BUTTON_UPDATE => draw_offer_button(d, "INSTALL", true),
                         ID_BUTTON_LATER => draw_offer_button(d, "LATER", false),
@@ -2176,7 +2201,7 @@ unsafe extern "system" fn launcher_wnd_proc(
                     LOGO.set(null_mut());
                 }
                 for h in [
-                    &H_HMD, &H_RUNTIME, &H_MONITOR, &H_MENU_CALL, &H_RES, &H_DEBUG, &H_START, &H_START_DESKTOP, &HOT,
+                    &H_HMD, &H_RUNTIME, &H_MONITOR, &H_CROP, &H_MENU_CALL, &H_RES, &H_DEBUG, &H_START, &H_START_DESKTOP, &HOT,
                     &H_RES_DOWN, &H_RES_UP, &H_SLIDER, &H_LOBBY, &H_INTERFACE, &H_PHYSICS, &H_PLANE, &H_VERBOSE,
                     &H_OPTIONS, &H_UPDATES, &H_UPDATE_INSTALL, &H_UPDATE_LATER,
                 ] {
@@ -2218,9 +2243,13 @@ unsafe fn command(hwnd: HWND, notif: u32, id: i32, lparam: LPARAM) {
             InvalidateRect(hwnd, &RC_LABEL_RES.get(), 0);
         }
         if (notif == CBN_DROPDOWN || notif == CBN_CLOSEUP || notif == CBN_SELCHANGE)
-            && (id == ID_COMBO_HMD || id == ID_COMBO_RUNTIME || id == ID_COMBO_RES || id == ID_COMBO_MONITOR || id == ID_COMBO_MENU_CALL)
+            && (id == ID_COMBO_HMD || id == ID_COMBO_RUNTIME || id == ID_COMBO_RES || id == ID_COMBO_MONITOR || id == ID_COMBO_CROP || id == ID_COMBO_MENU_CALL)
         {
             InvalidateRect(lparam as HWND, core::ptr::null(), 0);
+        }
+        if id == ID_COMBO_MONITOR && notif == CBN_SELCHANGE {
+            // the crop comes and goes with the one-eye outputs
+            layout(hwnd, true);
         }
         if (id == ID_BUTTON_RES_DOWN || id == ID_BUTTON_RES_UP) && notif == BN_CLICKED {
             step_pick(if id == ID_BUTTON_RES_UP { 1 } else { -1 });
@@ -2877,6 +2906,19 @@ mod window_tests {
                         GetWindowRect(control, &mut r);
                         check(IsWindowVisible(control) != 0 && r.top >= header.bottom && r.left == header.left, "an option is not under its header")?;
                     }
+                    // the crop: there for one eye, gone for the game's output
+                    let crop = item(window, ID_COMBO_CROP);
+                    let pick = |n: usize| {
+                        send(monitor, CB_SETCURSEL, n, 0);
+                        send(window, WM_COMMAND, (CBN_SELCHANGE as usize) << 16 | ID_COMBO_MONITOR as usize, monitor as LPARAM);
+                    };
+                    let with = CLIENT_H.get();
+                    check(IsWindowVisible(crop) != 0 && send(crop, CB_GETCOUNT, 0, 0) == 4 && send(crop, CB_GETCURSEL, 0, 0) == 0, "no crop for one eye")?;
+                    pick(3);
+                    check(IsWindowVisible(crop) == 0 && CLIENT_H.get() < with, "a crop for the game's output")?;
+                    pick(1);
+                    check(IsWindowVisible(crop) != 0 && CLIENT_H.get() == with, "the crop did not come back")?;
+                    send(crop, CB_SETCURSEL, 3, 0);
                     send(item(window, ID_CHECK_LOBBY), BM_SETCHECK, BST_UNCHECKED as WPARAM, 0);
                     click(window, ID_CHECK_INTERFACE);
                     click(window, ID_CHECK_PHYSICS);
@@ -2892,6 +2934,7 @@ mod window_tests {
                 }
                 7 => {
                     check(send(item(window, ID_COMBO_MONITOR), CB_GETCURSEL, 0, 0) == 1, "left eye did not reload")?;
+                    check(send(item(window, ID_COMBO_CROP), CB_GETCURSEL, 0, 0) == 3 && crate::launcher::monitor_crop_ratio() == Some((9, 16)), "the crop did not reload")?;
                     send(item(window, ID_COMBO_MONITOR), CB_SETCURSEL, 2, 0);
                     // the own size reloads as the Custom item; without engine stereo it lands on the ladder
                     let combo = item(window, ID_COMBO_RES);

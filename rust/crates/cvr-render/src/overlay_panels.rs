@@ -2641,7 +2641,11 @@ fn draw_live_controls_dfr(st: &mut LiveControlsUiState) -> bool {
     let mut changed = false;
     crate::vr_widgets::section(c"FOVEATED NEURAL RENDER");
     ui::text_wrapped(
-        c"DLSS 5 Neural Render only on a region of each eye, where the eye looks (or on the lens axis); the rest of the eye keeps the game's DLSS picture. Less GPU time and video memory for the neural render. It is switched on in the DLSS5-NR page.",
+        if crate::neural_render::amd_page() {
+            c"The neural render only on a region of each eye, where the eye looks (or on the lens axis); the rest of the eye keeps the game's FSR picture. Less GPU time and video memory for the neural render. It is switched on in the AMDNR page."
+        } else {
+            c"DLSS 5 Neural Render only on a region of each eye, where the eye looks (or on the lens axis); the rest of the eye keeps the game's DLSS picture. Less GPU time and video memory for the neural render. It is switched on in the DLSS5-NR page."
+        },
         &[],
     );
     changed |= checkbox_int(c"Foveated NR", &mut fork.dfr_nr);
@@ -2670,7 +2674,7 @@ fn draw_live_controls_dfr(st: &mut LiveControlsUiState) -> bool {
     ui::separator();
     let s = crate::neural_render::dfr_status();
     if !s.enabled {
-        ui::text_colored([1.0, 0.8, 0.35, 1.0], c"The neural render is off: switch it on in the DLSS5-NR page.", &[]);
+        ui::text_colored([1.0, 0.8, 0.35, 1.0], if crate::neural_render::amd_page() { c"The neural render is off: switch it on in the AMDNR page." } else { c"The neural render is off: switch it on in the DLSS5-NR page." }, &[]);
     } else if !s.running {
         ui::text_disabled(c"The neural render is not running yet.", &[]);
     } else {
@@ -3551,7 +3555,7 @@ fn draw_live_controls_advanced(state: *mut LiveControlsUiState, st: &mut LiveCon
 
 /// DrawLiveControls: Recenter header button, then the 10 compact single-column tabs:
 /// 0 CONTROLS, 1 DRIVING, 2 BODY, 3 HANDS, 4 HUD, 5 DISPLAY, 6 FOVEATED, 7 FRAMEGEN, 8 BINDINGS, 9 ADVANCED; the fork's
-/// 10 DLSS5-NR, 11 FSR3, 12 DFR, 13 ULTIMATE. The fork hides FOVEATED (its switches are read as off: live_controls_poll's
+/// 10 DLSS5-NR (AMDNR on a Radeon), 11 FSR3, 12 DFR, 13 ULTIMATE. The fork hides FOVEATED (its switches are read as off: live_controls_poll's
 /// fork_foveation_switch; the fork's own is DFR) and FRAMEGEN (its FSR3 page is the front end): both are still drawn when
 /// asked for by their number.
 ///
@@ -3646,7 +3650,7 @@ pub unsafe extern "C" fn cvr_draw_live_controls(
             close();
         }
         // the fork's pages
-        if open(10, c"DLSS5-NR") {
+        if open(10, crate::neural_render::page_name()) {
             crate::neural_render::draw_controls();
             close();
         }

@@ -67,6 +67,9 @@ pub unsafe fn record(
         if u.on == 0 && MADE.swap(false, Ordering::Relaxed) {
             PASS.release();
         }
+        if u.on == 0 {
+            crate::ultimate_shaders::off();
+        }
         (u.on != 0).then(|| (look(&u, cas), lut(if u.lut != 0 { u.lut_name() } else { "" })))
     } else {
         PLAN.take()
@@ -81,6 +84,10 @@ pub unsafe fn record(
     let drawn = PASS.record(device, list, &eye, &look, lut.as_ref());
     MADE.store(true, Ordering::Relaxed);
     PLAN.set((first && drawn).then_some((look, lut)));
+    if drawn {
+        // SAFETY: the caller's list and resources; `dst` in COPY_DEST again.
+        unsafe { crate::ultimate_shaders::record(device, list, dst, first, x == 0) };
+    }
     drawn
 }
 
@@ -302,6 +309,8 @@ pub fn draw_controls(u: &mut Ultimate) -> bool {
     changed |= draw_lut(u);
     crate::vr_widgets::section(c"PICTURE");
     changed |= draw_picture(u);
+    crate::vr_widgets::section(c"SHADERS");
+    crate::ultimate_shaders::draw_controls();
     if crate::ultimate_engine::SHOWN && ui::collapsing_header(c"ENGINE OPTIONS", 0) {
         changed |= draw_engine(u);
     }

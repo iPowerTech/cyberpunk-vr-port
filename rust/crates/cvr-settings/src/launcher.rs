@@ -26,12 +26,16 @@ pub struct Launcher {
     /// cvr::MonitorOutput: 0 the game's output, 1 the left eye, 2 the right eye; 3, 4 and 5 the same in an ordinary
     /// window the player sizes (desktop_window.rs).
     pub monitor_output: i32,
+    /// The one-eye outputs' crop: an index of MONITOR_CROPS, 0 the whole eye.
+    pub monitor_crop: i32,
     /// The launcher's weapon-plane pick, until the live ini has saved it; -1 uses xr_weapon_plane_as_scene.
     pub weapon_plane: i32,
     /// How the VR menu is called (MENU_CALL_*): the right hand's swipe down with its modifier.
     pub menu_call: i32,
     /// 1: the launcher asks GitHub for a newer release when it opens (crate::updater).
     pub check_updates: i32,
+    /// 1: the "Verbose log" switch starts on (verbose_log in the file: an installer for a test build writes it).
+    pub verbose_log: i32,
     /// The windowed outputs' window (desktop_window.rs): its restored rectangle (x, y, width, height; zero until
     /// first placed), maximised, borderless fullscreen.
     pub desktop_rect: [i32; 4],
@@ -50,9 +54,11 @@ pub const DEFAULTS: Launcher = Launcher {
     custom_res: 0,
     vr_enabled: 1,
     monitor_output: 0,
+    monitor_crop: 0,
     weapon_plane: -1,
     menu_call: MENU_CALL_AUTO,
     check_updates: 1,
+    verbose_log: 0,
     desktop_rect: [0; 4],
     desktop_maximized: 0,
     desktop_fullscreen: 0,
@@ -62,6 +68,8 @@ pub const DEFAULTS: Launcher = Launcher {
 /// LauncherConfig.cpp): Rust's own.
 pub static VR_ENABLED: AtomicI32 = AtomicI32::new(1);
 pub static MONITOR_OUTPUT: AtomicI32 = AtomicI32::new(0);
+/// The launcher's "Monitor crop" pick, an index of MONITOR_CROPS.
+pub static MONITOR_CROP: AtomicI32 = AtomicI32::new(0);
 pub static PENDING_WEAPON_PLANE: AtomicI32 = AtomicI32::new(-1);
 pub static CUSTOM_RES: AtomicI32 = AtomicI32::new(0);
 /// The launcher's "VR menu" pick, read by the menu's swipe (cvr-rig vr_menu.rs).
@@ -69,9 +77,12 @@ pub static MENU_CALL: AtomicI32 = AtomicI32::new(MENU_CALL_AUTO);
 /// The launcher's "Check for updates" switch.
 pub static CHECK_UPDATES: AtomicI32 = AtomicI32::new(1);
 /// The launcher's "Verbose log" switch (fork): the log in detail from the first frame -- the main menu, a load --
-/// without Debug mode's probes. Not saved: off at every launch, like F10's box, so the log stays quiet by default.
+/// without Debug mode's probes. The pick is not saved: every launch starts from the file's verbose_log (off when the
+/// file has none), so the log stays quiet by default.
 /// Set before the debug switch, whose gate (cvr-render debug_gate_table.rs) applies it.
 pub static VERBOSE_LOG: AtomicI32 = AtomicI32::new(0);
+/// The file's verbose_log.
+pub static VERBOSE_DEFAULT: AtomicI32 = AtomicI32::new(0);
 
 /// The VR menu's call: automatic (the right grip held), the thumbrest, the left stick held in, or the right grip held --
 /// each with the right hand's swipe down.
@@ -105,6 +116,21 @@ pub fn monitor_output_windowed(value: i32) -> bool {
     parse_monitor_output(value) >= 3
 }
 
+/// The monitor's crops: what the launcher calls them, and the window's width and height in proportion.
+pub const MONITOR_CROPS: [(&str, Option<(u32, u32)>); 4] =
+    [("Off (whole eye)", None), ("1:1 (square)", Some((1, 1))), ("16:9 (horizontal)", Some((16, 9))), ("9:16 (vertical)", Some((9, 16)))];
+/// A monitor_crop value, an unknown one off.
+pub fn parse_monitor_crop(value: i32) -> i32 {
+    if (0..MONITOR_CROPS.len() as i32).contains(&value) { value } else { 0 }
+}
+/// The crop in effect: only with one eye on the monitor.
+pub fn monitor_crop_ratio() -> Option<(u32, u32)> {
+    if monitor_output_eye(MONITOR_OUTPUT.load(Ordering::Relaxed)) == 0 {
+        return None;
+    }
+    MONITOR_CROPS[parse_monitor_crop(MONITOR_CROP.load(Ordering::Relaxed)) as usize].1
+}
+
 /// `sscanf_s(line, "key=%d")` or `"key = %d"`, as the C++ loop tried both.
 ///
 /// # Safety
@@ -133,6 +159,8 @@ pub unsafe fn parse_line(line: *const c_char, l: &mut Launcher) {
         // "monitor_output = %d %c" assigning one field: the number and nothing after it.
         if crt::scan(line, c"monitor_output = %d %c", &[crt::ptr(&mut v), crt::ptr(&mut trailing), 1usize as *mut core::ffi::c_void]) == 1 {
             l.monitor_output = parse_monitor_output(v);
+        } else if crt::scan(line, c"monitor_crop = %d", &[crt::ptr(&mut v)]) == 1 {
+            l.monitor_crop = parse_monitor_crop(v);
         } else if crt::scan(line, c"vr_enabled = %d", &[crt::ptr(&mut v)]) == 1 {
             l.vr_enabled = (v != 0) as i32;
         } else if crt::scan(line, c"weapon_plane = %d", &[crt::ptr(&mut v)]) == 1 {
@@ -141,6 +169,8 @@ pub unsafe fn parse_line(line: *const c_char, l: &mut Launcher) {
             l.menu_call = parse_menu_call(v);
         } else if crt::scan(line, c"check_updates = %d", &[crt::ptr(&mut v)]) == 1 {
             l.check_updates = (v != 0) as i32;
+        } else if crt::scan(line, c"verbose_log = %d", &[crt::ptr(&mut v)]) == 1 {
+            l.verbose_log = (v != 0) as i32;
         } else if crt::scan(line, c"desktop_window_rect = %d,%d,%d,%d", &[crt::ptr(&mut l.desktop_rect[0]), crt::ptr(&mut l.desktop_rect[1]), crt::ptr(&mut l.desktop_rect[2]), crt::ptr(&mut l.desktop_rect[3])]) == 4 {
         } else if crt::scan(line, c"desktop_maximized = %d", &[crt::ptr(&mut v)]) == 1 {
             l.desktop_maximized = (v != 0) as i32;
@@ -171,6 +201,8 @@ pub unsafe fn parse_line(line: *const c_char, l: &mut Launcher) {
 /// The file as `SaveLauncherConfig` writes it.
 pub fn text(l: &Launcher) -> String {
     let plane = if l.weapon_plane >= 0 { format!("weapon_plane={}\n", l.weapon_plane) } else { String::new() };
+    let crop = if l.monitor_crop != 0 { format!("monitor_crop={}\n", l.monitor_crop) } else { String::new() };
+    let verbose = if l.verbose_log != 0 { "verbose_log=1\n" } else { "" };
     // The windowed outputs' window, once it has been placed.
     let r = l.desktop_rect;
     let desktop = if r != [0; 4] || l.desktop_maximized != 0 || l.desktop_fullscreen != 0 {
@@ -182,7 +214,7 @@ pub fn text(l: &Launcher) -> String {
         String::new()
     };
     format!(
-        "width={}\nheight={}\nhmd_type={}\ncustom_res={}\ndebug={}\nshow_launcher={}\nvr_enabled={}\nmonitor_output={}\nmenu_call={}\ncheck_updates={}\n{plane}{desktop}launcher_delay_ms={}\n",
+        "width={}\nheight={}\nhmd_type={}\ncustom_res={}\ndebug={}\nshow_launcher={}\nvr_enabled={}\nmonitor_output={}\n{crop}menu_call={}\ncheck_updates={}\n{verbose}{plane}{desktop}launcher_delay_ms={}\n",
         l.width, l.height, l.hmd_type, l.custom_res, l.debug, l.show, l.vr_enabled, l.monitor_output, l.menu_call, l.check_updates, l.delay_ms
     )
 }
@@ -264,9 +296,11 @@ unsafe fn read(g: &Globals) -> Launcher {
             custom_res: CUSTOM_RES.load(Ordering::Relaxed),
             vr_enabled: VR_ENABLED.load(Ordering::Relaxed),
             monitor_output: MONITOR_OUTPUT.load(Ordering::Relaxed),
+            monitor_crop: MONITOR_CROP.load(Ordering::Relaxed),
             weapon_plane: PENDING_WEAPON_PLANE.load(Ordering::Relaxed),
             menu_call: MENU_CALL.load(Ordering::Relaxed),
             check_updates: CHECK_UPDATES.load(Ordering::Relaxed),
+            verbose_log: VERBOSE_DEFAULT.load(Ordering::Relaxed),
             desktop_rect: core::array::from_fn(|i| crate::desktop_window::RECT_SAVED[i].load(Ordering::Relaxed)),
             desktop_maximized: crate::desktop_window::MAXIMIZED.load(Ordering::Relaxed),
             desktop_fullscreen: crate::desktop_window::FULLSCREEN_SAVED.load(Ordering::Relaxed),
@@ -288,9 +322,11 @@ unsafe fn write(g: &Globals, l: &Launcher) {
     CUSTOM_RES.store(l.custom_res, Ordering::Relaxed);
     VR_ENABLED.store(l.vr_enabled, Ordering::Relaxed);
     MONITOR_OUTPUT.store(l.monitor_output, Ordering::Relaxed);
+    MONITOR_CROP.store(l.monitor_crop, Ordering::Relaxed);
     PENDING_WEAPON_PLANE.store(l.weapon_plane, Ordering::Relaxed);
     MENU_CALL.store(l.menu_call, Ordering::Relaxed);
     CHECK_UPDATES.store(l.check_updates, Ordering::Relaxed);
+    VERBOSE_DEFAULT.store(l.verbose_log, Ordering::Relaxed);
     for (slot, v) in crate::desktop_window::RECT_SAVED.iter().zip(l.desktop_rect) {
         slot.store(v, Ordering::Relaxed);
     }
@@ -315,6 +351,8 @@ pub extern "C" fn cvr_launcher_load() {
         }
         write(g, &l);
     }
+    // in effect without the launcher too (show_launcher=0)
+    VERBOSE_LOG.store(l.verbose_log, Ordering::Relaxed);
 }
 
 /// SaveLauncherConfig(width, height): the render size the launcher chose (a non-positive one keeps the current), and
@@ -417,8 +455,14 @@ mod tests {
         let l = Launcher { weapon_plane: 0, monitor_output: 1, ..l };
         assert!(text(&l).contains("monitor_output=1\nmenu_call=0\ncheck_updates=1\nweapon_plane=0\nlauncher_delay_ms"));
         // the windowed outputs' window, once placed, before the delay; read back as written
-        let l = Launcher { monitor_output: 4, desktop_rect: [-10, 20, 1280, 720], desktop_maximized: 1, ..l };
+        let l = Launcher { monitor_output: 4, monitor_crop: 3, desktop_rect: [-10, 20, 1280, 720], desktop_maximized: 1, ..l };
         let written = text(&l);
+        assert!(written.contains("monitor_output=4\nmonitor_crop=3\nmenu_call"));
+        assert_eq!(parse(&[c"monitor_crop=4\n"]).monitor_crop, 0);
+        // the verbose log's default: in the file only when on
+        assert!(!written.contains("verbose_log"));
+        assert!(text(&Launcher { verbose_log: 1, ..l }).contains("check_updates=1\nverbose_log=1\nweapon_plane"));
+        assert_eq!(parse(&[c"verbose_log = 1\n"]).verbose_log, 1);
         assert!(written.contains("weapon_plane=0\ndesktop_window_rect=-10,20,1280,720\ndesktop_maximized=1\ndesktop_fullscreen=0\nlauncher_delay_ms"));
         let lines: Vec<std::ffi::CString> = written.lines().map(|s| std::ffi::CString::new(format!("{s}\n")).unwrap()).collect();
         let refs: Vec<&CStr> = lines.iter().map(|c| c.as_c_str()).collect();

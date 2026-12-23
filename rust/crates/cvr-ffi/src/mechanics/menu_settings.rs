@@ -40,9 +40,17 @@ pub(super) fn shown(i: usize) -> bool {
 pub(super) fn use_game_language() {
     loc::set(&super::lobby_ink::language());
 }
+/// The neural render's page (1-based) is the GPU's: DLSS5-NR, or AMDNR on a Radeon.
+fn neural_page(i: usize) -> Option<String> {
+    (i == cvr_render::neural_render::PAGE as usize + 1).then(|| cvr_render::neural_render::page_name().to_string_lossy().into_owned())
+}
+/// The page's name in English (1-based).
+pub(super) fn page_key(i: usize) -> String {
+    neural_page(i).unwrap_or_else(|| PAGES[i - 1].to_string())
+}
 /// D.pageName (1-based).
 pub(super) fn page_name(i: usize) -> String {
-    loc::tr(PAGES_RU[i - 1], PAGES[i - 1])
+    neural_page(i).unwrap_or_else(|| loc::tr(PAGES_RU[i - 1], PAGES[i - 1]))
 }
 pub(super) fn has(flags: i64, bit: i64) -> bool {
     (flags / bit) % 2 == 1

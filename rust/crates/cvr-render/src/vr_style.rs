@@ -351,6 +351,7 @@ pub unsafe extern "C" fn cvr_draw_vr_shell(
         if HIDDEN_TABS.contains(&i) {
             continue;
         }
+        let tab = if i == crate::neural_render::PAGE { crate::neural_render::page_name() } else { tab };
         let width = imgui::calc_text_size(tab)[0] + 30.0;
         if i != 0 && occupied + 14.0 + width <= available {
             imgui::same_line(0.0, -1.0);

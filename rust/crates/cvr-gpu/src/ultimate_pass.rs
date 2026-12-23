@@ -370,7 +370,7 @@ fn root_signature(device: &ID3D12Device, constants: u32, srvs: u32, uavs: u32, f
         device.CreateRootSignature(0, core::slice::from_raw_parts(blob.GetBufferPointer() as *const u8, blob.GetBufferSize())).ok()
     }
 }
-fn bytecode(b: &ID3DBlob) -> D3D12_SHADER_BYTECODE {
+pub(crate) fn bytecode(b: &ID3DBlob) -> D3D12_SHADER_BYTECODE {
     // SAFETY: the blob's own buffer.
     unsafe { D3D12_SHADER_BYTECODE { pShaderBytecode: b.GetBufferPointer(), BytecodeLength: b.GetBufferSize() } }
 }
@@ -416,14 +416,19 @@ fn pipelines(device: &ID3D12Device, color_format: DXGI_FORMAT) -> Option<Pipelin
     Some(Pipelines { draw_root, draw, chain_root, chain })
 }
 
-fn resource(device: &ID3D12Device, heap: D3D12_HEAP_TYPE, desc: &D3D12_RESOURCE_DESC, state: D3D12_RESOURCE_STATES) -> Option<ID3D12Resource> {
+pub(crate) fn resource(device: &ID3D12Device, heap: D3D12_HEAP_TYPE, desc: &D3D12_RESOURCE_DESC, state: D3D12_RESOURCE_STATES) -> Option<ID3D12Resource> {
+    resource_cleared_to(device, heap, desc, state, None)
+}
+/// With the value its clears use: the fast one, and without the debug layer's remark.
+pub(crate) fn resource_cleared_to(device: &ID3D12Device, heap: D3D12_HEAP_TYPE, desc: &D3D12_RESOURCE_DESC, state: D3D12_RESOURCE_STATES, clear: Option<(DXGI_FORMAT, [f32; 4])>) -> Option<ID3D12Resource> {
+    let clear = clear.map(|(format, color)| D3D12_CLEAR_VALUE { Format: format, Anonymous: D3D12_CLEAR_VALUE_0 { Color: color } });
     let heap = D3D12_HEAP_PROPERTIES { Type: heap, ..Default::default() };
     let mut made = None;
     // SAFETY: the descriptions outlive the call.
-    unsafe { device.CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, desc, state, None, &mut made) }.ok()?;
+    unsafe { device.CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, desc, state, clear.as_ref().map(core::ptr::from_ref), &mut made) }.ok()?;
     made
 }
-fn texture_desc(format: DXGI_FORMAT, width: u32, height: u32, flags: D3D12_RESOURCE_FLAGS) -> D3D12_RESOURCE_DESC {
+pub(crate) fn texture_desc(format: DXGI_FORMAT, width: u32, height: u32, flags: D3D12_RESOURCE_FLAGS) -> D3D12_RESOURCE_DESC {
     D3D12_RESOURCE_DESC {
         Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
         Width: width.into(),
@@ -436,7 +441,7 @@ fn texture_desc(format: DXGI_FORMAT, width: u32, height: u32, flags: D3D12_RESOU
         ..Default::default()
     }
 }
-fn buffer_desc(size: u64, flags: D3D12_RESOURCE_FLAGS) -> D3D12_RESOURCE_DESC {
+pub(crate) fn buffer_desc(size: u64, flags: D3D12_RESOURCE_FLAGS) -> D3D12_RESOURCE_DESC {
     D3D12_RESOURCE_DESC {
         Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
         Width: size,
@@ -449,7 +454,7 @@ fn buffer_desc(size: u64, flags: D3D12_RESOURCE_FLAGS) -> D3D12_RESOURCE_DESC {
         ..Default::default()
     }
 }
-fn heap(device: &ID3D12Device, kind: D3D12_DESCRIPTOR_HEAP_TYPE, count: u32, flags: D3D12_DESCRIPTOR_HEAP_FLAGS) -> Option<ID3D12DescriptorHeap> {
+pub(crate) fn heap(device: &ID3D12Device, kind: D3D12_DESCRIPTOR_HEAP_TYPE, count: u32, flags: D3D12_DESCRIPTOR_HEAP_FLAGS) -> Option<ID3D12DescriptorHeap> {
     // SAFETY: the description on the stack.
     unsafe { device.CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC { Type: kind, NumDescriptors: count, Flags: flags, NodeMask: 0 }) }.ok()
 }
@@ -569,7 +574,7 @@ fn lut_texture(device: &ID3D12Device, lut: &Lut) -> Option<(ID3D12Resource, Uplo
     Some((cube, (upload, layout)))
 }
 
-fn location(r: &ID3D12Resource, footprint: Option<D3D12_PLACED_SUBRESOURCE_FOOTPRINT>) -> D3D12_TEXTURE_COPY_LOCATION {
+pub(crate) fn location(r: &ID3D12Resource, footprint: Option<D3D12_PLACED_SUBRESOURCE_FOOTPRINT>) -> D3D12_TEXTURE_COPY_LOCATION {
     // SAFETY: a borrowed reference for the copy's recording, not released by it.
     let resource = unsafe { core::mem::transmute_copy(r) };
     match footprint {

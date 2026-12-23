@@ -731,6 +731,7 @@ pub(in crate::mechanics) fn detach_session_handles() {
     menu_wheel::detach();
     dialog_wrist::detach();
     menu_main::detach();
+    fight_test::detach();
     ladder::clear_captured();
     driving::modal_list(None);
     physical_crouch::detach();

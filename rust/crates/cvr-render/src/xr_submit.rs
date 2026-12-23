@@ -849,15 +849,43 @@ unsafe fn cycle_picture(c: &CycleSubmitIn, s: &mut Submit) -> bool {
                 hud = 0;
             }
         }
+
+        // The capture may be written by another queue than the submit's (0.3.2: ResizeBuffers1 can move the swapchain to
+        // one): whoever reads it elsewhere waits for it on the GPU. `newest_on_runtime` has waited above.
+        let same_queue = |a: *mut c_void, b: *mut c_void| -> bool {
+            if a == b {
+                return true;
+            }
+            if a.is_null() || b.is_null() {
+                return false;
+            }
+            let id = |p: *mut c_void| {
+                windows::core::IUnknown::from_raw_borrowed(&p)
+                    .and_then(|u| u.cast::<windows::core::IUnknown>().ok())
+                    .map_or(p as usize, |u| u.as_raw() as usize)
+            };
+            id(a) == id(b)
+        };
+        let capture_written = if mono_source.is_null() { None } else { crate::xr_capture_state::written_exact_with_queue(serial) };
+        let written_elsewhere = capture_written.as_ref().is_some_and(|(_, _, writer)| !writer.is_null() && !same_queue(synthesis_queue, *writer));
+        let mut capture_ordered_on_game_queue = newest_on_runtime;
+        if let (Some((fence, value, _)), true) = (&capture_written, written_elsewhere && !newest_on_runtime) {
+            if let Some(queue) = windows::Win32::Graphics::Direct3D12::ID3D12CommandQueue::from_raw_borrowed(&synthesis_queue) {
+                if fence.GetCompletedValue() < *value {
+                    let _ = queue.Wait(fence, *value);
+                }
+                capture_ordered_on_game_queue = true;
+            }
+        }
         // Colour is capture-fence complete; the depth and motion snapshots carry their own producer fences: ordered on
         // the runtime's queue without a CPU wait or a wait behind the next game frame. Not with FSR3, as the fork: only its
         // generation reads them, on a compute queue that waits for them itself (fsr3.rs submit), and no headset copy does.
         crate::framegen_presenter::mark_copy_queue(if finished_capture { runtime_queue } else { core::ptr::null_mut() }, 0);
-        if ((steamvr && finished_capture) || newest_on_runtime) && !crate::fsr3::enabled() {
+        if ((steamvr && finished_capture) || newest_on_runtime || written_elsewhere) && !crate::fsr3::enabled() {
             for input in inputs {
                 if let Some(input) = input.as_ref() {
                     if let (Some(fence), true) = (&input.ready_fence, input.fence_value != 0) {
-                        if let Some(queue) = windows::Win32::Graphics::Direct3D12::ID3D12CommandQueue::from_raw_borrowed(&runtime_queue) {
+                        if let Some(queue) = windows::Win32::Graphics::Direct3D12::ID3D12CommandQueue::from_raw_borrowed(&synthesis_queue) {
                             let _ = queue.Wait(fence, input.fence_value);
                         }
                     }
@@ -967,6 +995,29 @@ unsafe fn cycle_picture(c: &CycleSubmitIn, s: &mut Submit) -> bool {
                     color[eye] = s.eyes[eye].handle;
                 }
             }
+            let copy_queue = if fg_selected && picked.synthetic {
+                synthesis_queue
+            } else if finished_capture || newest_on_runtime {
+                runtime_queue
+            } else {
+                c.queue
+            };
+            // If the copy runs on a different queue than the final selected frame's writer (and wasn't already
+            // ordered above on the same queue as `synthesis_queue`), ensure `copy_queue` waits for `capture_fence`.
+            if !(fg_selected && picked.synthetic) {
+                let final_written = crate::xr_capture_state::written_exact_with_queue(serial).or(capture_written);
+                if let Some((ref fence, value, writer_queue)) = final_written {
+                    if !writer_queue.is_null()
+                        && !same_queue(copy_queue, writer_queue)
+                        && (!capture_ordered_on_game_queue || !same_queue(copy_queue, synthesis_queue))
+                        && fence.GetCompletedValue() < value
+                    {
+                        if let Some(q) = windows::Win32::Graphics::Direct3D12::ID3D12CommandQueue::from_raw_borrowed(&copy_queue) {
+                            let _ = q.Wait(fence, value);
+                        }
+                    }
+                }
+            }
             let end = CycleEndIn {
                 release_ok: false,
                 depth_ok: false,
@@ -1016,13 +1067,7 @@ unsafe fn cycle_picture(c: &CycleSubmitIn, s: &mut Submit) -> bool {
                 captured_read_fence: read_fence,
                 // cvr::capture::SubmissionQueue: a generated image behind its synthesis producer, a finished capture on
                 // the runtime's queue, otherwise the game's
-                copy_queue: if fg_selected && picked.synthetic {
-                    synthesis_queue
-                } else if finished_capture || newest_on_runtime {
-                    runtime_queue
-                } else {
-                    c.queue
-                },
+                copy_queue,
                 select_ms,
             };
             let mut copies = CycleCopiesIn {

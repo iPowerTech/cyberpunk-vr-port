@@ -171,6 +171,8 @@ struct Captured {
     /// a reader on the runtime's own queue takes only a finished capture).
     origin: u64,
     capture_fence: u64,
+    /// The command queue that recorded and signalled this capture's copy (may differ from SUBMIT.queue after ResizeBuffers1).
+    writer_queue: *mut c_void,
     /// The HUD in its pictures (hud_frame.rs HANDLED | MAIN_SHOWN).
     hud: u32,
 }
@@ -192,6 +194,7 @@ const NO_CAPTURED: Captured = Captured {
     main_eye: 1,
     origin: 0,
     capture_fence: 0,
+    writer_queue: core::ptr::null_mut(),
     hud: 0,
 };
 
@@ -634,14 +637,20 @@ const _: () = assert!(
 #[no_mangle]
 pub unsafe extern "C" fn cvr_xr_capture_publish(frame: *const Publish, writes: *mut usize) {
     // SAFETY: as the caller vouches.
-    unsafe { publish_fenced(frame, writes, None, 0) }
+    unsafe { publish_fenced(frame, writes, None, 0, core::ptr::null_mut()) }
 }
-/// cvr_xr_capture_publish with the capture's fence and the value the GPU has written it at (the Rust capture's own
-/// call): the newest before it waits for a reader on the runtime's queue that has not had it.
+/// cvr_xr_capture_publish with the capture's fence, the value the GPU has written it at and the queue that writes it (the
+/// Rust capture's own call): the newest before it waits for a reader on the runtime's queue that has not had it.
 ///
 /// # Safety
 /// As cvr_xr_capture_publish.
-pub unsafe fn publish_fenced(frame: *const Publish, writes: *mut usize, fence: Option<&ID3D12Fence>, value: u64) {
+pub unsafe fn publish_fenced(
+    frame: *const Publish,
+    writes: *mut usize,
+    fence: Option<&ID3D12Fence>,
+    value: u64,
+    writer_queue: *mut c_void,
+) {
     // SAFETY: the caller's record.
     let Some(f) = (unsafe { frame.as_ref() }) else {
         return;
@@ -691,6 +700,7 @@ pub unsafe fn publish_fenced(frame: *const Publish, writes: *mut usize, fence: O
         c.serial = f.serial;
         c.origin = origin;
         c.capture_fence = value;
+        c.writer_queue = writer_queue;
         c.hud = f.hud;
         if let Some(fence) = fence {
             // SAFETY: the ring's live fence.
@@ -978,6 +988,21 @@ pub unsafe fn take(stereo: bool, reuse_max: u32, keep_inputs: bool, finished: Fi
     true
 }
 
+/// The capture fence, the value it reaches once frame `serial` is written and the queue that writes it. None when the
+/// frame is neither the newest nor waiting: a newer frame's value would not be this one's.
+pub fn written_exact_with_queue(serial: u64) -> Option<(ID3D12Fence, u64, *mut c_void)> {
+    if serial == 0 {
+        return None;
+    }
+    let s = state();
+    let fence = s.capture_fence.clone()?;
+    let c = s.waiting.iter().chain([&s.captured]).find(|c| c.serial == serial)?;
+    if c.capture_fence == 0 {
+        return None;
+    }
+    Some((fence, c.capture_fence, c.writer_queue))
+}
+
 /// The capture fence and the value it reaches once frame `serial` is written -- both eyes' pictures, recorded in one
 /// list before its signal -- for a queue that reads the frame and waits for it on the GPU. A frame that is neither the
 /// newest nor waiting: the newest's value, signalled later on the same queue. None before any capture.
@@ -1101,6 +1126,7 @@ pub extern "C" fn cvr_xr_capture_shutdown() {
     };
     drop(pool);
     drop(vrcam);
+    crate::xr_capture::reset_last_capture_queue();
     release_resources();
 }
 

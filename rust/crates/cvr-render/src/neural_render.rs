@@ -1964,6 +1964,10 @@ pub fn draw_controls() {
         }
     };
     let amd = amd_page();
+    if amd {
+        // No Radeon has run it yet: whoever tries it is told first, in every language alike.
+        ui::text_colored([1.0, 0.4, 0.4, 1.0], c"EXPERIMENTAL NOT TESTED", &[]);
+    }
     crate::vr_widgets::section(if amd { c"AMD NEURAL RENDERING" } else { c"DLSS 5 NEURAL RENDERING" });
     ui::text_wrapped(
         if amd {

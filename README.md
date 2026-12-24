@@ -12,9 +12,34 @@ Repository: <https://github.com/dariulone/cyberpunk-vr-port>
 > ⚠️ Experimental community mod. Not affiliated with CD PROJEKT RED. Use at your own risk and keep backups of your
 > saves.
 
-**Contents:** [New in 2.51.1](#new-in-2511) · [Installation](#installation) · [Controls](#controls) · [Features](#features) ·
+**Contents:** [New in 2.51.2](#new-in-2512) · [New in 2.51.1](#new-in-2511) · [Installation](#installation) · [Controls](#controls) · [Features](#features) ·
 [Settings](#settings) · [Logs and uninstall](#logs-and-uninstall) · [Test hardware](#test-hardware) ·
 [Donations](#donations) · [Credits](#credits)
+
+## New in 2.51.2
+
+This fork is **based on upstream 0.3.2** ([dariulone/cyberpunk-vr-port](https://github.com/dariulone/cyberpunk-vr-port)),
+with the fork's own features kept: FSR 3, DLSS 5 NR and DFR, the controls, the dialogue on the wrist.
+
+New in the fork:
+
+- **ULTIMATE page:** color LUTs and picture look (exposure, contrast, saturation, bloom, debanding) on each eye's picture,
+  without ReShade.
+- **Your own ReShade shaders in the ULTIMATE page:** the port runs `.fx` files itself, each with its own switch and
+  sliders. Neither shaders nor LUTs come with the port.
+- **Monitor crop** (launcher): with one eye on the monitor, the game window takes a 1:1, 16:9 or 9:16 shape, ready to
+  record.
+- **AMDNR page: neural rendering on AMD Radeon. EXPERIMENTAL, NOT TESTED:** it has never run on a real Radeon.
+  See [Neural rendering on AMD](#neural-rendering-on-amd-experimental-not-tested).
+- **DFR:** the gaze is read once per frame, so both eyes sharpen the same place.
+
+From upstream, 0.3.1 to 0.3.2:
+
+- **VR perks, Mantis Blades and melee** reworked: finishers, wall climbing, parry, piercing blades; one swing counts once.
+- **Shoulder healing, door touch panels, the 3D shard reader** and other mods' settings in the VR menu.
+- **Fixes:** swapchain crashes, video memory leaks, the lasting invulnerability after Second Heart (affected saves are
+  repaired on load), melee freezes, weapon sounds that kept looping.
+- **The angle of the car's full lock** can be set, and quests can be untracked from the VR journal and map.
 
 ## New in 2.51.1
 
@@ -195,7 +220,9 @@ Each hand is independent: hold the wheel with one and keep a gun in the other.
   the neural render. Region size, edge blend and gaze smoothing in the **DFR** page of the F10 overlay and the VR menu.
 - **ULTIMATE: your own look** — color LUTs (`.cube` or `.png`, put them in `cyberpunkvrport\luts`), exposure, contrast,
   local and adaptive contrast, saturation, bloom and debanding on each eye's picture, without ReShade. Off by default;
-  in the **ULTIMATE** page of the F10 overlay and the VR menu. No LUT comes with the port.
+  in the **ULTIMATE** page of the F10 overlay and the VR menu. It also runs your own ReShade effects: put the `.fx` files in
+  `cyberpunkvrport\reshade-shaders\Shaders` and their pictures in `cyberpunkvrport\reshade-shaders\Textures`. No LUT and
+  no shader comes with the port.
 - **GPU savers** — shared sun shadows; the HUD's video memory is kept in check.
 - **Sharp signs and screens** — a 4K atlas for the world's signs and screens, its coverage normalized for VR.
 - **Everything in stereo** — braindances, surveillance cameras, turrets, the Basilisk, sniper nests, third-person and
@@ -294,7 +321,20 @@ Larger sizes can cost GPU time when screens repaint. The corresponding `xr_world
 in `vrport.ini` are `2048`, `4096`, `6144` and `8192`.
 
 The launcher, shown before the game starts, picks the headset and the resolution and has a **DEBUG** switch: leave
-it off for play, it is for bug reports.
+it off for play, it is for bug reports. Its **Monitor crop** shapes the game window (1:1, 16:9 or 9:16) when the monitor
+shows one eye. Record it with a *window* capture: a recorder that hooks the game (OBS *Game Capture*) gets a stretched
+picture.
+
+### Neural rendering on AMD (EXPERIMENTAL, NOT TESTED)
+
+On a Radeon the F10 overlay shows an **AMDNR** page in place of DLSS5-NR. It is meant for the RX 9000 and RX 7000 and has
+**never been tested on a real Radeon**: it may not work at all. It is off at every launch.
+
+1. The one-click installer adds the AMD runtime (`cyberpunkvrport\amdnr`) when it finds a Radeon and no NVIDIA card.
+2. Run `cyberpunkvrport\amdnr\make_model.bat` and choose your own copy of NVIDIA's `nvngx_dlssnr.dll` (310.9.16 or
+   310.8.0). The network's model is made from it on your PC; the installer contains neither the model nor that DLL for a
+   Radeon.
+3. Turn FSR 3 or FSR 4 on in the game, then tick *AMD Neural Render* in the AMDNR page.
 
 ## Logs and uninstall
 
@@ -385,5 +425,6 @@ People:
   foveated FSR, X3D V-Cache affinity and the PSO cache.
 - **[Kenney](https://kenney.nl/assets/input-prompts)** — the controller and keyboard glyphs in *Controls* (Input
   Prompts, CC0); the VR gesture icons are drawn to match (`tools/controls_icons/make_icons.py`).
+- **[mochizuki0323 / DLSSNR-AMD](https://gitlab.com/mochizuki0323/DLSSNR-AMD)** — the runtime behind the AMDNR page (MIT).
 - **[Apex Neural Rendering](https://github.com/apex-compute/ANR)** — the ANR FG frame generation model, shipped
   unchanged beside the plugin.

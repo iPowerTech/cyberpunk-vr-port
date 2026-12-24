@@ -25,8 +25,8 @@ New in the fork:
 
 - **ULTIMATE page:** color LUTs and picture look (exposure, contrast, saturation, bloom, debanding) on each eye's picture,
   without ReShade.
-- **Your own ReShade shaders in the ULTIMATE page:** the port runs `.fx` files itself, each with its own switch and
-  sliders. Neither shaders nor LUTs come with the port.
+- **ReShade shaders in the ULTIMATE page:** the port runs `.fx` files itself, each with its own switch and sliders. The
+  one-click installer brings 10 shaders and 7 LUTs, all off until you turn them on; you can add your own.
 - **Monitor crop** (launcher): with one eye on the monitor, the game window takes a 1:1, 16:9 or 9:16 shape, ready to
   record.
 - **AMDNR page: neural rendering on AMD Radeon. EXPERIMENTAL, NOT TESTED:** it has never run on a real Radeon.
@@ -221,8 +221,8 @@ Each hand is independent: hold the wheel with one and keep a gun in the other.
 - **ULTIMATE: your own look** — color LUTs (`.cube` or `.png`, put them in `cyberpunkvrport\luts`), exposure, contrast,
   local and adaptive contrast, saturation, bloom and debanding on each eye's picture, without ReShade. Off by default;
   in the **ULTIMATE** page of the F10 overlay and the VR menu. It also runs your own ReShade effects: put the `.fx` files in
-  `cyberpunkvrport\reshade-shaders\Shaders` and their pictures in `cyberpunkvrport\reshade-shaders\Textures`. No LUT and
-  no shader comes with the port.
+  `cyberpunkvrport\reshade-shaders\Shaders` and their pictures in `cyberpunkvrport\reshade-shaders\Textures`. The
+  one-click installer brings 10 shaders and 7 LUTs.
 - **GPU savers** — shared sun shadows; the HUD's video memory is kept in check.
 - **Sharp signs and screens** — a 4K atlas for the world's signs and screens, its coverage normalized for VR.
 - **Everything in stereo** — braindances, surveillance cameras, turrets, the Basilisk, sniper nests, third-person and
@@ -330,11 +330,10 @@ picture.
 On a Radeon the F10 overlay shows an **AMDNR** page in place of DLSS5-NR. It is meant for the RX 9000 and RX 7000 and has
 **never been tested on a real Radeon**: it may not work at all. It is off at every launch.
 
-1. The one-click installer adds the AMD runtime (`cyberpunkvrport\amdnr`) when it finds a Radeon and no NVIDIA card.
-2. Run `cyberpunkvrport\amdnr\make_model.bat` and choose your own copy of NVIDIA's `nvngx_dlssnr.dll` (310.9.16 or
-   310.8.0). The network's model is made from it on your PC; the installer contains neither the model nor that DLL for a
-   Radeon.
-3. Turn FSR 3 or FSR 4 on in the game, then tick *AMD Neural Render* in the AMDNR page.
+1. When the one-click installer finds a Radeon and no NVIDIA card, it adds the AMD runtime (`cyberpunkvrport\amdnr`) and
+   makes the network's model on your PC. If it says the model could not be made, run
+   `cyberpunkvrport\amdnr\make_model.bat` to see why.
+2. Turn FSR 3 or FSR 4 on in the game, then tick *AMD Neural Render* in the AMDNR page.
 
 ## Logs and uninstall
 

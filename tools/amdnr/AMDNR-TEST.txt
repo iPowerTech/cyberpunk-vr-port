@@ -3,9 +3,8 @@ AMD NEURAL RENDER - EXPERIMENTAL, NOT TESTED (RX 9000, RX 7000)
 Never run on a real Radeon: it may not work at all. The game must be version 2.51.
 
 INSTALL
-The installer has put the AMD runtime here. The neural render's model is made on this PC: start
-make_model.bat in this folder and choose your own copy of NVIDIA's nvngx_dlssnr.dll (310.9.16 or
-310.8.0). For a report, tick Verbose log in the launcher first.
+The installer has put the AMD runtime here and made the neural render's model. If it said the model
+could not be made, start make_model.bat in this folder and send what it writes. For a report, tick Verbose log in the launcher first.
 
 IN THE GAME
 1. In the game's graphics settings turn on FSR 3 or FSR 4. Keep ray tracing off.
